@@ -217,7 +217,24 @@ YinXia/                           # 系统仓库
 
 系统代码、模板、平台规格与字体登记由所有仓库共享；品牌需求、系列、版本、封面、看板和交付物在各设计仓库内独立保存。默认仓库沿用根目录 `inbox/`；其他仓库使用各自根目录的 `inbox/`。预演记录按仓库与路径隔离，不能用一个仓库的预演记录直接导入另一个仓库。色板、发布、系列或封面规格变化后，需要重新预演并确认。
 
-`project.toml` 的 `[state]` 由 CLI 维护，`PROJECTS.md` 是自动生成的视图。设计仓库公开时，可在其 `repository.toml` 中填写 `[readme]`（`title`、`description`、`notice`，以及 `[readme.names]` / `[readme.series]` 显示名），`./logo index` 会据此生成首页 `README.md`：各品牌当前标志（优先引用 `latest/`）、发布与指南链接、系列、所用字体和使用声明；README 不得手改，检查会核对它是否最新。色板、配色模式、字体和导出配置可按需求维护；创建项目、方向、版本、发布和决策记录时，统一使用 `./logo`。
+`project.toml` 的 `[state]` 由 CLI 维护，`PROJECTS.md` 是自动生成的视图。色板、配色模式、字体和导出配置可按需求维护。创建项目、方向、版本、发布和决策记录时，统一使用 `./logo`。
+
+设计仓库首页 `README.md` 由 `./logo index` 生成，展示各品牌当前标志（优先引用 `latest/`）、发布与指南、系列、所用字体和使用声明。在设计仓库的 `repository.toml` 中填写 `[readme]` 的 `title`、`description`、`notice`，并可用 `[readme.names]` 和 `[readme.series]` 设置显示名。
+
+要在某个品牌下展示项目仓库、独立模板仓库或社交主页，可在 `[readme.links]` 中以该品牌的项目短名列出公开链接。每项填写单行名称 `label` 和完整的 HTTP 或 HTTPS 地址 `url`，首页按数组顺序展示。模板仓库公开后再添加其地址。`[readme.usage]` 可以单独填写一句用途说明，值为单行纯文本。假设仓库中已有项目 `demo`，可添加以下配置。
+
+```toml
+[readme.links]
+demo = [
+  { label = "主仓库", url = "https://example.org/demo" },
+  { label = "模板仓库", url = "https://example.org/demo-templates" },
+]
+
+[readme.usage]
+demo = "此标志也用作社交平台头像。"
+```
+
+从印夏系统仓库运行 `./logo --repo <名称> index` 重新生成首页，再用 `./logo --repo <名称> check` 核对。在对应设计仓库一起提交 `repository.toml` 和生成的 `README.md`。
 
 ## 使用流程
 

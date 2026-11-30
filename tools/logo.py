@@ -2630,6 +2630,54 @@ def readme_config() -> dict | None:
     return cfg
 
 
+def readme_plain_text(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value.strip() or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value):
+        raise LogoError(f"{field} 需要非空的单行文字")
+    return re.sub(r"([\\`*_\[\]~])", r"\\\1", html.escape(value.strip(), quote=False))
+
+
+def readme_link(item: object, field: str) -> str:
+    if not isinstance(item, dict) or item.keys() != {"label", "url"}:
+        raise LogoError(f"{field} 需要 label 和 url 两个字段")
+    label = readme_plain_text(item["label"], f"{field} label")
+    url = item["url"]
+    error = f"{field} url 需要完整的 HTTP(S) 网页地址，不能含账号密码"
+    if not isinstance(url, str) or re.search(r'[\s\x00-\x1f\x7f-\x9f<>"\\]', url):
+        raise LogoError(error)
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None:
+            raise LogoError(error)
+        _ = parts.port  # 读取时会检查端口格式和范围
+    except ValueError as e:
+        raise LogoError(error) from e
+    return f"[{label}](<{html.escape(url, quote=False)}>)"
+
+
+def readme_brand_details(cfg: dict, slugs: set[str]) -> dict[str, list[str]]:
+    """按品牌准备首页的可选用途和公开入口，两个表的短名都以本次生成的项目为准。"""
+    details: dict[str, list[str]] = {}
+    for key in ("usage", "links"):
+        table = cfg.get(key, {})
+        section = f"repository.toml [readme.{key}]"
+        if not isinstance(table, dict):
+            raise LogoError(f"{section} 需要以项目短名为键的表")
+        for slug, value in table.items():
+            field = f"{section} {slug}"
+            if slug not in slugs:
+                raise LogoError(f"{field} 不是本仓库的项目短名")
+            lines = details.setdefault(slug, [])
+            if key == "usage":
+                lines.append(f"- 用途：{readme_plain_text(value, field)}")
+            else:
+                if not isinstance(value, list):
+                    raise LogoError(f"{field} 需要由 label、url 组成的链接数组")
+                links = [readme_link(item, f"{field} 第 {i} 项") for i, item in enumerate(value, 1)]
+                if links:
+                    lines.append("- 相关链接：" + " · ".join(links))
+    return details
+
+
 def build_readme() -> str | None:
     """设计仓库首页 README：标题与简介、各品牌当前标志（优先引用 latest/）、系列、所用字体与使用声明。
     文字来自 repository.toml 的 [readme]，其余均由项目记录生成；没有 [readme] 时返回 None。"""
@@ -2659,12 +2707,15 @@ def build_readme() -> str | None:
     # 已发布的在前；同为已发布或未发布时母品牌在前，其余按短名
     projects = sorted(all_projects(), key=lambda p: (not p.cfg.get("state", {}).get("current_release"),
                                                      (series.membership(p) or {}).get("role") != "master", p.slug))
+    details = readme_brand_details(cfg, {p.slug for p in projects})
     for p in projects:
         st = p.cfg.get("state", {})
         rid = st.get("current_release")
         lines += [f"### {label(p)}", ""]
         if not rid:
             lines += ["尚未发布。", ""]
+            if details.get(p.slug):
+                lines += [*details[p.slug], ""]
             continue
         ldir = p.release_dir(rid) / "layouts"
         latest = p.dir / "latest" / latest_name(p.slug, "primary", "color")
@@ -2675,7 +2726,7 @@ def build_readme() -> str | None:
         role = (f"{series_label(m['id'])} 系列的{series.ROLES.get(m.get('role'), m.get('role', ''))}"
                 if m else "独立品牌")
         rdir = f"{p.slug}/releases/{rid}"
-        lines += [f"- 角色：{role}",
+        lines += [f"- 角色：{role}", *details.get(p.slug, []),
                   f"- 当前发布：[{rid}]({rdir}/release.md) · [使用指南]({rdir}/guide.md)"]
         if exists(latest):
             lines.append(f"- 固定地址（始终指向当前发布）：[`{p.slug}/latest/`]({p.slug}/latest/)")
@@ -2702,9 +2753,10 @@ def build_readme() -> str | None:
 
 
 def cmd_index(a) -> None:
-    PROJECTS_MD.write_text(build_index(), encoding="utf-8")
-    print(f"已更新：{rel(PROJECTS_MD)}")
+    board = build_index()
     readme = build_readme()
+    PROJECTS_MD.write_text(board, encoding="utf-8")
+    print(f"已更新：{rel(PROJECTS_MD)}")
     if readme is not None:
         README_MD.write_text(readme, encoding="utf-8")
         print(f"已更新：{rel(README_MD)}")
