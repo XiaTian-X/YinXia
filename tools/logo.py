@@ -107,6 +107,7 @@ APPEND_ONLY_PATTERNS = [
 # 系统仓库允许提交的文件（相对仓库根目录，精确到目录与文件类型）；与 .gitignore 的白名单保持一致
 SYSTEM_FILE_PATTERNS = [re.compile(p) for p in (
     r"\.gitignore", r"AGENTS\.md", r"CLAUDE\.md", r"README\.md", r"logo",
+    r"LICENSE\.md", r"PROJECT-RIGHTS\.md", r"THIRD-PARTY\.md",
     r"\.agents/skills/[a-z0-9-]+/[A-Za-z0-9_./-]+\.(md|py|sh|toml|json)",
     r"\.claude/settings\.json", r"\.claude/(commands|agents|skills)/[A-Za-z0-9_./-]+\.md",
     r"\.githooks/pre-commit", r"\.githooks/projects/pre-commit",
@@ -117,7 +118,7 @@ SYSTEM_FILE_PATTERNS = [re.compile(p) for p in (
     r"tests/[a-z0-9_]+\.py",
 )]
 # 项目仓库根目录允许的文件；项目目录内的文件见 PROJECT_FILE_PATTERNS，系列记录见 SERIES_FILE_RE
-PROJECTS_ROOT_FILES = {"PROJECTS.md", "README.md", ".gitignore", "repository.toml"}
+PROJECTS_ROOT_FILES = {"PROJECTS.md", "README.md", "LICENSE.md", ".gitignore", "repository.toml"}
 SERIES_FILE_RE = re.compile(r"_series/([a-z0-9]+(?:-[a-z0-9]+)*)/(.+)")  # 系列目录内：series.toml/md 与家族封面
 
 # 密钥与凭据：文件名特征，以及内容特征（私钥、各平台访问令牌）

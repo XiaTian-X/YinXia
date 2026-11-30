@@ -1,11 +1,12 @@
 # 项目仓库 .gitignore —— 白名单模式，由 ./logo setup 从系统模板 templates/projects.gitignore 生成，请勿手改。
 # 与 tools/logo.py 的 PROJECT_FILE_PATTERNS 对应；钩子会再按精确规则与密钥扫描把关。
 
-# ── 根目录：只放行看板、本文件与各项目目录（隐藏目录除外）──
+# ── 根目录：许可、仓库说明与配置、项目看板和各项目目录 ──
 /*
 !/.gitignore
 !/PROJECTS.md
 !/README.md
+!/LICENSE.md
 !/repository.toml
 !/*/
 /.*/
