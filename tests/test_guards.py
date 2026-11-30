@@ -418,6 +418,27 @@ class StructureAndSecretsTest(GuardBase):
             self.ws.write(f"projects/{rel}", "x")
         self.assertEqual(self.ws.git("projects", "add", "-A", "--dry-run").stdout.strip(), "")
 
+    def test_repository_license_files_and_private_state(self):
+        for repo, public_files in (("system", ("LICENSE.md", "PROJECT-RIGHTS.md", "THIRD-PARTY.md")),
+                                   ("projects", ("LICENSE.md",))):
+            with self.subTest(repo=repo):
+                base = self.ws.root if repo == "system" else self.ws.projects
+                for name in public_files:
+                    (base / name).write_text(f"# {name}\n", encoding="utf-8")
+                private = ".yunxia/state.json"
+                (base / ".yunxia").mkdir()
+                (base / private).write_text("{}\n", encoding="utf-8")
+                hidden = [private, "AI-USAGE.md"]
+                if repo == "projects":
+                    hidden.extend(["PROJECT-RIGHTS.md", "THIRD-PARTY.md", "demo/LICENSE.md"])
+                ignored = self.ws.git(repo, "check-ignore", "--no-index", "--", *public_files, *hidden)
+                self.assertEqual(set(ignored.stdout.splitlines()), set(hidden))
+                self.ws.git(repo, "add", "--", *public_files)
+                committed = self.ws.commit(repo, "许可材料", add=False)
+                self.assertEqual(committed.returncode, 0, committed.stderr + committed.stdout)
+                self.ws.git(repo, "add", "-f", "--", private)
+                self.assertBlocked(self.ws.commit(repo, "内部记录", add=False), "不在规定的目录结构中")
+
     def test_final_blocked_and_dist_hidden(self):
         self.ws.write("projects/demo/dist/r1/ios/AppIcon-1024.png", "x")
         self.assertEqual(self.ws.git("projects", "add", "-A", "--dry-run").stdout.strip(), "")

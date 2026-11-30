@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/XiaTian-X/xia-logo/main/yinxia/latest/yinxia-primary-latest.svg" alt="印夏 Yìn Xià Logo" width="240">
+  <img src="https://raw.githubusercontent.com/XiaTian-X/xia-logo/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/layouts/primary.svg" alt="印夏 Yìn Xià Logo" width="240">
 </p>
 
 <h1 align="center">印夏 Yìn Xià</h1>
@@ -7,6 +7,7 @@
 <p align="center"><strong>面向设计者与 AI Agent 协作的本地 Logo 与品牌物料管理系统</strong></p>
 
 <p align="center">
+  <a href="#许可与标识">许可与标识</a> ·
   <a href="#用途">用途</a> ·
   <a href="#安装">安装</a> ·
   <a href="#系统与设计仓库">系统与设计仓库</a> ·
@@ -20,6 +21,14 @@
 设计由你选用的 Agent 或设计工具完成，印夏负责把需求、概念图、设计方向、版本、评审和交付组织在一起。通过 SVG、Markdown、TOML 和 Git，你可以从最终交付物追溯到设计版本、参考图与关键决策。
 
 本公开仓库只包含系统代码、模板、规则和测试，**不附带维护者的业务项目或本地测试项目**。安装后会创建默认设计仓库；也可接入多个独立仓库，分别存放自己的设计资料。
+
+## 许可与标识
+
+夏Xià以个人身份于 2026-11-30 将本仓库中有权授权的原创代码、工具、模板、测试、工作流和文档按《允夏宽松许可证》`2026.11.29` 向公众提供。公开署名为「夏Xià」。[许可全文](LICENSE.md) · [逐文件授权范围](PROJECT-RIGHTS.md)
+
+页首图样是夏Xià的「印夏 Yìn Xià」r1 主版，用于标识本官方项目。该图样单独适用《允夏品牌标识展示许可证》`2026.11.30`，系统的宽松许可不授予标识使用权。引用、转载或分叉时，请保留图样来源与署名，按设计仓库的采用声明核对展示及项目身份用途。[图样与视觉规范](https://github.com/XiaTian-X/xia-logo/blob/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/guide.md) · [设计仓库采用声明](https://github.com/XiaTian-X/xia-logo/blob/dd6a26c142022e18de4d2aaa8468899187636287/README.md#使用声明) · [标识许可全文](https://github.com/XiaTian-X/YunXia-Agreements/blob/aa63ddaf02088b5e1c595a0cd0f3d8d0aca95f29/agreements/yunxia-brand-mark-display-license/LICENSE.md)
+
+字体保留各自的 OFL-1.1 声明，系统调用的第三方依赖依各自许可提供。[字体登记](assets/fonts/fonts.toml) · [第三方与保留声明](THIRD-PARTY.md)
 
 ## 用途
 
@@ -417,6 +426,8 @@ git -C projects commit -m "[demo] mark r1 delivered"
 预览、临时脚本放 `.cache/`；外部原件进入所选仓库的收件箱；导出结果放对应品牌的 `dist/`。这些目录均不进入版本控制。字体只提交登记和授权文件，密钥应存放在仓库之外或环境变量中。
 
 ## 开发与维护
+
+维护本仓库的许可清单时，以 Git 交付的源码文件建立干净副本并运行允夏工具。本机采用目录为 `.yunxia/source-delivery/`，其中保留私有采用记录。核验时可将当前提交用 `git archive` 导出为 ZIP，与采用记录一同交给 `verify-all --artifact` 核对；设计仓库、下载的字体及缓存另行管理。
 
 修改系统代码、模板、配置或钩子后，提交前运行：
 
