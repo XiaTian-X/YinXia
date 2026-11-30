@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import unicodedata
 import urllib.parse
 import zipfile
 import xml.etree.ElementTree as ET
@@ -2636,6 +2637,39 @@ def readme_plain_text(value: object, field: str) -> str:
     return re.sub(r"([\\`*_\[\]~])", r"\\\1", html.escape(value.strip(), quote=False))
 
 
+def valid_readme_host(parts: urllib.parse.SplitResult) -> bool:
+    host = parts.hostname
+    if not host:
+        return False
+    if parts.netloc.startswith("["):
+        # urlsplit 已校验方括号中的 IP。网页 URL 仅使用不带接口名的 IPv6。
+        return re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]*)?", parts.netloc) is not None
+
+    domain = urllib.parse.unquote(host, errors="strict")
+    domain = unicodedata.normalize("NFKC", domain).replace("。", ".")
+    if re.search(r"[\x00-\x20\x7f%#/:<>?@\[\]\\^|]", domain):
+        return False
+
+    # 末段是数字时，浏览器按 IPv4 解析，包括简写和十六进制、八进制写法。
+    pieces = domain.lower().removesuffix(".").split(".")
+    if not re.fullmatch(r"[0-9]+|0x[0-9a-f]*", pieces[-1]):
+        return True
+    if len(pieces) > 4:
+        return False
+    for i, piece in enumerate(pieces):
+        if not re.fullmatch(r"0x[0-9a-f]*|0[0-7]*|[1-9][0-9]*", piece):
+            return False
+        if piece.startswith("0x"):
+            value = int(piece[2:] or "0", 16)
+        else:
+            value = int(piece, 8 if piece.startswith("0") else 10)
+        # 前几段各占一个字节，最后一段占余下的字节。
+        num_bytes = 5 - len(pieces) if i == len(pieces) - 1 else 1
+        if value.bit_length() > num_bytes * 8:
+            return False
+    return True
+
+
 def readme_link(item: object, field: str) -> str:
     if not isinstance(item, dict) or item.keys() != {"label", "url"}:
         raise LogoError(f"{field} 需要 label 和 url 两个字段")
@@ -2646,11 +2680,16 @@ def readme_link(item: object, field: str) -> str:
         raise LogoError(error)
     try:
         parts = urllib.parse.urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None:
+        if parts.scheme not in ("http", "https") or parts.username is not None:
             raise LogoError(error)
+        if not valid_readme_host(parts):
+            raise LogoError(f"{field} url 的主机名或 IP 地址格式有误")
         _ = parts.port  # 读取时会检查端口格式和范围
     except ValueError as e:
         raise LogoError(error) from e
+    if parts.netloc.startswith("["):
+        # GFM 会将 Markdown 链接中 IPv6 的方括号编码，浏览器需要原样的方括号。
+        return f'<a href="{html.escape(url)}">{label}</a>'
     return f"[{label}](<{html.escape(url, quote=False)}>)"
 
 

@@ -207,7 +207,6 @@ class ReadmeTest(unittest.TestCase):
         base = self.meta.read_text(encoding="utf-8")
         readme = self.readme.read_bytes()
         board = self.ws.projects / "PROJECTS.md"
-        board.write_bytes(b"previous board\n")  # 用不同内容才能发现出错前重写看板
         for field, value in (
             ("links", '"不是映射"'),
             ("links", '{ unknown = [] }'),
@@ -217,17 +216,39 @@ class ReadmeTest(unittest.TestCase):
             ("links", '{ demo = [{ label = "项目", url = "relative/path" }] }'),
             ("links", '{ demo = [{ label = "项目", url = "https://" }] }'),
             ("links", '{ demo = [{ label = "项目", url = "file:///project" }] }'),
+            ("links", '{ demo = [{ label = "项目", url = "https://example^org/project" }] }'),
+            ("links", '{ demo = [{ label = "项目", url = "https://example%org/project" }] }'),
+            ("links", '{ demo = [{ label = "项目", url = "https://example%5Eorg/project" }] }'),
+            ("links", '{ demo = [{ label = "项目", url = "https://256.0.0.1/project" }] }'),
+            ("links", '{ demo = [{ label = "项目", url = "https://4294967296/project" }] }'),
             ("usage", '{ unknown = "头像" }'),
             ("usage", '{ demo = "第一行\\n第二行" }'),
         ):
             with self.subTest(field=field, value=value):
                 config = base.replace("[readme]\n", f"[readme]\n{field} = {value}\n")
                 self.meta.write_text(config, encoding="utf-8")
+                self.readme.write_bytes(readme)
+                board.write_bytes(b"previous board\n")  # 每项独立核对是否在出错前重写看板
                 result = self.ws.logo("index", ok=False)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"readme.{field}", result.stderr)
                 self.assertEqual(self.readme.read_bytes(), readme)
                 self.assertEqual(board.read_bytes(), b"previous board\n")
+
+    def test_valid_brand_link_hosts_keep_original_spelling(self):
+        self.configure()
+        urls = ("https://例子.中国/项目", "https://%65xample.org/demo",
+                "https://192.0.2.1/demo", "https://0xc0.000.513/demo")
+        with self.meta.open("a", encoding="utf-8") as f:
+            f.write("\n[readme.links]\ndemo = [\n")
+            for url in urls:
+                f.write(f'  {{ label = "项目", url = "{url}" }},\n')
+            f.write('  { label = "站点 [IPv6]", url = "http://[2001:db8::1]:8443/demo?a=1&b=2" },\n')
+            f.write("]\n")
+        self.ws.logo("index")
+        line = "- 相关链接：" + " · ".join(f"[项目](<{url}>)" for url in urls)
+        line += r' · <a href="http://[2001:db8::1]:8443/demo?a=1&amp;b=2">站点 \[IPv6\]</a>'
+        self.assertIn(line, self.readme.read_text(encoding="utf-8").splitlines())
 
     def test_brand_links_checked_from_staged_config(self):
         ws = self.ws
