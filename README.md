@@ -24,9 +24,9 @@
 
 ## 许可与标识
 
-夏Xià以个人身份于 2026-11-30 将本仓库中有权授权的原创代码、工具、模板、测试、工作流和文档按《允夏宽松许可证》`2026.11.29` 向公众提供。公开署名为「夏Xià」。[许可全文](LICENSE.md) · [逐文件授权范围](PROJECT-RIGHTS.md)
+夏 Xià以个人身份于 2026-11-30 将本仓库中有权授权的原创代码、工具、模板、测试、工作流和文档按《允夏宽松许可证》`2026.11.29` 向公众提供。公开署名为「夏 Xià」。[许可全文](LICENSE.md) · [逐文件授权范围](PROJECT-RIGHTS.md)
 
-页首图样是夏Xià的「印夏 Yìn Xià」r1 主版，用于标识本官方项目。该图样单独适用《允夏品牌标识展示许可证》`2026.11.30`，系统的宽松许可不授予标识使用权。引用、转载或分叉时，请保留图样来源与署名，按设计仓库的采用声明核对展示及项目身份用途。[图样与视觉规范](https://github.com/XiaTian-X/xia-logo/blob/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/guide.md) · [设计仓库采用声明](https://github.com/XiaTian-X/xia-logo/blob/dd6a26c142022e18de4d2aaa8468899187636287/README.md#使用声明) · [标识许可全文](https://github.com/XiaTian-X/YunXia-Agreements/blob/aa63ddaf02088b5e1c595a0cd0f3d8d0aca95f29/agreements/yunxia-brand-mark-display-license/LICENSE.md)
+页首图样是夏 Xià的「印夏 Yìn Xià」r1 主版，用于标识本官方项目。该图样单独适用《允夏品牌标识展示许可证》`2026.11.30`，系统的宽松许可不授予标识使用权。引用、转载或分叉时，请保留图样来源与署名，按设计仓库的采用声明核对展示及项目身份用途。[图样与视觉规范](https://github.com/XiaTian-X/xia-logo/blob/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/guide.md) · [设计仓库采用声明](https://github.com/XiaTian-X/xia-logo/blob/bc8c17ebc3375b2fdef9a6636a08129f70b696f3/README.md#使用声明) · [标识许可全文](https://github.com/XiaTian-X/YunXia-Agreements/blob/aa63ddaf02088b5e1c595a0cd0f3d8d0aca95f29/agreements/yunxia-brand-mark-display-license/LICENSE.md)
 
 字体保留各自的 OFL-1.1 声明，系统调用的第三方依赖依各自许可提供。[字体登记](assets/fonts/fonts.toml) · [第三方与保留声明](THIRD-PARTY.md)
 
