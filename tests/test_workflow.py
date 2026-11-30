@@ -163,6 +163,87 @@ class ReadmeTest(unittest.TestCase):
                              encoding="utf-8")
         self.assertIn("[readme] 需要非空的 title", ws.logo("check", ok=False).stdout)
 
+    def test_brand_usage_and_ordered_links_across_release(self):
+        ws = self.ws
+        self.configure()
+        ws.logo("index")
+        original = self.readme.read_bytes()
+        with self.meta.open("a", encoding="utf-8") as f:
+            f.write("\n[readme.links]\ndemo = []\n")
+        ws.logo("index")
+        self.assertEqual(self.readme.read_bytes(), original)
+
+        config = self.meta.read_text(encoding="utf-8").replace("demo = []", '''demo = [
+  { label = "主仓库", url = "https://example.org/main" },
+  { label = "模板 [旧版]", url = "https://example.org/a(b)?a=1&copy;=2" },
+]''')
+        self.meta.write_text(config + '\n[readme.usage]\ndemo = "使用 *头像* 与 <标记>"\n', encoding="utf-8")
+        ws.logo("index")
+        draft = self.readme.read_text(encoding="utf-8")
+        self.assertIn("尚未发布。", draft)
+        usage_line, = [line for line in draft.splitlines() if line.startswith("- 用途：")]
+        self.assertIn("头像", usage_line)
+        self.assertNotIn("*头像*", usage_line)
+        self.assertNotIn("<标记>", usage_line)
+        link_line, = [line for line in draft.splitlines() if line.startswith("- 相关链接：")]
+        self.assertIn("[主仓库](<https://example.org/main>)", link_line)
+        self.assertLess(link_line.index("主仓库"), link_line.index("模板"))
+        self.assertNotIn("[模板 [旧版]]", link_line)
+        self.assertIn("a(b)?a=1&amp;copy;=2", link_line)
+
+        prepare_release(ws)
+        ws.new_project("alpha")
+        released = self.readme.read_text(encoding="utf-8")
+        demo, alpha = released.split("### Alpha", 1)
+        self.assertIn(usage_line, demo)
+        self.assertIn(link_line, demo)
+        self.assertIn('<a href="demo/releases/r1/layouts/primary.svg"><img', demo)
+        self.assertNotIn("- 用途：", alpha)
+        self.assertNotIn("- 相关链接：", alpha)
+
+    def test_invalid_brand_metadata_preserves_both_indexes(self):
+        self.configure()
+        self.ws.logo("index")
+        base = self.meta.read_text(encoding="utf-8")
+        readme = self.readme.read_bytes()
+        board = self.ws.projects / "PROJECTS.md"
+        board.write_bytes(b"previous board\n")  # 用不同内容才能发现出错前重写看板
+        for field, value in (
+            ("links", '"不是映射"'),
+            ("links", '{ unknown = [] }'),
+            ("links", '{ demo = "不是数组" }'),
+            ("links", '{ demo = [{ url = "https://example.org" }] }'),
+            ("links", '{ demo = [{ label = " ", url = "https://example.org" }] }'),
+            ("links", '{ demo = [{ label = "项目", url = "relative/path" }] }'),
+            ("links", '{ demo = [{ label = "项目", url = "https://" }] }'),
+            ("links", '{ demo = [{ label = "项目", url = "file:///project" }] }'),
+            ("usage", '{ unknown = "头像" }'),
+            ("usage", '{ demo = "第一行\\n第二行" }'),
+        ):
+            with self.subTest(field=field, value=value):
+                config = base.replace("[readme]\n", f"[readme]\n{field} = {value}\n")
+                self.meta.write_text(config, encoding="utf-8")
+                result = self.ws.logo("index", ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"readme.{field}", result.stderr)
+                self.assertEqual(self.readme.read_bytes(), readme)
+                self.assertEqual(board.read_bytes(), b"previous board\n")
+
+    def test_brand_links_checked_from_staged_config(self):
+        ws = self.ws
+        self.configure()
+        with self.meta.open("a", encoding="utf-8") as f:
+            f.write('\n[readme.links]\ndemo = [{ label = "主仓库", url = "https://example.org/one" }]\n')
+        ws.logo("index")
+        ws.git("projects", "add", "repository.toml", "README.md")
+        self.meta.write_text(self.meta.read_text(encoding="utf-8").replace("example.org/one", "example.org/two"),
+                             encoding="utf-8")
+        ws.logo("check", "--scope", "projects", "--staged")
+        ws.git("projects", "add", "repository.toml")
+        stale = ws.logo("check", "--scope", "projects", "--staged", ok=False)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("README.md 不是最新", stale.stdout)
+
 
 class LifecycleTest(unittest.TestCase):
     def setUp(self):
