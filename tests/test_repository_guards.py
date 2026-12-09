@@ -208,6 +208,33 @@ class RepositoryGuardsTest(unittest.TestCase):
         self.assertNotEqual(self.ws.logo('status', ok=False).returncode, 0)
         self.assertNotEqual(self.cli('default', 'status', ok=False).returncode, 0)
 
+    def test_default_repo_can_be_removed(self):
+        """只用命名仓库时可以删掉默认仓库：命令指向正确的处理办法，不重建、不往空目录写，系统提交不受打扰。"""
+        import shutil
+        ws = self.ws
+        alpha = self.repo('alpha')
+        brand = self.brand('alpha')
+        toml = brand / 'project.toml'
+        toml.write_text(toml.read_text(encoding='utf-8').replace('used = []', 'used = ["inter"]'), encoding='utf-8')
+        shutil.rmtree(ws.projects)
+        for args in (['status'], ['index'], ['decision', 'x', 'y'], ['series', 'new', 's', '--architecture', 'independent']):
+            with self.subTest(args=args):
+                r = ws.logo(*args, ok=False)
+                self.assertIn('./logo repo use alpha', r.stderr)
+                self.assertNotIn('Traceback', r.stderr)
+        self.assertFalse(ws.projects.exists())  # 不往已删除的目录里写看板或系列
+        hook = ws.logo('--repo', 'default', 'check', '--staged', '--scope', 'system').stdout
+        self.assertNotIn('未找到项目仓库', hook)  # 系统提交不再提醒有意不用的默认仓库
+        self.assertIn('本次只检查了系统', ws.logo('check').stdout)
+        self.assertIn('未创建设计仓库 default', ws.logo('setup').stdout)
+        self.assertFalse(ws.projects.exists())
+        self.assertIn('未启用', ws.logo('repo', 'list').stdout)
+        self.assertIn('alpha/brand', ws.logo('fonts').stdout)  # 字体使用汇总所有仓库
+        ws.logo('repo', 'use', 'alpha')
+        ws.logo('status')
+        ws.logo('--repo', 'default', 'setup')  # 明确指定时才重新创建
+        self.assertTrue((ws.projects / '.git').exists())
+
     def test_scratch_venv_in_cache_does_not_lock_system(self):
         """临时虚拟环境自带符号链接，不能锁住系统；系统会写入的目录不能借 pyvenv.cfg 绕过检查。"""
         import shutil

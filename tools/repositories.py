@@ -284,7 +284,8 @@ def cmd_list(a) -> None:
     for name, path in paths(data).items():
         try:
             value = kind(path)
-            error = "" if git_root(path) else "尚未初始化或路径已失效"
+            error = "" if git_root(path) else ("未启用（projects/ 不存在；需要时 ./logo --repo default setup）"
+                                               if name == "default" else "尚未初始化或路径已失效")
         except logo.LogoError as e:
             value, error = "?", str(e)
         items.append({"id": name, "path": str(path), "kind": value, "active": name == data["active"],

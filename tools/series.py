@@ -585,7 +585,7 @@ def cmd_new(a) -> None:
     if repositories.kind(logo.PROJECTS) == "single":
         raise logo.LogoError("single 仓库只管理独立品牌；系列请放在 workspace 仓库")
     if not logo.projects_repo_ready():
-        raise logo.LogoError(f"项目仓库 {logo.rel(logo.PROJECTS)}/ 尚未初始化，请先运行 {logo.cli_prefix()} setup")
+        raise logo.LogoError(logo.missing_repo_hint())
     if not logo.SLUG_RE.fullmatch(a.id):
         raise logo.LogoError("系列名只能使用小写英文、数字和短横线，例如 pets")
     if a.architecture not in ARCHITECTURES:

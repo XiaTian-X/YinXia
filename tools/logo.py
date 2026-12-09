@@ -947,7 +947,7 @@ def alpha_outside_circle(png: Path, radius_ratio: float) -> float:
 def cmd_new(a) -> None:
     slug = a.slug
     if not projects_repo_ready():
-        raise LogoError(f"项目仓库 {rel(PROJECTS)}/ 尚未初始化，请先运行 {cli_prefix()} setup")
+        raise LogoError(missing_repo_hint())
     import repositories
     if repositories.kind(PROJECTS) == "single":
         if all_projects():
@@ -1415,6 +1415,7 @@ def fetch_font(entry: dict) -> str:
 
 
 def cmd_fonts(a) -> None:
+    """字体登记、下载与授权复核；列表的“使用”汇总所有已登记设计仓库（当前仓库写项目名，其他写 仓库/项目）。"""
     fonts = load_fonts()
     if a.ids:
         known = {f.get("id") for f in fonts}
@@ -1440,6 +1441,15 @@ def cmd_fonts(a) -> None:
         for p in all_projects():
             for fid in set(p.cfg.get("fonts", {}).get("used", [])) | set(p.svg_fonts()):
                 usage.setdefault(fid, set()).add(p.slug)
+    import repositories
+    for name in other_ready_repos():  # 其他设计仓库按已声明的 [fonts] used 统计（check 会核对它与 SVG 一致）
+        for toml in repositories.brand_files(repositories.paths()[name]):
+            try:
+                used = load_toml(toml).get("fonts", {}).get("used", [])
+            except LogoError:
+                continue
+            for fid in used if isinstance(used, list) else []:
+                usage.setdefault(fid, set()).add(f"{name}/{toml.parent.name}")
     for f in fonts:
         used = ", ".join(sorted(usage.get(f["id"], set()))) or "—"
         print(f"{f['id']:<28} {f.get('family', '')} {f.get('weight', '')}  [{font_status(f)}]  使用：{used}")
@@ -2277,7 +2287,7 @@ def git_env(path: Path) -> dict[str, str]:
 def git(*args: str, check: bool = True, repo: str = "system") -> subprocess.CompletedProcess:
     """在系统仓库或当前所选设计仓库中执行 git。"""
     if repo == "projects" and not projects_repo_ready():
-        raise LogoError(f"项目仓库 {rel(PROJECTS)}/ 尚未初始化，请先运行 {cli_prefix()} setup")
+        raise LogoError(missing_repo_hint())
     path = PROJECTS if repo == "projects" else ROOT
     return subprocess.run(["git", "-C", str(path), *args], capture_output=True, check=check, env=git_env(path))
 
@@ -2286,6 +2296,25 @@ def projects_repo_ready() -> bool:
     # 选择仓库和 setup 时已验证真实 Git 根；每次 Git 调用只检测标记，避免重复启动 Git。
     marker = PROJECTS / ".git"
     return marker.exists() and not marker.is_symlink()
+
+
+def other_ready_repos() -> list[str]:
+    """除当前仓库外，已登记且已初始化的设计仓库；登记表损坏时为空（由 repo 命令报告）。"""
+    import repositories
+    try:
+        entries = repositories.paths()
+    except LogoError:
+        return []
+    return [name for name, path in entries.items() if name != REPOSITORY_ID and repositories.git_root(path)]
+
+
+def missing_repo_hint() -> str:
+    """当前设计仓库还没有初始化时的处理办法：已有别的仓库就切换过去（默认仓库可以不用），否则先 setup。"""
+    others = other_ready_repos()
+    if others:
+        return (f"设计仓库 {REPOSITORY_ID}（{rel(PROJECTS)}/）不存在或尚未初始化；用 ./logo repo use {others[0]} 切换本机默认"
+                f"（已登记：{'、'.join(others)}），或用 --repo 指定；确实要重新创建时 ./logo --repo {REPOSITORY_ID} setup")
+    return f"项目仓库 {rel(PROJECTS)}/ 尚未初始化，请先运行 {cli_prefix()} setup"
 
 
 def check_immutability(staged: bool, errors: list[str]) -> None:
@@ -2889,8 +2918,11 @@ def cmd_check(a) -> None:
         warnings.append(f"[项目仓库] {tree_problem}，已跳过项目内容检查")
     elif not has_projects:
         if scope == "projects" or a.slug:
-            raise LogoError(f"项目仓库 {rel(PROJECTS)}/ 尚未初始化，请先运行 {cli_prefix()} setup")
-        warnings.append(f"未找到项目仓库 {rel(PROJECTS)}/（运行 {cli_prefix()} setup 初始化），已跳过项目检查")
+            raise LogoError(missing_repo_hint())
+        if not other_ready_repos():
+            warnings.append(f"未找到项目仓库 {rel(PROJECTS)}/（运行 {cli_prefix()} setup 初始化），已跳过项目检查")
+        elif scope != "system":  # 默认仓库不用时不打扰系统提交；手动检查时提示它查的是哪个仓库
+            warnings.append(f"{missing_repo_hint()}；本次只检查了系统")
     else:
         staged = a.staged and scope == "projects"
         perr: list[str] = []
@@ -2990,10 +3022,15 @@ def cmd_setup(a) -> None:
     run(["git", "-C", str(ROOT), "config", "core.hooksPath", ".githooks"])
     print("已启用系统仓库钩子（.githooks/pre-commit）")
     import repositories
-    repositories.setup_data_repository(PROJECTS)
-    print(f"已启用设计仓库 {REPOSITORY_ID} 的钩子（{rel(PROJECTS)}）")
-    if not PROJECTS_MD.exists():
-        PROJECTS_MD.write_text(build_index(), encoding="utf-8")
+    if not projects_repo_ready() and not getattr(a, "repo_selected", False) and (others := other_ready_repos()):
+        # 已经在用别的设计仓库时，不重建未初始化（多半是有意删除）的默认仓库
+        print(f"未创建设计仓库 {REPOSITORY_ID}（{rel(PROJECTS)}/ 不存在）；已有仓库：{'、'.join(others)}。"
+              f"需要时 ./logo --repo {REPOSITORY_ID} setup 创建，或 ./logo repo use {others[0]} 切换本机默认")
+    else:
+        repositories.setup_data_repository(PROJECTS)
+        print(f"已启用设计仓库 {REPOSITORY_ID} 的钩子（{rel(PROJECTS)}）")
+        if not PROJECTS_MD.exists():
+            PROJECTS_MD.write_text(build_index(), encoding="utf-8")
     venv = ROOT / ".venv"
     if not venv.exists():
         run([sys.executable, "-m", "venv", str(venv)])
@@ -3156,6 +3193,16 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+# 不需要已初始化设计仓库的命令：管理、检查、字体与转曲（输出到缓存）、收件箱查看，以及封面平台与通用交接 skill
+NO_REPO_COMMANDS = {"repo", "selftest", "setup", "check", "fonts", "outline", "inbox"}
+NO_REPO_SUBCOMMANDS = {("cover", "platforms"), ("handoff", "skill")}
+
+
+def needs_design_repo(args) -> bool:
+    sub = getattr(args, f"{args.cmd}_cmd", None)
+    return args.cmd not in NO_REPO_COMMANDS and (args.cmd, sub) not in NO_REPO_SUBCOMMANDS
+
+
 def main(argv: list[str] | None = None) -> None:
     try:
         import repositories
@@ -3180,6 +3227,7 @@ def main(argv: list[str] | None = None) -> None:
                 repositories.bind("default", (ROOT / "projects").resolve())
         args = build_parser().parse_args(rest)
         args.project_selection_error = selection_error
+        args.repo_selected = bool(selected.repo or selected.repo_path)
         if getattr(args, "all_repos", False):
             if selected.repo or selected.repo_path:
                 raise LogoError("--all-repos 与单个仓库选择不能同时使用")
@@ -3193,6 +3241,8 @@ def main(argv: list[str] | None = None) -> None:
                 if not system_check:
                     raise
                 args.project_selection_error = args.project_selection_error or str(e)  # 跳过项目检查，也就不写缓存
+        if needs_design_repo(args) and not projects_repo_ready():
+            raise LogoError(missing_repo_hint())  # 不在未初始化的目录里写看板、系列等文件
         args.fn(args)
     except LogoError as e:
         print(f"✗ {scope_hint(str(e))}", file=sys.stderr)
