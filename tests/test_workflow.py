@@ -84,7 +84,7 @@ class LatestTest(unittest.TestCase):
         ws.logo("index")
         r = ws.commit("projects", "[demo] release r2")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("与当前发布 r2 不一致", "\n".join(ws.blocked(r)))
+        self.assertIn("与当前发布 r2（含选定的应用图标）不一致", "\n".join(ws.blocked(r)))
         ws.logo("latest", "demo")
         self.assertFalse((d / "demo-icon-latest.svg").exists())
         r = ws.commit("projects", "[demo] release r2")
@@ -485,8 +485,12 @@ class ExportTest(unittest.TestCase):
         origin = {"git_head": self.ws.git("projects", "rev-parse", "--short", "HEAD").stdout.strip(),
                   "system_head": self.ws.git("system", "rev-parse", "--short", "HEAD").stdout.strip(),
                   "renderer": subprocess.run(["resvg", "--version"], capture_output=True, text=True).stdout.strip()}
-        for target in self.EXPECTED:  # 每个目标记录生成它的版本
-            self.assertEqual(m["targets"][target], origin, target)
+        for target in self.EXPECTED:  # 每个目标记录生成它的版本，图标类目标另记各用途的图形来源
+            entry = dict(m["targets"][target])
+            sources = entry.pop("sources", None)
+            self.assertEqual(entry, origin, target)
+            self.assertEqual(sorted(sources or {}), sorted({"favicon": ["app", "favicon"], "ios": ["app"],
+                                                             "android": ["app"], "avatar": ["avatar"]}.get(target, [])), target)
         for name, digest in m["files"].items():
             self.assertEqual(hashlib.sha256((self.dist / name).read_bytes()).hexdigest(), digest, name)
 

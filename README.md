@@ -210,6 +210,7 @@ YinXia/                           # 系统仓库
 │       ├── decisions/            # 关键取舍记录
 │       ├── releases/             # 定稿版式、发布说明、使用指南
 │       ├── covers/               # 按需创建：封面稿及已登记素材
+│       ├── icons/                # 按需创建：由标志派生的应用图标与头像（./logo icon）
 │       ├── latest/               # 按需创建：当前发布的固定地址副本（./logo latest，需提交）
 │       └── dist/                 # 按需生成的交付物，不提交
 ├── repositories/                 # 按需创建，整个目录被系统 Git 忽略
@@ -335,7 +336,7 @@ git -C projects commit -m "[demo] A-v001: geometric direction"
 
 首次发布生成 `projects/demo/releases/r1/`。发布前须完成：
 
-- `layouts/primary.svg`：必需主版，由选定版本起稿。按需增加 `icon.svg`、`horizontal.svg`、`wordmark-cn.svg`、`wordmark-en.svg`、`wordmark-pinyin.svg`；App 图标与头像可用 `app-icon.svg`、`avatar.svg` 手工覆盖，单色、反白可用 `<版式>.mono.svg`、`<版式>.reversed.svg` 覆盖。
+- `layouts/primary.svg`：必需主版，由选定版本起稿。按需增加 `icon.svg`、`horizontal.svg`、`wordmark-cn.svg`、`wordmark-en.svg`、`wordmark-pinyin.svg`；单色、反白可用 `<版式>.mono.svg`、`<版式>.reversed.svg` 覆盖。App 图标、网站图标与头像不放在发布里，需要专门设计时用 `./logo icon`（见扩展工作流）。
 - `release.md`：填写发布说明，并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。
 - `guide.md`：填完标志结构、最小尺寸、安全留白与错误用法，它会随交付物一起导出。
 - 可选 `./logo latest demo`：把当前发布的标志版式（彩色、单色、反白）写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，README 等外部引用这个固定地址即可随发布更新。latest/ 一旦存在，之后每次发布都要重新生成并一起提交，检查会核对它与当前发布一致。
@@ -371,7 +372,7 @@ git -C projects commit -m "[demo] release r1"
 | `android` | 多密度图标、Play 图标、自适应背景/前景/单色层 |
 | `avatar` | 多尺寸社交头像，图形留在圆形安全区内，适配圆形裁切 |
 
-图标优先采用 `icon.svg`，缺省时使用 `primary.svg`；App 图标和头像按项目底色与配色配置自动排版，也支持手工覆盖。具体尺寸与规则见 [Logo 导出配置](config/logo-targets.toml)。
+App 图标、网站图标与头像优先用 `./logo icon` 选定的应用图标；没有时按标志自动排版（图形优先取 `icon.svg`，缺省时用 `primary.svg`，配合项目底色与配色配置），导出会提醒。具体尺寸与规则见 [Logo 导出配置](config/logo-targets.toml)。
 
 `manifest.json` 记录仓库名称、发布来源、设计版本、每个目标对应的系统提交、项目提交、渲染器版本及文件 SHA-256。部分导出时，未重新生成且校验一致的目标保留原来源；文件若被改动，来源字段标为空，避免误认成原始导出。复现导出时应保持这些版本与配置一致。
 
@@ -394,6 +395,7 @@ git -C projects commit -m "[demo] mark r1 delivered"
 | 外部 Agent 交接 | `./logo handoff brief`、`receive`、`validate`、`feedback`；外发说明书前确认用户同意。交接标记为 `YinXia`，生成的通用 skill 标识为 `yinxia-handoff` |
 | 封面与家族封面 | `./logo cover platforms` 查看 [平台规格](config/cover-platforms.toml)；先立项与登记素材，再设计、预览、导出。Logo 只能引用发布版并移动缩放。详见 [封面工作流](.agents/skills/cover-workflow/SKILL.md) |
 | 母品牌与封面同步 | `./logo series sync` 记录子品牌跟进；`./logo cover sync-logo` 更新封面中的 Logo，之后重新预览 |
+| 应用图标与头像 | `./logo icon`；App 图标、网站图标、社交头像从标志派生、单独设计迭代，记录依据的标志发布，选定须引用决策，标志改版后记录是否跟进。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.5 节 |
 | 单张渲染 | `./logo render demo primary --mode mono --size 800`，输出到 `dist/render/` |
 
 查看完整参数：
@@ -403,6 +405,7 @@ git -C projects commit -m "[demo] mark r1 delivered"
 ./logo import --help
 ./logo series --help
 ./logo cover --help
+./logo icon --help
 ./logo handoff --help
 ```
 

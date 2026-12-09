@@ -10,7 +10,7 @@ import re
 import logo
 
 # 待办类别，按处理顺序排列
-KINDS = ("暂停", "访谈", "未提交", "设计", "系列", "交付", "封面", "收件箱")
+KINDS = ("暂停", "访谈", "未提交", "设计", "系列", "交付", "图标", "封面", "收件箱")
 
 
 def uncommitted(p: "logo.Project") -> list[str]:
@@ -90,6 +90,10 @@ def project_todo(p: "logo.Project") -> list[dict]:
         importer.terms_warnings(p, terms)
         for w in terms:
             add("交付", w.split(": ", 1)[-1], "与用户确认版权与商用权")
+    # -- 应用图标 --
+    import icons  # 延迟导入：icons.py 依赖 logo
+    for text, command in icons.todos(p):
+        add("图标", text, command)
     # -- 封面 --
     for cdir in covers.project_covers(p):
         try:

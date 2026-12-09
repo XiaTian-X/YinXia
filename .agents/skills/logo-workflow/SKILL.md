@@ -119,8 +119,8 @@ description: 印夏（YinXia）的核心操作流，包括需求访谈、独立/
 3. 放入版式（`releases/rN/layouts/`）：
    - **必需** `primary.svg`（主版，已由版本起稿）；
    - 可选 `icon.svg`（纯图形，用于小尺寸与图标类目标，缺省时用 primary）、`horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（带文字的组合版；拼音字标用 wordmark-pinyin，英文名用 wordmark-en）；
-   - App 图标、头像、Android 图标默认由主版**自动排版**（品牌底色 `app_background` + 图形配色 `icon_mode`）；
-     效果不满意时才放手工覆盖 `app-icon.svg` / `avatar.svg`（avatar 的底色元素须带 `id="background"`）；
+   - App 图标、网站图标与头像**不放在发布里**：需要专门设计时用 `./logo icon`（见第 4.5 节）；没有时导出按标志自动排版
+     （品牌底色 `app_background` + 图形配色 `icon_mode`）。旧发布中已提交的 `app-icon.svg` / `avatar.svg` 照常使用，新发布不再接受；
    - 单色/反白自动换色效果不好时，可提供 `<版式>.mono.svg` / `<版式>.reversed.svg`。
 4. 提交前必须：在 `release.md` 的“决策依据”中写明并引用 `decisions/NNN-*.md`（钩子校验存在）；
    填完 `guide.md`（标志结构、名称写法、最小尺寸、安全留白、错误用法、商标与授权）——它会进入交付物，未填完时 `export` 会拒绝。
@@ -135,8 +135,28 @@ description: 印夏（YinXia）的核心操作流，包括需求访谈、独立/
    - `./logo render <slug> [版式] --mode mono --size 800`：任意版式、配色、尺寸的单张图；
    - 产物在 `projects/<slug>/dist/<发布号>/`，附 `manifest.json`（每个目标由哪个系统版本与渲染器生成、各文件 sha256）；
      需要交付时把该目录发给对方。`render` 的单张图在 `dist/render/<发布号>/`，不属于交付目录；
-     app-icon / avatar 的配色由 `[export] icon_mode` 决定，不接受 `--mode`。
+     app-icon / avatar 按导出时的实际来源输出（选定的应用图标、旧的手工覆盖或自动排版），不接受 `--mode`。
+   - 导出会列出 app、favicon、avatar 各用途的来源；某用途还在按标志自动排版时会提醒，由用户决定是否单独设计。
    - 需要标记交付时：`./logo state <slug> stage=delivered` 并提交。
+
+## 4.5 应用图标与头像（./logo icon）
+App 图标、网站图标、社交头像从标志派生，但显示方式（满版底色、圆角或圆形裁切、16px）和表达（简化、只取一部分、换底色）都可能与标志不同。
+它们不是标志的新版本，单独放在 `<slug>/icons/NNN-名称/`，有自己的版本、评审和决策，并记录依据的是哪个标志发布。
+1. 新建：`./logo icon new <slug> <英文短名> --uses app,favicon,avatar --title "<中文名>"`（用途按需选；默认依据当前发布）。
+   填写 `icon.md` 的“与标志的关系”（取自标志哪些元素、为什么不同）与“视觉说明”。
+2. 起稿与迭代：`./logo icon version <slug> 001`。首个版本按标志自动排版起稿，底色在 `<g id="background">`、图形在 `<g id="foreground">`
+   （Android 自适应图标据此拆层；没有分组时整张图当前景、品牌底色当背景）。16/32px 需要简化时在同一版本放 `small.svg`。
+   颜色用色板，另可用配色模式的映射色与纯黑白（如品牌色底上的白色图形）；文字须转曲。提交后 `icon.svg` / `small.svg` 冻结。
+3. 预览：`./logo icon preview <slug> 001[/v002]`（iOS 圆角、Android 圆形与分层安全区、16/32/64px、深色底、单色），**把图发给用户**；
+   多个版本用 `./logo icon compare <slug> 001 [--mode mono]`。notes.md 的“与标志的差异”“自查”如实填写。
+4. 选定：先 `./logo decision <slug> …` 记下为什么选这个版本，再 `./logo icon select <slug> 001 v002 --decision <编号>`。
+   每个用途（app / favicon / avatar）同时只能由一个图标负责。统一型 / 背书型子品牌须先系列评审：
+   `./logo series compare <系列> --with <子品牌>=icon:001 [--with <母品牌>=icon:001]`，用户通过后 `series review … --with <子品牌>=icon:001`。
+5. 选定后：有 `latest/` 的项目运行 `./logo latest <slug>`（图标固定地址 `<slug>-icon-<编号-名称>-latest.svg`），`./logo index` 更新首页，一起提交；
+   `./logo export <slug> ios android favicon avatar` 改用选定的图标，manifest 记录每个用途来自哪个图标版本。
+6. 标志出新发布后：`check` / `status` 会持续提醒，问用户后 `./logo icon follow <slug> 001 --result follow|keep --note "…"`；
+   选择跟进时按新标志出新版本并选定，跟进才算完成。
+7. 旧发布里的 `app-icon.svg` / `avatar.svg`：`./logo icon adopt <slug> rN avatar` 转成图标的 v001（注明来源），补写文档后照常选定。
 
 ## 5. 检查结果的处理
 - ✗ 错误：必须修复后才能提交（钩子会拦截）。
