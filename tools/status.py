@@ -86,6 +86,10 @@ def project_todo(p: "logo.Project") -> list[dict]:
         guide = p.dir / "releases" / cur / "guide.md"
         if guide.exists() and logo.unfilled_placeholders(f"{p.slug}/releases/{cur}/guide.md", logo.read_utf8(guide)):
             add("交付", f"当前发布 {cur} 的 guide.md 未填完，无法导出", "未提交时填完；已提交则 ./logo release --from 新建发布")
+        import icons  # 延迟导入：icons.py 依赖 logo
+        if (stale := icons.stale_delivery(p)):
+            add("交付", f"dist/{cur} 中的 {'、'.join(stale)} 不是用当前的应用图标生成的",
+                f"./logo export {p.slug} {' '.join(stale)} 重新生成后再交付")
         terms: list[str] = []
         importer.terms_warnings(p, terms)
         for w in terms:
@@ -138,7 +142,7 @@ def global_todo() -> list[dict]:
 
 def cmd_status(a) -> None:
     if not logo.projects_repo_ready():
-        raise logo.LogoError(f"项目仓库 {logo.rel(logo.PROJECTS)}/ 尚未初始化，请先运行 {logo.cli_prefix()} setup")
+        raise logo.LogoError(logo.missing_repo_hint())
     projects = [logo.Project(a.slug)] if a.slug else logo.all_projects()
     data = {"repository": logo.REPOSITORY_ID, "projects": [], "global": [] if a.slug else global_todo()}
     for p in projects:

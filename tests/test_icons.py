@@ -93,6 +93,18 @@ class IconWorkflowTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)  # 版本提交后冻结
         self.assertIn("icon.svg", "\n".join(ws.blocked(r)))
 
+    def test_status_flags_delivery_made_before_icon_selection(self):
+        ws = self.ws
+        ws.logo("export", "demo", "ios")
+        self.assertNotIn("不是用当前的应用图标生成的", ws.logo("status").stdout)
+        self.new_icon()
+        num = self.decision("pick-icon")
+        ws.logo("icon", "select", "demo", "001", "v001", "--decision", num)
+        out = ws.logo("status").stdout
+        self.assertIn("dist/r1 中的 ios 不是用当前的应用图标生成的", out)
+        ws.logo("export", "demo", "ios")
+        self.assertNotIn("不是用当前的应用图标生成的", ws.logo("status").stdout)
+
     def test_one_icon_per_use_and_documents_required(self):
         ws = self.ws
         self.new_icon()

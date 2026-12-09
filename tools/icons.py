@@ -185,6 +185,34 @@ def export_sources(p: "logo.Project", ldir: Path, targets: list[str]) -> dict[st
     return {u: source(p, ldir, u)[1] for u in uses}
 
 
+def stale_delivery(p: "logo.Project") -> list[str]:
+    """当前发布的交付目录里，图形来源与现在不一致的目标（如导出后又选定了新图标），需要重新导出。
+    旧的导出记录没有来源时，只有之后选定了图标才算过期，避免对没变的交付物误报。"""
+    rid = p.cfg.get("state", {}).get("current_release")
+    manifest = p.dir / "dist" / (rid or "") / "manifest.json"
+    if not rid or not manifest.exists():
+        return []
+    try:
+        targets = json.loads(manifest.read_text(encoding="utf-8")).get("targets", {})
+        ldir = p.release_dir(rid) / "layouts"
+    except (OSError, ValueError, AttributeError, logo.LogoError):
+        return []
+    out = []
+    for target, record in targets.items() if isinstance(targets, dict) else []:
+        if target not in TARGET_USES or not isinstance(record, dict):
+            continue
+        recorded = record.get("sources")
+        for use in TARGET_USES[target]:
+            try:
+                now = source(p, ldir, use)[1]
+            except logo.LogoError:
+                continue
+            if (recorded.get(use) != now) if isinstance(recorded, dict) else "icon" in now:
+                out.append(target)
+                break
+    return out
+
+
 def validate_selected(p: "logo.Project", targets: list[str]) -> None:
     """导出前检查这次要用到的选定图标（与发布版式一样，不合规范就不导出）。"""
     errors: list[str] = []
