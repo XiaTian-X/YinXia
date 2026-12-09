@@ -171,7 +171,8 @@ class IconWorkflowTest(unittest.TestCase):
 
 @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
 class IconSeriesTest(SeriesBase):
-    def test_sub_brand_icon_needs_series_review(self):
+    def test_sub_brand_icon_needs_no_series_review(self):
+        """应用图标可以与标志、系列风格不同：子品牌选定图标不要求系列评审，需要时仍可与系列对比。"""
         ws = self.ws
         food = self.released_family("endorsed")
         ws.logo("index")
@@ -183,13 +184,28 @@ class IconSeriesTest(SeriesBase):
         ws.logo("decision", "food", "icon", "--title", "选定图标")
         fill_doc(sorted((food / "decisions").glob("*-icon.md"))[-1])
         num = sorted((food / "decisions").glob("*-icon.md"))[-1].name[:3]
-        r = ws.logo("icon", "select", "food", "001", "v001", "--decision", num, ok=False)
-        self.assertIn("须先做系列评审", r.stderr)
-        out = ws.logo("series", "compare", "pets", "--with", "food=icon:001").stdout
-        self.assertIn("food（子品牌，icon:001-app/v001）", out)
-        ws.logo("series", "review", "pets", "--result", "pass", "--note", "用户：和母品牌一致", "--with", "food=icon:001")
         ws.logo("icon", "select", "food", "001", "v001", "--decision", num)
-        self.assertIn("food icon:001-app/v001", (ws.projects / "_series" / "pets" / "series.md").read_text(encoding="utf-8"))
+        self.assertNotIn("icon:", (ws.projects / "_series" / "pets" / "series.md").read_text(encoding="utf-8"))  # 没有为图标补评审
+        out = ws.logo("series", "compare", "pets", "--with", "food=icon:001").stdout  # 可选的对比仍然可用
+        self.assertIn("food（子品牌，icon:001-app/v001）", out)
+        self.assertIn("选定图标不要求系列评审", out)
+        self.assertNotIn("series review", out)  # 不引导为图标补评审
+
+
+@unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+class IconMaskTest(unittest.TestCase):
+    def test_masked_keeps_icon_inside_shape(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        import icons
+        with tempfile.TemporaryDirectory() as td:
+            png = Path(td) / "icon.png"
+            subprocess.run(["magick", "-size", "260x260", "xc:#336699", str(png)], check=True)
+            for shape in ("rounded", "circle"):
+                out = icons.masked(png, shape, Path(td) / f"{shape}.png", 260)
+                self.assertEqual(pixel(out, "w/2", "h/2")[:6], "336699")  # 遮罩内保留图标
+                self.assertEqual(pixel(out, "1", "1")[:6], "E8E8E8")      # 遮罩外是灰底
 
 
 class IconRulesTest(unittest.TestCase):

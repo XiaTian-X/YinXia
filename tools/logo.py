@@ -1219,6 +1219,18 @@ def load_fonts() -> list[dict]:
     return load_toml(FONTS_TOML).get("font", [])
 
 
+def label_font_args() -> list[str]:
+    """拼图标注用的中文字体（magick 的默认字体没有中文）：取已下载、校验通过的中文登记字体；都没有时用默认字体。"""
+    for fid in ("source-han-sans-sc-bold", "lxgw-wenkai-medium"):
+        try:
+            f = find_font(fid)
+        except LogoError:
+            continue
+        if font_status(f) == "已就绪":
+            return ["-font", str(FONTS_DIR / f["file"])]
+    return []
+
+
 def find_font(font_id: str) -> dict:
     for f in load_fonts():
         if f.get("id") == font_id:

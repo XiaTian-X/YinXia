@@ -150,8 +150,8 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
 3. 预览：`./logo icon preview <slug> 001[/v002]`（iOS 圆角、Android 圆形与分层安全区、16/32/64px、深色底、单色），**把图发给用户**；
    多个版本用 `./logo icon compare <slug> 001 [--mode mono]`。notes.md 的“与标志的差异”“自查”如实填写。
 4. 选定：先 `./logo decision <slug> …` 记下为什么选这个版本，再 `./logo icon select <slug> 001 v002 --decision <编号>`。
-   每个用途（app / favicon / avatar）同时只能由一个图标负责。统一型 / 背书型子品牌须先系列评审：
-   `./logo series compare <系列> --with <子品牌>=icon:001 [--with <母品牌>=icon:001]`，用户通过后 `series review … --with <子品牌>=icon:001`。
+   每个用途（app / favicon / avatar）同时只能由一个图标负责。图标是标志的延伸，风格可以与标志和系列不同，
+   选定不要求系列评审；用户想和系列放在一起看时，可用 `./logo series compare <系列> --with <子品牌>=icon:001 [--with <母品牌>=icon:001]`。
 5. 选定后：有 `latest/` 的项目运行 `./logo latest <slug>`（图标固定地址 `<slug>-icon-<编号-名称>-latest.svg`），`./logo index` 更新首页，一起提交；
    `./logo export <slug> ios android favicon avatar` 改用选定的图标，manifest 记录每个用途来自哪个图标版本。
 6. 标志出新发布后：`check` / `status` 会持续提醒，问用户后 `./logo icon follow <slug> 001 --result follow|keep --note "…"`；

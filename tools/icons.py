@@ -492,8 +492,9 @@ def masked(png: Path, shape: str, out: Path, size: int) -> Path:
     draw = f"roundrectangle 0,0 {size - 1},{size - 1} {r},{r}" if shape == "rounded" else \
         f"circle {size / 2},{size / 2} {size / 2},0"
     logo.run(["magick", "-size", f"{size}x{size}", "xc:black", "-fill", "white", "-draw", draw, str(mask)])
+    # 铺底前切回 Over：否则 CopyOpacity 会沿用到 -flatten，只剩灰底
     logo.run(["magick", str(png), str(mask), "-alpha", "off", "-compose", "CopyOpacity", "-composite",
-              "-background", "#E8E8E8", "-flatten", str(out)])
+              "-compose", "Over", "-background", "#E8E8E8", "-flatten", str(out)])
     return out
 
 
@@ -529,13 +530,14 @@ def cmd_preview(a) -> None:
             bg, fg = layer(text, "background"), layer(text, "foreground")
             if bg and fg:
                 cell("bg", logo.render_text(bg, t / "bg.png", 260), "Android 背景层")
-                fpng = logo.render_text(fg, t / "fg.png", 260)
+                fpng = logo.render_text(text, t / "fg.png", 260)  # 前景叠在背景上看，浅色图形也看得清
                 radius = 130 * ap.get("adaptive_safe_zone", 66 / 108)
                 logo.run(["magick", str(fpng), "-fill", "none", "-stroke", "#E53935", "-strokewidth", "2",
                           "-draw", f"circle 130,130 130,{130 - radius}", str(fpng)])
-                cell("fg", fpng, "Android 前景层（红圈为安全区）", bg="#F4F4F4")
+                cell("fg", fpng, "Android 前景层（红圈内为安全区）")
         out.parent.mkdir(parents=True, exist_ok=True)
-        logo.run(["magick", "montage", *cells, "-tile", "4x", "-geometry", "+6+6", "-background", "#DDDDDD", str(out)])
+        logo.run(["magick", "montage", *logo.label_font_args(), *cells, "-tile", "4x", "-geometry", "+6+6",
+                  "-background", "#DDDDDD", str(out)])
     print(f"预览：{logo.rel(out)}")
     print(f"{idir.name}/{vdir.name}，用途：{'、'.join(uses)}；每格下方标明显示方式，请把图发给用户看")
 
@@ -558,23 +560,10 @@ def cmd_compare(a) -> None:
             logo.run(["magick", str(png), "-background", "white", "-gravity", "center", "-extent", "320x320", str(c)])
             cells.extend(["-label", vid, str(c)])
         out.parent.mkdir(parents=True, exist_ok=True)
-        logo.run(["magick", "montage", *cells, "-tile", f"{min(len(vids), 4)}x", "-geometry", "+6+6",
+        logo.run(["magick", "montage", *logo.label_font_args(), *cells, "-tile", f"{min(len(vids), 4)}x", "-geometry", "+6+6",
                   "-background", "#DDDDDD", str(out)])
     print(f"对比图：{logo.rel(out)}" + ("" if a.mode == "color" else f"（{a.mode} 配色）"))
     print(f"顺序：{', '.join(vids)}")
-
-
-def series_gate(p: "logo.Project", ref: str) -> None:
-    """统一型 / 背书型子品牌选定图标前，须有该图标版本通过的系列评审。"""
-    import series  # 延迟导入：series.py 依赖 logo
-    m = series.membership(p)
-    if not m or m.get("role") != "sub" or series.load_series(m["id"]).get("architecture") not in series.INHERITING:
-        return
-    if not series.review_passed(m["id"], p.slug, ref):
-        raise logo.LogoError(
-            f"{p.slug} 是系列 {m['id']} 的子品牌，选定 {ref} 前须先做系列评审：./logo series compare {m['id']} "
-            f"--with {p.slug}={ref}（可加 --with <母品牌>=icon:<编号> 对比母品牌的图标），按清单向用户逐条确认，"
-            f"用户通过后 ./logo series review {m['id']} --result pass --note \"用户意见\" --with {p.slug}={ref}")
 
 
 def cmd_select(a) -> None:
@@ -599,7 +588,7 @@ def cmd_select(a) -> None:
         if clash and oc["state"].get("selected"):
             raise logo.LogoError(f"用途 {'、'.join(clash)} 已由 {other.name}（{oc['state']['selected']}）负责；"
                                  "每个用途只能由一个图标负责，先调整用途或取消那边的选定")
-    series_gate(p, f"icon:{idir.name}/{vdir.name}")
+    # 应用图标是标志的延伸，风格可以与标志和系列不同，选定不要求系列评审；需要时可用 series compare --with <项目>=icon:<编号> 对比
     st = cfg["state"]
     st["selected"] = vdir.name
     if st.get("pending") and version_release(vdir) == st["pending"]:
@@ -687,7 +676,7 @@ def register(sub) -> None:
     c.add_argument("versions", nargs="*", help="版本，如 v001 v002（默认全部）")
     c.add_argument("--mode", default="color", help="配色：color（默认）/ mono / reversed")
     c.set_defaults(fn=cmd_compare)
-    c = ss.add_parser("select", help="选定图标版本（须引用决策记录；系列子品牌须先通过系列评审）")
+    c = ss.add_parser("select", help="选定图标版本（须引用决策记录）")
     c.add_argument("slug")
     c.add_argument("icon")
     c.add_argument("version", help="如 v002")
