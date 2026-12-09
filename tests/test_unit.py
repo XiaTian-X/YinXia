@@ -386,6 +386,18 @@ class ShapingTest(unittest.TestCase):
         self.assertEqual([(g[0] == 0, g[1]) for g in glyphs], [(False, 0), (True, 1), (False, 2)])
 
 
+class LabelFontTest(unittest.TestCase):
+    def test_label_font_is_a_ready_cjk_font_or_default(self):
+        """拼图标注要能显示中文：有已下载的中文登记字体就用它，否则回到 magick 默认字体。"""
+        args = logo.label_font_args()
+        if args:
+            self.assertEqual(args[0], "-font")
+            self.assertTrue(Path(args[1]).is_file())
+            self.assertIn(Path(args[1]).name, {"SourceHanSansSC-Bold.otf", "LXGWWenKai-Medium.ttf"})
+        else:
+            self.assertFalse(any(f.name in {"SourceHanSansSC-Bold.otf", "LXGWWenKai-Medium.ttf"} for f in FONT_BINARIES))
+
+
 class SkillDocsTest(unittest.TestCase):
     """技能与参考文档之间的相对链接必须有效：设计方法、中文排版等参考文件被技能正文引用。"""
 

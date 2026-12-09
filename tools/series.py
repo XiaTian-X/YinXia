@@ -229,7 +229,7 @@ def compare_set(sid: str, with_: list[str] | None) -> list[tuple["logo.Project",
             continue
         if ref.startswith("icon:"):
             import icons  # 延迟导入：icons.py 依赖 logo
-            ref = icons.resolve_ref(p, ref)[0]  # 规范写法，评审记录与选定时的核对一致
+            ref = icons.resolve_ref(p, ref)[0]  # 规范写法（icon:001-名称/v002），对比图与可选的评审记录一致
         elif logo.RELEASE_RE.fullmatch(ref):
             p.release_dir(ref)
         else:
@@ -278,11 +278,16 @@ def cmd_compare(a) -> None:
                           str(cell)])
                 cells += ["-label", f"{p.slug} · {role} · {ref} · {'32px' if size < 100 else mode}", str(cell)]
         out.parent.mkdir(parents=True, exist_ok=True)
-        logo.run(["magick", "montage", *cells, "-tile", f"{len(items)}x3", "-geometry", "+8+8",
+        logo.run(["magick", "montage", *logo.label_font_args(), *cells, "-tile", f"{len(items)}x3", "-geometry", "+8+8",
                   "-background", "#DDDDDD", str(out)])
     print(f"系列对比图：{logo.rel(out)}")
     print("每列一个成员：" + "、".join(f"{p.slug}（{ROLES.get(role, role)}，{ref}）" for p, role, ref in items))
     print("三行依次为：彩色、单色（看结构是否一致）、32px 放大（看小尺寸下是否还像一家）")
+    if (shown := [f"{p.slug} {ref}" for p, _, ref in items if ref.startswith("icon:")]):
+        # 应用图标是标志的延伸，风格可以与系列不同：对比只供参考，不列评审清单、不要求记录
+        print(f"\n对比含应用图标（{'、'.join(shown)}）：只供用户参考，选定图标不要求系列评审；"
+              "用户的意见可追加到该图标版本的 notes.md。评审标志时请不带 icon: 重新对比")
+        return
     rules = checklist(a.id)
     if rules:
         print(f"\n评审清单（来自 {rules_path(a.id)}，请逐条向用户确认）：")
