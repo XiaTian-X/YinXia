@@ -89,6 +89,7 @@ FROZEN_PATTERNS = [
     re.compile(r"^[^/]+/concepts/\d{3}-[^/]+\.(png|jpe?g|webp)$"),
     re.compile(r"^[^/]+/covers/[^/]+/assets/\d{3}-[^/]+\.(png|jpe?g|webp)$"),  # 封面素材登记后不可替换
     re.compile(r"^_series/[^/]+/covers/[^/]+/assets/\d{3}-[^/]+\.(png|jpe?g|webp)$"),  # 家族封面素材同样
+    re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/(icon|small)\.svg$"),  # 应用图标版本
 ]
 
 APPEND_ONLY_PATTERNS = [
@@ -102,6 +103,8 @@ APPEND_ONLY_PATTERNS = [
     re.compile(r"^_series/[^/]+/series\.md$"),
     re.compile(r"^_series/[^/]+/covers/[^/]+/cover\.md$"),
     re.compile(r"^_series/[^/]+/covers/[^/]+/assets/[^/]+\.md$"),
+    re.compile(r"^[^/]+/icons/[^/]+/icon\.md$"),
+    re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/notes\.md$"),
 ]
 
 # 系统仓库允许提交的文件（相对仓库根目录，精确到目录与文件类型）；与 .gitignore 的白名单保持一致
@@ -159,6 +162,8 @@ PROJECT_FILE_PATTERNS = [re.compile(p) for p in (
     r"covers/\d{3}-[a-z0-9-]+/[0-9.]+x[0-9.]+\.svg",
     r"covers/\d{3}-[a-z0-9-]+/assets/\d{3}-[a-z0-9-]+\.(md|png|jpe?g|webp)",
     r"latest/[a-z0-9.-]+-latest\.svg",  # 当前发布的固定地址副本，由 ./logo latest 生成
+    r"icons/\d{3}-[a-z0-9-]+/icon\.(toml|md)",  # 应用图标，由 ./logo icon 管理
+    r"icons/\d{3}-[a-z0-9-]+/v\d{3}/(icon\.svg|small\.svg|notes\.md)",
 )]
 
 # 项目文档与其模板（用于检测未填写的模板占位）
@@ -172,6 +177,8 @@ DOC_TEMPLATES = [
     (re.compile(r"^[^/]+/concepts/\d{3}-[^/]+\.md$"), "concept.md"),
     (re.compile(r"^[^/]+/covers/[^/]+/cover\.md$"), "cover.md"),
     (re.compile(r"^[^/]+/covers/[^/]+/assets/\d{3}-[^/]+\.md$"), "cover-asset.md"),
+    (re.compile(r"^[^/]+/icons/[^/]+/icon\.md$"), "icon.md"),
+    (re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/notes\.md$"), "icon-notes.md"),
     # 系列规则按架构使用不同模板，同一路径匹配多个模板时合并检测
     (re.compile(r"^_series/[^/]+/series\.md$"), "series-unified.md"),
     (re.compile(r"^_series/[^/]+/series\.md$"), "series-endorsed.md"),
@@ -198,13 +205,13 @@ RELEASE_LAYOUT_CHECKLIST = "\n".join((
     "- [ ] `primary.svg`（必需：主版）",
     "- [ ] `icon.svg`（可选：纯图形版，用于小尺寸与图标类目标；缺省时用 primary）",
     "- [ ] `horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（可选：带文字的组合版）",
-    "- [ ] `app-icon.svg` / `avatar.svg`（可选：自动排版不满意时的手工覆盖）",
+    "- App 图标、网站图标与头像不放在发布里：用 ./logo icon 单独设计（没有时导出按标志自动排版）",
 ))
 
 # Logo 资产：标志版式（svg 目标与单色结构检查的对象）与按需生成的目标
 LOGO_LAYOUTS = ("primary", "icon", "horizontal", "wordmark-cn", "wordmark-en", "wordmark-pinyin")
-MANUAL_LAYOUTS = ("app-icon", "avatar")  # 自动排版不满意时的手工覆盖
-LAYOUT_NAMES_HINT = "可用：" + "、".join(LOGO_LAYOUTS + MANUAL_LAYOUTS) + " 及 <标志版式>.<配色>.svg"
+MANUAL_LAYOUTS = ("app-icon", "avatar")  # 旧发布中的手工覆盖：已冻结的照常使用，新发布改用 ./logo icon
+LAYOUT_NAMES_HINT = "可用：" + "、".join(LOGO_LAYOUTS) + " 及 <标志版式>.<配色>.svg"
 TARGET_NAMES = ("svg", "favicon", "ios", "android", "avatar")
 LEGACY_PROFILE_TARGETS = {"general": "svg", "favicon": "favicon", "ios": "ios", "android": "android",
                           "social": "avatar"}  # 旧写法 [export] profiles 的换算
@@ -472,6 +479,7 @@ class Project:
         files = [v / "logo.svg" for d in self.directions() for v in self.versions_in(d)]
         files += [f for rd in self.releases() for f in sorted((rd / "layouts").glob("*.svg"))]
         files += sorted((self.dir / "covers").glob("*/*.svg"))  # 封面中的标题等文字同样计入
+        files += sorted((self.dir / "icons").glob("*/v[0-9][0-9][0-9]/*.svg"))  # 应用图标同样计入
         found: dict[str, list[str]] = {}
         for f in files:
             if not f.exists():
@@ -582,7 +590,7 @@ def latest_name(slug: str, layout: str, mode: str) -> str:
 
 
 def latest_files(p: "Project", ldir: Path, read=None) -> dict[str, bytes]:
-    """由发布版式生成 latest/ 应有的全部文件 {文件名: 内容}：与 export 的 svg 目标同源（含配色覆盖文件）。
+    """由发布版式与选定的应用图标生成 latest/ 应有的全部文件 {文件名: 内容}：与 export 的 svg 目标同源（含配色覆盖文件）。
     read(path) 返回文件内容或 None，提交检查时读暂存区。"""
     read = read or (lambda f: f.read_bytes() if f.exists() else None)
     out = {}
@@ -594,6 +602,15 @@ def latest_files(p: "Project", ldir: Path, read=None) -> dict[str, bytes]:
             override = read(ldir / f"{name}.{mode}.svg") if mode != "color" else None
             out[latest_name(p.slug, name, mode)] = override if override is not None else \
                 recolor_text(decode_utf8(base, ldir / f"{name}.svg"), p.mode_map(mode)).encode("utf-8")
+    import icons  # 延迟导入：icons.py 依赖本模块
+    for idir in icons.project_icons(p):  # 选定的应用图标：<slug>-icon-<编号-名称>-latest.svg
+        try:
+            sel = icons.icon_cfg(idir)["state"].get("selected", "")
+        except LogoError:
+            continue
+        data = read(idir / sel / "icon.svg") if sel else None
+        if data is not None:
+            out[latest_name(p.slug, f"icon-{idir.name}", "color")] = data
     return out
 
 
@@ -643,21 +660,15 @@ def icon_mode(p: Project) -> str:
 
 
 def app_icon_text(p: Project, ldir: Path) -> str:
-    """App 图标（iOS / Google Play / Android 旧版 / Apple 触控）：手工覆盖 app-icon.svg，否则自动排版。"""
-    if (ldir / "app-icon.svg").exists():
-        return read_utf8(ldir / "app-icon.svg")
-    comp = load_targets()["compose"]
-    return compose_svg(layout_mode_text(p, ldir, mark_layout(ldir), icon_mode(p)), comp["app_icon_content"],
-                       app_background(p))
+    """App 图标（iOS / Google Play / Android 旧版 / Apple 触控）：选定的应用图标 → 旧发布的 app-icon.svg → 自动排版。"""
+    import icons  # 延迟导入：icons.py 依赖本模块
+    return icons.source(p, ldir, "app")[0]
 
 
 def avatar_text(p: Project, ldir: Path) -> str:
-    """头像：手工覆盖 avatar.svg，否则品牌底色铺满、图形缩进圆形安全区。"""
-    if (ldir / "avatar.svg").exists():
-        return read_utf8(ldir / "avatar.svg")
-    comp = load_targets()["compose"]
-    return compose_svg(layout_mode_text(p, ldir, mark_layout(ldir), icon_mode(p)), comp["avatar_content"],
-                       app_background(p))
+    """头像：选定的应用图标 → 旧发布的 avatar.svg → 品牌底色铺满、图形缩进圆形安全区。"""
+    import icons  # 延迟导入：icons.py 依赖本模块
+    return icons.source(p, ldir, "avatar")[0]
 
 
 def android_foreground_text(p: Project, ldir: Path, mode: str) -> str:
@@ -690,9 +701,8 @@ def write_ico(pngs: list[Path], out: Path) -> Path:
     return out
 
 
-def avatar_safe_warning(ldir: Path, av: dict) -> str | None:
-    """检查手工头像 avatar.svg 的图形是否超出圆形安全区（自动排版的头像天生合规）。"""
-    layout = ldir / "avatar.svg"
+def avatar_safe_warning(layout: Path, av: dict) -> str | None:
+    """检查手工头像（旧发布的 avatar.svg 或头像用途的应用图标）的图形是否超出圆形安全区（自动排版的头像天生合规）。"""
     if not layout.exists():
         return None
     try:
@@ -712,6 +722,7 @@ def avatar_safe_warning(ldir: Path, av: dict) -> str | None:
 
 def target_warnings(p: Project, ldir: Path) -> list[str]:
     """按项目声明的目标检查发布：品牌底色配置、手工覆盖文件、Android 安全区、单色结构。"""
+    import icons  # 延迟导入：icons.py 依赖本模块
     targets = project_targets(p)
     out = []
     if set(targets) & {"favicon", "ios", "android", "avatar"}:
@@ -720,16 +731,18 @@ def target_warnings(p: Project, ldir: Path) -> list[str]:
         except LogoError as e:
             out.append(str(e))
             return out
-    if set(targets) & {"ios", "android", "favicon"} and (ldir / "app-icon.svg").exists():
+    designed = {use for use in ("app", "avatar") if icons.selected(p, use)}  # 选定的应用图标由 icons 模块检查
+    if set(targets) & {"ios", "android", "favicon"} and "app" not in designed and (ldir / "app-icon.svg").exists():
         if (w := app_icon_transparency_warning(ldir / "app-icon.svg")):
             out.append(w)
-    if "avatar" in targets and (w := avatar_safe_warning(ldir, load_targets()["avatar"])):
+    if "avatar" in targets and "avatar" not in designed and \
+            (w := avatar_safe_warning(ldir / "avatar.svg", load_targets()["avatar"])):
         out.append(w)
-    auto = [(n, f) for n, f, ts in (("app-icon", app_icon_text, {"ios", "android", "favicon"}),
-                                    ("avatar", avatar_text, {"avatar"}))
-            if set(targets) & ts and not (ldir / f"{n}.svg").exists()]
+    auto = [(n, f) for n, use, f, ts in (("app-icon", "app", app_icon_text, {"ios", "android", "favicon"}),
+                                         ("avatar", "avatar", avatar_text, {"avatar"}))
+            if set(targets) & ts and use not in designed and not (ldir / f"{n}.svg").exists()]
     mode = icon_mode(p)
-    users = [n for n, _ in auto] + (["Android 前景层"] if "android" in targets else [])
+    users = [n for n, _ in auto] + (["Android 前景层"] if "android" in targets and "app" not in designed else [])
     if users and mode != "color":  # 自动排版用非彩色图形时，图形在该配色下是否糊成一块
         mark = mark_layout(ldir)
         if (w := structure_warning(f"{rel(ldir)}: 自动排版的 {'、'.join(users)}（icon_mode={mode}）",
@@ -741,7 +754,7 @@ def target_warnings(p: Project, ldir: Path) -> list[str]:
             out.append(f"{rel(ldir)}: 自动排版的 {name} 中图形与底色几乎无法区分（icon_mode={icon_mode(p)}，"
                        f"app_background={app_background(p)}）；请换 [export] icon_mode 或 app_background，"
                        f"或提供 {name}.svg 手工覆盖")
-    if "android" in targets:
+    if "android" in targets and "app" not in designed:
         with tempfile.TemporaryDirectory() as td:
             fg = render_text(android_foreground_text(p, ldir, icon_mode(p)), Path(td) / "fg.png",
                              load_targets()["android"]["adaptive_size"])
@@ -1125,7 +1138,7 @@ def cmd_release(a) -> None:
         # 系统不认识的文件（如旧发布中的 cover-*.svg，封面已改由 ./logo cover 管理）不继承
         layouts.mkdir(parents=True)
         for f in sorted((p.release_dir(src) / "layouts").glob("*.svg")):
-            if is_layout_file(f.name):
+            if is_layout_file(f.name) and f.stem not in MANUAL_LAYOUTS:
                 shutil.copyfile(f, layouts / f.name)
             else:
                 skipped.append(f.name)
@@ -1148,7 +1161,12 @@ def cmd_release(a) -> None:
                 selected_direction=root_version.split("-")[0], selected_version=root_version)
     print(f"已创建发布：{rid} → {rel(rdir)}（定稿版本：{root_version}）")
     if skipped:
-        print(f"未继承 {src} 中不属于 Logo 版式的文件：{', '.join(skipped)}（封面请用 ./logo cover 管理）")
+        manual = [f for f in skipped if f[:-4] in MANUAL_LAYOUTS]
+        if manual:
+            print(f"未继承 {src} 中的 {', '.join(manual)}：App 图标与头像已改由 ./logo icon 管理，"
+                  f"可用 ./logo icon adopt {p.slug} {src} <app-icon|avatar> 转入")
+        if (other := [f for f in skipped if f not in manual]):
+            print(f"未继承 {src} 中不属于 Logo 版式的文件：{', '.join(other)}（封面请用 ./logo cover 管理）")
     if VERSION_ID_RE.match(src) and (layouts / "primary.svg").exists():
         print(f"已用 {src}/logo.svg 起稿主版 layouts/primary.svg：提交前可调整（如留白），提交后冻结")
     print(f"其余版式可选（见 release.md 清单）；完成后用 {cli_prefix()} preview 查看自动排版效果")
@@ -1490,15 +1508,14 @@ def cmd_preview(a) -> None:
         if not layouts:
             raise LogoError(f"{a.target} 还没有任何版式")
         ldir = rdir / "layouts"
-        known = set(LOGO_LAYOUTS) | {"app-icon", "avatar"}  # 旧发布中的 cover-* 不属于 Logo 资产，不再预览
-        items = [(f.stem, read_utf8(f)) for f in layouts if f.stem.split(".")[0] in known]
-        try:  # 未手工覆盖时，附上自动排版的 App 图标与头像，导出前即可查看效果
-            if not (ldir / "app-icon.svg").exists():
-                items.append(("app-icon（自动排版）", app_icon_text(p, ldir)))
-            if not (ldir / "avatar.svg").exists():
-                items.append(("avatar（自动排版）", avatar_text(p, ldir)))
+        items = [(f.stem, read_utf8(f)) for f in layouts if f.stem.split(".")[0] in LOGO_LAYOUTS]
+        import icons  # 延迟导入：icons.py 依赖本模块
+        try:  # 附上导出时 App 图标与头像实际用的图形（选定的应用图标、旧的手工覆盖或自动排版）
+            for use in ("app", "avatar"):
+                text, origin = icons.source(p, ldir, use)
+                items.append((f"{use}（{icons.describe(origin)}）", text))
         except LogoError as e:
-            print(f"⚠ 无法预览自动排版：{e}")
+            print(f"⚠ 无法预览 App 图标与头像：{e}")
         with tempfile.TemporaryDirectory() as td:
             cells = []
             for i, (label, text) in enumerate(items):
@@ -1591,24 +1608,27 @@ def build_target(p: Project, ldir: Path, target: str, out: Path) -> None:
             for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
                 (out / f"{slug}-{name}-{mode}.svg").write_text(layout_mode_text(p, ldir, name, mode), encoding="utf-8")
     elif target == "favicon":
+        import icons  # 延迟导入：icons.py 依赖本模块
         fp = t["favicon"]
-        mark = layout_mode_text(p, ldir, mark_layout(ldir), "color")
-        pngs = {s: render_text(mark, out / f"favicon-{s}.png", s) for s in fp["sizes"]}
+        mark, small = icons.source(p, ldir, "favicon")[0], icons.small_source(p, ldir)
+        pngs = {s: render_text(small if s <= 32 else mark, out / f"favicon-{s}.png", s) for s in fp["sizes"]}
         write_ico([pngs[s] for s in fp["ico_sizes"]], out / "favicon.ico")
         render_text(app_icon_text(p, ldir), out / "apple-touch-icon.png", fp["apple_touch_size"], app_background(p))
     elif target == "ios":
         for s in t["ios"]["sizes"]:
             render_text(app_icon_text(p, ldir), out / f"AppIcon-{s}.png", s, app_background(p))  # 不透明
     elif target == "android":
+        import icons  # 延迟导入：icons.py 依赖本模块
         ap, bg = t["android"], app_background(p)
         icon = app_icon_text(p, ldir)
         for dens, s in ap["mipmap"].items():
             render_text(icon, out / f"mipmap-{dens}" / "ic_launcher.png", s)
         render_text(icon, out / f"play-store-{ap['play_store_size']}.png", ap["play_store_size"], bg)
         size = ap["adaptive_size"]
-        render_text(solid_svg(bg), out / "adaptive" / "ic_launcher_background.png", size)
-        render_text(android_foreground_text(p, ldir, icon_mode(p)), out / "adaptive" / "ic_launcher_foreground.png", size)
-        render_text(android_foreground_text(p, ldir, "mono"), out / "adaptive" / "ic_launcher_monochrome.png", size)
+        back, fore, mono = icons.android_layers(p, ldir)
+        render_text(back, out / "adaptive" / "ic_launcher_background.png", size)
+        render_text(fore, out / "adaptive" / "ic_launcher_foreground.png", size)
+        render_text(mono, out / "adaptive" / "ic_launcher_monochrome.png", size)
     elif target == "avatar":
         av = avatar_text(p, ldir)
         for s in t["avatar"]["sizes"]:
@@ -1623,7 +1643,8 @@ def short_head(repo: str) -> str:
     return r.stdout.decode().strip() if r.returncode == 0 else ""
 
 
-def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist: Path, built: list[str]) -> dict:
+def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist: Path, built: list[str],
+                      sources: dict[str, dict] | None = None) -> dict:
     """写入 guide.md（发布指南 + 色板与所用字体附录）与 manifest.json：只登记交付物（各目标目录与 guide.md），
     每个目标记录生成它的版本（只生成部分目标时，其余目标保留上次的记录）。"""
     guide_src = rdir / "guide.md"
@@ -1659,7 +1680,9 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
         current_files = {name: sha for name, sha in hashes.items() if name.startswith(target + "/")}
         previous_files = {name: sha for name, sha in old_files.items() if name.startswith(target + "/")}
         retained = old.get(target)
-        targets[target] = origin if target in built else retained if (
+        import icons  # 延迟导入：icons.py 依赖本模块
+        used = {u: (sources or {})[u] for u in icons.TARGET_USES.get(target, ()) if u in (sources or {})}
+        targets[target] = ({**origin, "sources": used} if used else origin) if target in built else retained if (
             isinstance(retained, dict) and current_files == previous_files) else dict.fromkeys(origin)
     manifest = {
         "project": p.slug,
@@ -1698,6 +1721,8 @@ def cmd_export(a) -> None:
         raise LogoError(f"未知目标：{', '.join(unknown)}（可选：{', '.join(TARGET_NAMES)}）")
     if not targets:
         raise LogoError("没有要生成的目标：在 [export] targets 中声明，或在命令中点名，如 ./logo export demo ios")
+    import icons  # 延迟导入：icons.py 依赖本模块
+    icons.validate_selected(p, targets)
     dist = p.dir / "dist" / rid
     build = p.dir / "dist" / f".build-{rid}"
     if build.exists():
@@ -1716,8 +1741,14 @@ def cmd_export(a) -> None:
         (build / t).rename(dist / t)
         shutil.rmtree(old, ignore_errors=True)
     shutil.rmtree(build, ignore_errors=True)
-    manifest = write_dist_extras(p, rid, rdir, root_version, dist, targets)
+    import icons  # 延迟导入：icons.py 依赖本模块
+    sources = icons.export_sources(p, ldir, targets)
+    manifest = write_dist_extras(p, rid, rdir, root_version, dist, targets, sources)
     print(f"已生成 {', '.join(targets)} → {rel(dist)}（{rid} ← {root_version}；目录内共 {len(manifest['files'])} 个文件，不提交）")
+    for use, origin in sources.items():
+        print(f"  {use}（{icons.USES[use]}）← {icons.describe(origin)}")
+        if "auto" in origin:
+            print(f"⚠ {use} 尚未设计专门的应用图标，按标志自动排版；需要时 ./logo icon new {p.slug} <英文短名> --uses {use}")
     committed = projects_paths("ls-tree", "-r", "--name-only", "-z", "HEAD")
     for w in target_warnings(p, ldir) + release_doc_warnings(p, rid, committed):
         print(f"⚠ {w}")
@@ -2034,6 +2065,11 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
             if not present(f):  # 未暂存的文件不会提交
                 continue
             check_svg(f, layout_palette(p, f, palette), errors, warnings, staged)
+            if f.stem in MANUAL_LAYOUTS and f.relative_to(PROJECTS).as_posix() not in committed:
+                msg = (f"{rel(f)}: 新发布不再接受 {f.name}；App 图标与头像请用 ./logo icon new {p.slug} … 单独设计"
+                       "（已提交的旧文件照常使用）")
+                (errors if staged else warnings).append(msg)
+                continue
             if not is_layout_file(f.name):
                 path = f.relative_to(PROJECTS).as_posix()
                 kind = "frozen" if path in committed else "new" if not staged else "staged" if path in indexed else ""
@@ -2084,6 +2120,8 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
 
     import covers  # 延迟导入：covers.py 依赖本模块
     covers.check_covers(p, errors, warnings, staged)
+    import icons  # 延迟导入：icons.py 依赖本模块
+    icons.check_icons(p, errors, warnings, staged)
     import importer  # 延迟导入：importer.py 依赖本模块
     importer.terms_warnings(p, warnings)
 
@@ -2119,7 +2157,7 @@ def check_latest(p: "Project", cur_rel: str | None, errors: list[str], staged: b
         parts = ([f"缺少 {', '.join(missing)}"] if missing else []) + \
                 ([f"多余 {', '.join(extra)}"] if extra else []) + \
                 ([f"内容与发布不一致 {', '.join(stale)}"] if stale else [])
-        errors.append(f"{rel(d)}: 与当前发布 {cur_rel} 不一致（{'；'.join(parts)}）；{fix}")
+        errors.append(f"{rel(d)}: 与当前发布 {cur_rel}（含选定的应用图标）不一致（{'；'.join(parts)}）；{fix}")
 
 
 def license_review_path(entry: dict) -> Path:
@@ -2718,6 +2756,26 @@ def readme_brand_details(cfg: dict, slugs: set[str]) -> dict[str, list[str]]:
     return details
 
 
+def readme_icons(p: Project, exists) -> list[str]:
+    """首页列出的选定应用图标：名称链接到 latest/ 固定地址（没有时链接版本文件），注明用途。"""
+    import icons  # 延迟导入：icons.py 依赖本模块
+    out = []
+    for idir in icons.project_icons(p):
+        try:
+            cfg = icons.icon_cfg(idir)
+        except LogoError:
+            continue
+        c, st = cfg["icon"], cfg["state"]
+        svg = idir / st.get("selected", "") / "icon.svg"
+        if not st.get("selected") or not exists(svg):
+            continue
+        latest = p.dir / "latest" / latest_name(p.slug, f"icon-{idir.name}", "color")
+        src = (latest if exists(latest) else svg).relative_to(PROJECTS).as_posix()
+        uses = "、".join(icons.USES.get(u, u) for u in c.get("uses", []))
+        out.append(f"[{readme_plain_text(c.get('title', idir.name), f'{rel(idir)} 名称')}]({src})（{uses}）")
+    return out
+
+
 def build_readme() -> str | None:
     """设计仓库首页 README：标题与简介、各品牌当前标志（优先引用 latest/）、系列、所用字体与使用声明。
     文字来自 repository.toml 的 [readme]，其余均由项目记录生成；没有 [readme] 时返回 None。"""
@@ -2770,6 +2828,8 @@ def build_readme() -> str | None:
                   f"- 当前发布：[{rid}]({rdir}/release.md) · [使用指南]({rdir}/guide.md)"]
         if exists(latest):
             lines.append(f"- 固定地址（始终指向当前发布）：[`{p.slug}/latest/`]({p.slug}/latest/)")
+        if (shown := readme_icons(p, exists)):
+            lines.append("- 应用图标：" + " · ".join(shown))
         lines.append("")
         for fid in layout_font_ids(ldir, exists, read):
             used_fonts[fid] = None
@@ -3055,8 +3115,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("render", help="按需生成单张图：任意版式、配色、尺寸（输出到 dist/，不提交）")
     s.add_argument("slug")
     s.add_argument("layout", nargs="?", default="primary",
-                   help="primary / icon / horizontal / wordmark-cn / wordmark-en / wordmark-pinyin，或 app-icon / avatar 的排版结果")
-    s.add_argument("--mode", help="color（默认）/ mono / reversed；app-icon / avatar 由 [export] icon_mode 决定")
+                   help="primary / icon / horizontal / wordmark-cn / wordmark-en / wordmark-pinyin，或导出用的 app-icon / avatar")
+    s.add_argument("--mode", help="color（默认）/ mono / reversed；app-icon / avatar 按导出来源原样（自动排版由 [export] icon_mode 决定）")
     s.add_argument("--size", type=int, default=1024)
     s.add_argument("--format", choices=["png", "svg"], default="png")
     s.add_argument("--release", help="发布号（默认 current_release）")
@@ -3078,6 +3138,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     import covers  # 延迟导入：covers.py 依赖本模块
     covers.register(sub)
+    import icons  # 延迟导入：icons.py 依赖本模块
+    icons.register(sub)
     import series  # 延迟导入：series.py 依赖本模块
     series.register(sub)
     import importer  # 延迟导入：importer.py 依赖本模块

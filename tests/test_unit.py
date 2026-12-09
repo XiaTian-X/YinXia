@@ -46,7 +46,8 @@ class PlaceholderTest(unittest.TestCase):
                         "release-guide.md": "x/releases/r1/guide.md", "decision.md": "x/decisions/001-a.md",
                         "concept.md": "x/concepts/001-a.md", "cover.md": "x/covers/001-a/cover.md",
                         "cover-asset.md": "x/covers/001-a/assets/001-p.md", "series-unified.md": "_series/x/series.md",
-                        "series-endorsed.md": "_series/x/series.md", "series-independent.md": "_series/x/series.md"}[tpl]
+                        "series-endorsed.md": "_series/x/series.md", "series-independent.md": "_series/x/series.md",
+                        "icon.md": "x/icons/001-a/icon.md", "icon-notes.md": "x/icons/001-a/v001/notes.md"}[tpl]
                 self.assertTrue(logo.unfilled_placeholders(path, f.read_text(encoding="utf-8")))
                 fill_doc(f)
                 self.assertEqual(logo.unfilled_placeholders(path, f.read_text(encoding="utf-8")), [])

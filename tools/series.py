@@ -197,7 +197,10 @@ def default_ref(p: "logo.Project") -> str | None:
 
 
 def ref_text(p: "logo.Project", ref: str, mode: str) -> str:
-    """成员某个版本（版本号或发布号）在某配色下的 SVG 文本；发布取主版。"""
+    """成员某个版本（版本号、发布号或应用图标 icon:001-名称/v002）在某配色下的 SVG 文本；发布取主版。"""
+    if ref.startswith("icon:"):
+        import icons  # 延迟导入：icons.py 依赖 logo
+        return logo.recolor_svg(icons.resolve_ref(p, ref)[1] / "icon.svg", p.mode_map(mode))
     if logo.RELEASE_RE.fullmatch(ref):
         ldir = p.release_dir(ref) / "layouts"
         if not (ldir / "primary.svg").exists():
@@ -214,7 +217,7 @@ def compare_set(sid: str, with_: list[str] | None) -> list[tuple["logo.Project",
     for item in with_ or []:
         slug, _, ref = item.partition("=")
         if not ref:
-            raise logo.LogoError(f"--with 写法为 项目=版本，如 food=A-v003 或 brand=r2，收到：{item}")
+            raise logo.LogoError(f"--with 写法为 项目=版本，如 food=A-v003、brand=r2 或应用图标 food=icon:001/v002，收到：{item}")
         picks[slug] = ref
     unknown = [s for s in picks if s not in {p.slug for p, _ in ms}]
     if unknown:
@@ -224,7 +227,10 @@ def compare_set(sid: str, with_: list[str] | None) -> list[tuple["logo.Project",
         ref = picks.get(p.slug) or default_ref(p)
         if not ref:
             continue
-        if logo.RELEASE_RE.fullmatch(ref):
+        if ref.startswith("icon:"):
+            import icons  # 延迟导入：icons.py 依赖 logo
+            ref = icons.resolve_ref(p, ref)[0]  # 规范写法，评审记录与选定时的核对一致
+        elif logo.RELEASE_RE.fullmatch(ref):
             p.release_dir(ref)
         else:
             p.version_dir(ref)  # 校验存在
