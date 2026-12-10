@@ -84,9 +84,28 @@ class IconWorkflowTest(unittest.TestCase):
         meta = ws.projects / "repository.toml"
         old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
         meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
-        ws.logo("index")  # 首页在品牌下列出选定的应用图标，链接到固定地址
-        self.assertIn("- 应用图标：[演示图标](demo/latest/demo-icon-001-app-latest.svg)（App 图标、网站图标）",
+        ws.logo("index")  # 只有一个应用图标：品牌信息里一项“应用图标：名称”，缩略图单独放在列表下方，都链接到固定地址
+        src = "demo/latest/demo-icon-001-app-latest.svg"
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"- 应用图标：[演示图标]({src})（App 图标、网站图标）\n\n"
+                      f'<a href="{src}"><img src="{src}" alt="演示图标" height="64"></a>\n', readme)
+        self.assertNotIn(":---:", readme)
+
+        # 多个应用图标：列表下方一张居中表格，每个图标一列；名称与用途相同时不重复写用途
+        thumb = lambda s, alt: f'<a href="{s}"><img src="{s}" alt="{alt}" height="64"></a>'
+        aidir, avdir = self.new_icon("avatar", "avatar")
+        (avdir / "icon.svg").write_text(LAYERED, encoding="utf-8")
+        ws.logo("icon", "select", "demo", aidir.name[:3], "v001", "--decision", self.decision("pick-avatar"))
+        toml = aidir / "icon.toml"
+        toml.write_text(toml.read_text(encoding="utf-8").replace('title = "演示图标"', 'title = "社交头像"'),
+                        encoding="utf-8")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        asrc = f"demo/latest/demo-icon-{aidir.name}-latest.svg"
+        self.assertIn(f"| [演示图标]({src})（App 图标、网站图标） | [社交头像]({asrc}) |\n| :---: | :---: |\n"
+                      f"| {thumb(src, '演示图标')} | {thumb(asrc, '社交头像')} |\n",
                       (ws.projects / "README.md").read_text(encoding="utf-8"))
+        self.assertNotIn("- 应用图标：", (ws.projects / "README.md").read_text(encoding="utf-8"))
         self.assertEqual(ws.commit("projects", "[demo] latest").returncode, 0)
         (vdir / "icon.svg").write_text(LAYERED.replace("#666666", PRIMARY), encoding="utf-8")
         r = ws.commit("projects", "[demo] 改写已提交的图标")

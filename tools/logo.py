@@ -2797,10 +2797,13 @@ def readme_brand_details(cfg: dict, slugs: set[str]) -> dict[str, list[str]]:
     return details
 
 
-def readme_icons(p: Project, exists) -> list[str]:
-    """首页列出的选定应用图标：名称链接到 latest/ 固定地址（没有时链接版本文件），注明用途。"""
+def readme_icons(p: Project, exists) -> tuple[list[str], list[str]]:
+    """首页列出的选定应用图标，返回 (列表项, 列表下方的块)，名称与缩略图都链接到 latest/ 固定地址（没有时链接版本文件），
+    用途与名称不同时附在名称后：只有一个图标时，品牌信息里写“应用图标：名称”，缩略图单独放在列表下方
+    （缩略图与文字同行时 GitHub 上会上下错开）；多个图标时在列表下方放一张居中表格，每个图标一列，
+    表头为名称、下一行为缩略图。没有选定的图标时都为空。"""
     import icons  # 延迟导入：icons.py 依赖本模块
-    out = []
+    shown = []
     for idir in icons.project_icons(p):
         try:
             cfg = icons.icon_cfg(idir)
@@ -2813,8 +2816,17 @@ def readme_icons(p: Project, exists) -> list[str]:
         latest = p.dir / "latest" / latest_name(p.slug, f"icon-{idir.name}", "color")
         src = (latest if exists(latest) else svg).relative_to(PROJECTS).as_posix()
         uses = "、".join(icons.USES.get(u, u) for u in c.get("uses", []))
-        out.append(f"[{readme_plain_text(c.get('title', idir.name), f'{rel(idir)} 名称')}]({src})（{uses}）")
-    return out
+        name = readme_plain_text(c.get("title", idir.name), f"{rel(idir)} 名称")
+        shown.append((f"[{name}]({src})" + ("" if uses == name else f"（{uses}）"), src, html.escape(name)))
+    if not shown:
+        return [], []
+    if len(shown) == 1:
+        label_, src, alt = shown[0]
+        return [f"- 应用图标：{label_}"], [f'<a href="{src}"><img src="{src}" alt="{alt}" height="64"></a>']
+    cell = lambda s: s.replace("|", "\\|")  # 表格内的竖线需转义
+    heads = [cell(label_) for label_, _, _ in shown]
+    imgs = [cell(f'<a href="{src}"><img src="{src}" alt="{alt}" height="64"></a>') for _, src, alt in shown]
+    return [], ["| " + " | ".join(heads) + " |", "|" + " :---: |" * len(heads), "| " + " | ".join(imgs) + " |"]
 
 
 def build_readme() -> str | None:
@@ -2869,9 +2881,10 @@ def build_readme() -> str | None:
                   f"- 当前发布：[{rid}]({rdir}/release.md) · [使用指南]({rdir}/guide.md)"]
         if exists(latest):
             lines.append(f"- 固定地址（始终指向当前发布）：[`{p.slug}/latest/`]({p.slug}/latest/)")
-        if (shown := readme_icons(p, exists)):
-            lines.append("- 应用图标：" + " · ".join(shown))
-        lines.append("")
+        item, block = readme_icons(p, exists)
+        lines += [*item, ""]
+        if block:
+            lines += [*block, ""]
         for fid in layout_font_ids(ldir, exists, read):
             used_fonts[fid] = None
     groups = series.all_series()
