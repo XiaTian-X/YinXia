@@ -2797,6 +2797,35 @@ def readme_brand_details(cfg: dict, slugs: set[str]) -> dict[str, list[str]]:
     return details
 
 
+NOTICE_ASSET_RE = re.compile(r"[a-z0-9-]+/releases/r\d+")  # 使用声明逐项列出授权图样时会引用发布路径
+
+
+def notice_gaps() -> list[str]:
+    """使用声明逐项列出了授权图样（引用了 <品牌>/releases/rN）时，当前发布与选定的应用图标里没有被提到的设计成品。
+    只是提醒：要不要纳入授权由许可人决定；只写“保留所有权利”之类的简单声明不做核对。"""
+    cfg = readme_config()
+    notice = (cfg or {}).get("notice", "")
+    if not NOTICE_ASSET_RE.search(notice):
+        return []
+    import icons  # 延迟导入：icons.py 依赖本模块
+
+    def mentioned(path: str) -> bool:  # 按完整路径比对：xia 不能被 yinxia 冒充，r1 不能被 r10 冒充
+        return re.search(rf"(?<![a-z0-9-]){re.escape(path)}(?![0-9])", notice) is not None
+    out = []
+    for p in all_projects():
+        rid = p.cfg.get("state", {}).get("current_release")
+        if rid and not mentioned(f"{p.slug}/releases/{rid}"):
+            out.append(f"{p.slug} 发布 {rid}")
+        for idir in icons.project_icons(p):
+            try:
+                sel = icons.icon_cfg(idir)["state"].get("selected", "")
+            except LogoError:
+                continue
+            if sel and not mentioned(f"{p.slug}/icons/{idir.name}/{sel}"):
+                out.append(f"{p.slug} 应用图标 {idir.name}/{sel}")
+    return out
+
+
 def readme_icons(p: Project, exists) -> tuple[list[str], list[str]]:
     """首页列出的选定应用图标，返回 (列表项, 列表下方的块)，名称与缩略图都链接到 latest/ 固定地址（没有时链接版本文件），
     用途与名称不同时附在名称后：只有一个图标时，品牌信息里写“应用图标：名称”，缩略图单独放在列表下方
@@ -2977,6 +3006,12 @@ def cmd_check(a) -> None:
                         (perr if staged else warnings).append(f"{rel(README_MD)} 不是最新，请运行 {cli_prefix()} index")
                 except LogoError as e:
                     perr.append(f"{rel(README_MD)} 无法生成：{e}")
+                try:
+                    if (gaps := notice_gaps()):
+                        warnings.append(f"{rel(PROJECTS / 'repository.toml')} 的使用声明逐项列出了授权图样，但没有提到："
+                                        f"{'、'.join(gaps)}；如需纳入授权，与许可人确认后在 [readme] notice 中补上")
+                except LogoError:
+                    pass  # 配置错误已在上面报告
                 check_stray_files("projects", perr, warnings)
                 check_new_docs(staged, perr, warnings)
                 import series  # 延迟导入：series.py 依赖本模块

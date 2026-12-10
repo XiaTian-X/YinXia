@@ -153,6 +153,7 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
    每个用途（app / favicon / avatar）同时只能由一个图标负责。图标是标志的延伸，风格可以与标志和系列不同，
    选定不要求系列评审；用户想和系列放在一起看时，可用 `./logo series compare <系列> --with <子品牌>=icon:001 [--with <母品牌>=icon:001]`。
 5. 选定后：有 `latest/` 的项目运行 `./logo latest <slug>`（图标固定地址 `<slug>-icon-<编号-名称>-latest.svg`），`./logo index` 更新首页，一起提交；
+   设计仓库首页的使用声明逐项列出授权图样时，check 会提醒新图标还没写进声明：问用户（许可人）是否纳入，确认后再补写；
    `./logo export <slug> ios android favicon avatar` 改用选定的图标，manifest 记录每个用途来自哪个图标版本。
 6. 标志出新发布后：`check` / `status` 会持续提醒，问用户后 `./logo icon follow <slug> 001 --result follow|keep --note "…"`；
    选择跟进时按新标志出新版本并选定，跟进才算完成。
