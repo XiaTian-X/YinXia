@@ -152,6 +152,25 @@ class ReadmeTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("README.md 不是最新", "\n".join(ws.blocked(r)))
 
+    def test_notice_listing_assets_flags_uncovered_releases(self):
+        """使用声明逐项列出授权图样时，漏掉的当前发布会被提醒；简单声明不做核对。"""
+        ws = self.ws
+        self.configure()
+        prepare_release(ws)
+        self.assertNotIn("使用声明逐项列出了授权图样", ws.logo("check").stdout)  # 简单声明：不核对
+        text = self.meta.read_text(encoding="utf-8").replace(
+            "保留所有权利。", "下列图样按许可提供：other/releases/r1")
+        self.meta.write_text(text, encoding="utf-8")
+        ws.logo("index")
+        self.assertIn("没有提到：demo 发布 r1", ws.logo("check").stdout)
+        self.meta.write_text(text.replace("other/releases/r1", "other/releases/r1、xdemo/releases/r1、demo/releases/r10"),
+                             encoding="utf-8")  # 相似的短名或发布号不算提到
+        ws.logo("index")
+        self.assertIn("没有提到：demo 发布 r1", ws.logo("check").stdout)
+        self.meta.write_text(text.replace("other/releases/r1", "other/releases/r1、demo/releases/r1"), encoding="utf-8")
+        ws.logo("index")
+        self.assertNotIn("使用声明逐项列出了授权图样", ws.logo("check").stdout)
+
     def test_readme_without_config_is_rejected(self):
         ws = self.ws
         self.readme.write_text("# 手写\n", encoding="utf-8")
