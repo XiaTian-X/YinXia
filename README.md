@@ -517,6 +517,6 @@ git -C projects commit -m "[demo] mark r1 delivered"
 
 页首图样是 夏 Xià 的「印夏 YìnXià」r1 主版，用于标识本官方项目。该图样单独适用《允夏品牌标识展示许可证》。夏 Xià 自 2026 年 12 月 13 日起以 `2026.12.12` 为基准并选用该版，允许接收者在原图样和用途范围内完整选用该版或同一协议的任一后续正式版。系统的宽松许可不授予标识使用权。引用、转载或分叉时，请保留图样来源与署名，按标识许可核对展示及项目身份用途。[图样与视觉规范](https://github.com/XiaTian-X/xia-logo/blob/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/guide.md) · [设计仓库使用声明](https://github.com/XiaTian-X/xia-logo#使用声明) · [标识许可全文](https://github.com/XiaTian-X/YunXia-Agreements/blob/939f81e54e4915131d233e0ff1ce310c9fc3c18f/agreements/yunxia-brand-mark-display-license/LICENSE.md)
 
-2026 年 11 月 30 日起已取得的[宽松许可 `2026.11.29`](https://github.com/XiaTian-X/YinXia/blob/1b63297faca29aafee3423765cf3e74cba1e128f/PROJECT-RIGHTS.md)和[标识许可 `2026.11.30`](https://github.com/XiaTian-X/xia-logo/blob/9fc6b19015150a349b5ccae4ca399400c0f3b6aa/README.md#使用声明)继续按原条件有效。现行公开署名写作「夏 Xià」，旧署名「夏Xià」指同一许可人。转交历史材料时请保留原署名。
+2026 年 11 月 30 日起已取得的[宽松许可 `2026.11.29`](https://github.com/XiaTian-X/YinXia/blob/1b63297faca29aafee3423765cf3e74cba1e128f/PROJECT-RIGHTS.md)和[标识许可 `2026.11.30`](https://github.com/XiaTian-X/xia-logo/blob/9fc6b19015150a349b5ccae4ca399400c0f3b6aa/README.md#使用声明)继续按原条件有效。转交历史材料时请保留原署名。
 
 字体保留各自的 OFL-1.1 声明，系统调用的第三方依赖依各自许可提供。[字体登记](assets/fonts/fonts.toml) · [第三方与保留声明](THIRD-PARTY.md)
