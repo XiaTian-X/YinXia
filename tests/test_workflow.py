@@ -97,11 +97,37 @@ class LatestTest(unittest.TestCase):
         ws.git("projects", "add", "-A")
         self.assertNotEqual(ws.commit("projects", "[demo] 手改 latest", add=False).returncode, 0)
 
+    def test_loss_of_every_committed_fixed_link_is_detected(self):
+        ws = self.ws
+        prepare_release(ws)
+        ws.logo("latest", "demo")
+        self.assertEqual(ws.commit("projects", "固定地址").returncode, 0)
+        ws.git("projects", "rm", "-qr", "demo/latest")
+        self.assertIn("固定地址全部缺失", ws.logo("check", ok=False).stdout)
+        ws.logo("latest", "demo")  # 工作区已恢复，暂存区仍缺失
+        r = ws.commit("projects", "漏提交固定地址", add=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("固定地址全部缺失", "\n".join(ws.blocked(r)))
+
     def test_latest_without_release_is_rejected(self):
         ws, p = self.ws, self.p
         (p / "latest").mkdir()
         (p / "latest" / "demo-primary-latest.svg").write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
         self.assertIn("还没有当前发布", ws.logo("check", ok=False).stdout)
+
+
+class EmptyReadmeTest(unittest.TestCase):
+    def test_skip_empty_brand_and_series_sections(self):
+        ws = Workspace()
+        self.addCleanup(ws.cleanup)
+        ws.write("projects/repository.toml", '[repository]\nkind = "workspace"\n[readme]\ntitle = "青林"\n')
+        ws.logo("series", "new", "empty", "--architecture", "independent")
+        ws.logo("index")
+        text = ws.read("projects/README.md")
+        self.assertNotIn("## 品牌", text)
+        self.assertNotIn("## 系列", text)
+        self.assertIn("[PROJECTS.md](PROJECTS.md)", text)
+        self.assertIn("暂无成员", ws.read("projects/PROJECTS.md"))
 
 
 class ReadmeTest(unittest.TestCase):
@@ -152,6 +178,49 @@ class ReadmeTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("README.md 不是最新", "\n".join(ws.blocked(r)))
 
+    def test_brand_and_series_names_are_literal_and_consistent(self):
+        ws = self.ws
+        prepare_release(ws)
+        ws.logo("series", "new", "grove", "--architecture", "independent", "--name", "青林")
+        ws.logo("series", "new", "empty", "--architecture", "independent", "--name", "空 | 林\n## 标题")
+        ws.logo("series", "add", "grove", "demo", "--role", "master")
+        toml = self.p / "project.toml"
+        base = toml.read_text(encoding="utf-8")
+        toml.write_text(base.replace('name = "Demo"', 'name = "青禾"', 1), encoding="utf-8")
+        config = ('[repository]\nkind = "workspace"\n[readme]\ntitle = "仓库 [A&B] <图>"\n'
+                  'description = "**简介**"\nnotice = "[声明](terms.md)"\n')
+        self.meta.write_text(config, encoding="utf-8")
+        ws.logo("index")
+        text = self.readme.read_text(encoding="utf-8")
+        self.assertIn(r"# 仓库 \[A&amp;B\] &lt;图&gt;", text.splitlines())
+        self.assertIn("**简介**", text)
+        self.assertIn("[声明](terms.md)", text)
+        self.assertIn("- 角色：母品牌 · 系列：青林（grove）", text)
+        self.assertIn("- [青林（grove）](_series/grove/series.md) · 独立型：母品牌：青禾", text)
+        self.assertNotIn("_series/empty", text)
+        self.assertIn(r"## 系列：空 &#124; 林 \#\# 标题（empty，独立型）", ws.read("projects/PROJECTS.md"))
+
+        raw = 'A&B_1 [图](fake) | "晴"\n## 标题'
+        toml.write_text(base.replace('"Demo"', json.dumps(raw, ensure_ascii=False), 1), encoding="utf-8")
+        self.meta.write_text(config + '[readme.names]\ndemo = "Démo"\n[readme.series]\ngrove = "G_[林]"\n',
+                             encoding="utf-8")
+        ws.logo("index")
+        text = self.readme.read_text(encoding="utf-8")
+        name = r'A&amp;B\_1 \[图\](fake) &#124; "晴" \#\# 标题 Démo'
+        self.assertIn(f"### {name}", text.splitlines())
+        self.assertIn(f"母品牌：{name}", text)
+        self.assertIn('alt="A&amp;B_1 [图](fake) | &quot;晴&quot; ## 标题 Démo"', text)
+        self.assertEqual(text.count(r"青林 G\_\[林\]"), 2)
+        self.assertIn(r'"晴"<br>\#\# 标题', ws.read("projects/PROJECTS.md"))
+
+        # 预组字与组合音标等价，保留主名原文，不重复追加。
+        toml.write_text(base.replace('"Demo"', '"De\u0301mo"', 1), encoding="utf-8")
+        ws.logo("index")
+        text = self.readme.read_text(encoding="utf-8")
+        self.assertIn("### De\u0301mo", text.splitlines())
+        self.assertIn('alt="De\u0301mo"', text)
+        self.assertNotIn("Démo", text)
+
     def test_notice_listing_assets_flags_uncovered_releases(self):
         """使用声明逐项列出授权图样时，漏掉的当前发布会被提醒；简单声明不做核对。"""
         ws = self.ws
@@ -163,7 +232,7 @@ class ReadmeTest(unittest.TestCase):
         self.meta.write_text(text, encoding="utf-8")
         ws.logo("index")
         self.assertIn("没有提到：demo 发布 r1", ws.logo("check").stdout)
-        self.meta.write_text(text.replace("other/releases/r1", "other/releases/r1、xdemo/releases/r1、demo/releases/r10"),
+        self.meta.write_text(text.replace("other/releases/r1", "other/releases/r1、xdemo/releases/r1、demo/releases/r10、demo/releases/r1beta"),
                              encoding="utf-8")  # 相似的短名或发布号不算提到
         ws.logo("index")
         self.assertIn("没有提到：demo 发布 r1", ws.logo("check").stdout)
@@ -178,9 +247,50 @@ class ReadmeTest(unittest.TestCase):
         r = ws.commit("projects", "[repo] 手写 README")
         self.assertNotEqual(r.returncode, 0)
         self.configure()
-        self.meta.write_text(self.meta.read_text(encoding="utf-8").replace('title = "Demo 标志仓库"', 'title = ""'),
-                             encoding="utf-8")
+        config = self.meta.read_text(encoding="utf-8")
+        self.meta.write_text(config.replace('title = "Demo 标志仓库"', 'title = ""'), encoding="utf-8")
         self.assertIn("[readme] 需要非空的 title", ws.logo("check", ok=False).stdout)
+        for invalid in (config.replace("Demo 标志仓库", "Demo\\n## 标题"),
+                        config.replace("Démo", "Démo\\r标题"),
+                        config + '[readme.series]\ngrove = "青林\\u2028标题"\n'):
+            self.meta.write_text(invalid, encoding="utf-8")
+            self.assertIn("单行文字", ws.logo("check", ok=False).stdout)
+
+    def test_download_conditions_precede_direct_links_only_for_the_named_brand(self):
+        ws = self.ws
+        self.configure()
+        config = self.meta.read_text()
+        prompt = '[readme.before_download]\ndemo = "仅限 A&B 预览。"\n'
+        self.meta.write_text(config + prompt)
+        ws.logo("index")
+        self.assertNotIn("仅限", self.readme.read_text())  # 尚无获取入口
+        prepare_release(ws)
+        ws.new_project("other")
+        text = self.readme.read_text()
+        line = "> 仅限 A&amp;B 预览。 [使用声明](#yinxia-usage-notice)"
+        self.assertEqual(text.count(line), 1)
+        self.assertLess(text.index("### Demo"), text.index(line))
+        self.assertLess(text.index(line), text.index("<img"))
+        self.assertEqual(text.count("## 使用声明"), 1)
+        self.assertIn('<a name="yinxia-usage-notice"></a>\n\n## 使用声明', text)
+        self.meta.write_text('[repository]\nkind="workspace"\n[readme]\ntitle="示例"\n' + prompt)
+        self.assertIn("notice", ws.logo("index", ok=False).stderr)
+        self.assertEqual(self.readme.read_text(), text)
+
+    def test_download_prompt_targets_notice_even_with_matching_brand_heading(self):
+        self.configure()
+        with self.meta.open("a", encoding="utf-8") as f:
+            f.write('[readme.before_download]\ndemo = "查看限制"\n'
+                    '[readme.links]\ndemo = [{label="图样", url="https://example.org/demo"}]\n')
+        self.ws.logo("new", "another", "--name", "使用声明")
+        self.ws.logo("index")
+        text = self.readme.read_text()
+        self.assertIn("### 使用声明\n", text)
+        self.assertIn("[使用声明](#yinxia-usage-notice)", text)
+        anchor = '<a name="yinxia-usage-notice"></a>'
+        self.assertEqual(text.count(anchor), 1)
+        self.assertLess(text.index("### 使用声明"), text.index(anchor))
+        self.assertIn(anchor + "\n\n## 使用声明\n\n保留所有权利。", text)
 
     def test_brand_usage_and_ordered_links_across_release(self):
         ws = self.ws
@@ -241,6 +351,8 @@ class ReadmeTest(unittest.TestCase):
             ("links", '{ demo = [{ label = "项目", url = "https://256.0.0.1/project" }] }'),
             ("links", '{ demo = [{ label = "项目", url = "https://4294967296/project" }] }'),
             ("usage", '{ unknown = "头像" }'),
+            ("before_download", '{ unknown = "用途" }'),
+            ("before_download", '{ demo = "第一行\\n第二行" }'),
             ("usage", '{ demo = "第一行\\n第二行" }'),
         ):
             with self.subTest(field=field, value=value):
@@ -331,6 +443,71 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.state()["selected_version"], "A-v001")  # r2 → r1 → A-v001
         (self.p / "releases" / "r2" / "layouts" / "primary.svg").unlink()
         self.assertIn("缺少主版 primary.svg", ws.logo("check", ok=False).stdout)
+
+    def test_release_numbers_include_history_index_and_worktree_for_this_project_only(self):
+        ws = self.ws
+        ws.write("projects/demo/releases/r9/release.md", "已撤下")
+        ws.write("projects/demo-other/releases/r99/release.md", "同仓其他项目")
+        ws.git("projects", "add", "-A")
+        ws.git("projects", "commit", "-q", "--no-verify", "-m", "模拟旧版占号")
+        ws.git("projects", "rm", "-qr", "demo/releases/r9", "demo-other")
+        ws.git("projects", "commit", "-q", "--no-verify", "-m", "模拟撤下")
+        ws.new_version()
+        for rid in ("r10", "r11"):  # 已撤下的 r9，随后只有工作树里有 r10
+            ws.logo("release", "demo", "--from", "A-v001")
+            self.assertEqual(self.state()["current_release"], rid)
+        staged = ws.write("projects/demo/releases/r14/release.md", "仅暂存")
+        ws.git("projects", "add", "demo/releases/r14")
+        staged.unlink()
+        staged.parent.rmdir()
+        ws.logo("release", "demo", "--from", "A-v001")
+        self.assertEqual(self.state()["current_release"], "r15")
+
+    def test_release_numbers_include_other_refs_and_local_rollback(self):
+        ws = self.ws
+        for number, ref in ((4, "branch"), (7, "tag"), (9, "reflog")):
+            ws.git("projects", "checkout", "-q", "--detach")
+            ws.write(f"projects/demo/releases/r{number}/release.md", ref)
+            ws.git("projects", "add", "-A")
+            ws.git("projects", "commit", "-q", "--no-verify", "-m", ref)
+            if ref != "reflog":
+                ws.git("projects", ref, "old-" + ref)
+            ws.git("projects", "checkout", "-q", "main")
+            if ref != "reflog":  # 仅保留分支或标签，避免 reflog 也指向这条提交。
+                ws.git("projects", "reflog", "expire", "--expire=now", "--all")
+            result = ws.py('print(logo.next_release_id(logo.Project("demo")))')
+            self.assertEqual(result.strip(), f"r{number + 1}")
+
+    def test_release_shallow_warning_and_git_failure(self):
+        ws = self.ws
+        ws.new_version()
+        ws.write("projects/.git/shallow", ws.git("projects", "rev-parse", "HEAD").stdout)
+        self.assertIn("浅克隆", ws.logo("release", "demo", "--from", "A-v001").stdout)
+        ws.write("projects/.git/index", "模拟临时仓库的暂存区损坏")
+        failed = ws.logo("release", "demo", "--from", "A-v001", ok=False)
+        self.assertIn("无法核对 demo 的发布号", failed.stderr)
+        self.assertFalse((self.p / "releases" / "r2").exists())
+        self.assertEqual(self.state()["current_release"], "r1")
+
+    def test_noncanonical_release_ids_block_new_commits_only(self):
+        import shutil
+        ws = self.ws
+        ws.new_version()
+        prepare_release(ws)
+        releases = self.p / "releases"
+        for rid in ("r0", "r01"):
+            shutil.copytree(releases / "r1", releases / rid)
+        ws.git("projects", "add", "-A")
+        shutil.rmtree(releases / "r01")  # 暂存后工作树中不再可见
+        result = ws.commit("projects", "非规范发布号", add=False)
+        self.assertNotEqual(result.returncode, 0)
+        for rid in ("r0", "r01"):
+            self.assertIn(f"demo/releases/{rid}: 新发布号", "\n".join(ws.blocked(result)))
+        ws.git("projects", "commit", "-q", "--no-verify", "-m", "模拟已有的旧编号")
+        ws.git("projects", "checkout", "--", "demo/releases/r01")
+        self.assertNotIn("新发布号", ws.logo("check", "--scope", "projects", "--staged").stdout)
+        ws.logo("release", "demo", "--from", "r01")
+        self.assertEqual(self.state()["current_release"], "r2")
 
     def test_release_seeds_primary_from_version(self):
         ws = self.ws

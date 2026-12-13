@@ -49,6 +49,17 @@ class BootstrapTest(unittest.TestCase):
         (self.bin / "python3").chmod(0o755)
         self.assertIn("环境就绪", ws.logo("setup").stdout)
 
+    def test_missing_tracked_board_still_allows_recovery_without_prior_venv(self):
+        ws = self.ws
+        ws.write("projects/PROJECTS.md", "旧看板")
+        ws.git("projects", "init", "-q")
+        ws.git("projects", "add", "PROJECTS.md")
+        board = ws.projects / "PROJECTS.md"
+        board.unlink()
+        self.assertIn("index --preview", ws.logo("setup", ok=False).stderr)
+        self.assertIn("缺失", ws.logo("index", "--preview").stdout)
+        self.assertFalse(board.exists())
+
     def test_other_commands_request_setup_without_writing(self):
         result = self.ws.logo("status", ok=False)
         self.assertNotEqual(result.returncode, 0)

@@ -24,9 +24,9 @@ import importer
 import logo
 
 VERSION = "v1"
-SKILL_ID = f"{logo.SYSTEM_NAME_EN.lower()}-handoff"
-PROTOCOL_HEADER = f"=== {logo.SYSTEM_NAME_EN} 交接 {VERSION} · 文件 "
-REMINDER = f"按{logo.SYSTEM_NAME}交接格式 {VERSION} 输出（每个文件一段，以“=== 结束 n/N ===”收尾）"
+SKILL_ID = f"{logo.SYSTEM_NAME_ASCII.lower()}-handoff"
+PROTOCOL_HEADER = f"=== {logo.SYSTEM_NAME_ASCII} 交接 {VERSION} · 文件 "
+REMINDER = f"按 {logo.SYSTEM_DISPLAY_NAME} 交接格式 {VERSION} 输出（每个文件一段，以“=== 结束 n/N ===”收尾）"
 BLOCK_RE = re.compile(rf"^{re.escape(PROTOCOL_HEADER)}(\d+)/(\d+) ===[ \t]*$(.*?)^=== 结束 \1/\2 ===[ \t]*$", re.M | re.S)
 HEAD_RE = re.compile(rf"^{re.escape(PROTOCOL_HEADER)}(\d+)/(\d+) ===", re.M)
 FILE_RE = re.compile(r"^\[文件 ([a-z0-9][a-z0-9-]*\.svg)\][ \t]*$", re.M)
@@ -85,10 +85,10 @@ def format_text(plain: bool, slug: str) -> list[str]:
             "说明部分是 TOML 格式；文件名只用小写英文、数字和短横线。不要写使用条款与授权判断，那由用户确认。",
         ]
     return [
-        f"请把每个 SVG 保存到印夏（YinXia）的收件箱 {inbox}/{slug}/<英文短名>.svg，",
+        f"请把每个 SVG 保存到印夏的收件箱 {inbox}/{slug}/<英文短名>.svg，",
         f"并在旁边写一份同名加 .import.toml 的说明（TOML，字段：{fields}）。",
         f"写好后可以运行 `{cli} handoff validate {inbox}/{slug}/<文件> --project {slug}` 自查并修正。",
-        "不要自行导入或改动项目目录，导入由用户在印夏（YinXia）中确认后完成。",
+        "不要自行导入或改动项目目录，导入由用户在印夏中确认后完成。",
     ]
 
 
@@ -100,8 +100,8 @@ def cover_sections(p: "logo.Project", platforms: str | None, plain: bool) -> lis
     targets = covers.parse_platforms(platforms)
     plats, ratios = covers.platforms_by_id(), covers.load_config()["ratios"]
     n = logo.fmt_num
-    lines = ["", "## 只要底图（主视觉）", "- **不要画任何 Logo、品牌标志或商标**：Logo 由印夏（YinXia）按定稿版本嵌入",
-             "- 尽量不放文字（标题由印夏（YinXia）用已登记字体加上）；确需文字时在说明里写明",
+    lines = ["", "## 只要底图（主视觉）", "- **不要画任何 Logo、品牌标志或商标**。印夏会按定稿版本嵌入 Logo。",
+             "- 尽量不放文字（标题由印夏用已登记字体加上）。确需文字时在说明里写明。",
              "- 每个画幅一张 PNG，尺寸与画布完全一致；色调与上面的色板协调", "", "## 各画幅要求"]
     for r in covers.needed_ratios(targets):
         c = ratios[r]
@@ -119,18 +119,18 @@ def cover_sections(p: "logo.Project", platforms: str | None, plain: bool) -> lis
     if plain:
         lines += ["每张图直接生成出来；并在回复里为每张图写一段说明（来源、提示词、对应画幅），例如：",
                   "```", 'source = "你的工具或模型名称"', 'prompt = "提示词"', 'ratio = "16x9"', "```",
-                  "用户会下载原图交给印夏（YinXia）。不要写使用条款与授权判断，那由用户确认。"]
+                  "用户会下载原图交给印夏。不要写使用条款与授权判断，那由用户确认。"]
     else:
-        lines += [f"每张图存到印夏（YinXia）的收件箱 {logo.rel(importer.INBOX)}/{p.slug}/<英文短名>-<画幅>.png，旁边写同名加 .import.toml 的说明",
+        lines += [f"每张图存到印夏的收件箱 {logo.rel(importer.INBOX)}/{p.slug}/<英文短名>-<画幅>.png，旁边写同名加 .import.toml 的说明",
                   "（TOML，字段：source、prompt、name、ratio、note）。不要自行导入，导入由用户确认后完成。"]
     return lines
 
 
 def cmd_brief(a) -> None:
     p = logo.Project(a.slug)
-    what = "封面底图" if a.type == "cover" else "Logo"
-    lines = [f"# 为印夏（YinXia）项目「{p.cfg['project'].get('name', p.slug)}」设计{what}",
-             "", f"你生成的{what}将导入印夏（YinXia）设计管理系统，请严格按以下要求交付。", "", "## 需求要点"]
+    task = "设计封面底图" if a.type == "cover" else "设计 Logo"
+    lines = [f"# 为 {logo.SYSTEM_DISPLAY_NAME} 项目「{p.cfg['project'].get('name', p.slug)}」{task}",
+             "", "请按以下要求交付。用户确认后会将设计导入印夏。", "", "## 需求要点"]
     if logo.REPOSITORY_ID != "default":
         lines[2:2] = [f"设计仓库：{logo.REPOSITORY_ID}；命令前缀：`{logo.cli_prefix()}`；收件箱：`{logo.rel(importer.INBOX)}/`。", ""]
     lines += [f"- {x}" for x in brief_points(p)] or ["- （项目简报尚未填写）"]
@@ -161,10 +161,10 @@ def cmd_brief(a) -> None:
 
 SKILL_TEXT = """---
 name: {skill_id}
-description: 为印夏（YinXia）设计管理系统生成 Logo 时，按它要求的 SVG 规范与交接格式交付。用户提到印夏（YinXia）、交接格式或要把 Logo 交给印夏（YinXia）时使用。
+description: 为 {display_name} 生成 Logo 时，按系统要求的 SVG 规范与交接格式交付。用户提到印夏、交接格式或要把 Logo 交给印夏时使用。
 ---
 
-# 印夏（YinXia）交接
+# {display_name} 交接
 
 用户会给你一份项目说明书（需求、色板、交付方式），以说明书为准；本 skill 是通用规范。
 
@@ -179,7 +179,7 @@ description: 为印夏（YinXia）设计管理系统生成 Logo 时，按它要�
   （TOML，字段：{fields}）；使用说明书指定的仓库命令前缀运行 `handoff validate <文件> --project <项目>` 自查。
 - 只能输出文字时：每个文件一段，“{protocol_header}n/N ===”开头、“=== 结束 n/N ===”结尾，
   段内依次是 `[说明]`（上述 TOML 字段）与 `[文件 <英文短名>.svg]`（SVG 代码）。
-- 不要写使用条款与授权判断（由用户确认），不要自行导入或改动印夏（YinXia）的项目目录。
+- 不要写使用条款与授权判断（由用户确认），不要自行导入或改动印夏的项目目录。
 """
 
 
@@ -189,12 +189,13 @@ def cmd_skill(a) -> None:
     if any(dest.is_relative_to(root) for root in set(repositories.paths().values()) | {logo.PROJECTS}):
         raise logo.LogoError("外部 Agent skill 不能写入设计仓库，请选择独立安装目录")
     if logo.ROOT in (dest, *dest.parents) and logo.CACHE not in (dest, *dest.parents):
-        raise logo.LogoError("请把 skill 写到印夏（YinXia）仓库之外（它是给其他 Agent 安装的），例如 ~/agent-skills")
+        raise logo.LogoError("请把 skill 写到印夏仓库之外（它是给其他 Agent 安装的），例如 ~/agent-skills")
     fields = "、".join(k for k in importer.SIDECAR_FIELDS if k not in ("project", "terms", "kind", "direction"))
     f = dest / SKILL_ID / "SKILL.md"
     logo.write_new(f, SKILL_TEXT.format(rules="\n".join(f"{i}. {r}" for i, r in enumerate(SVG_RULES, 1)),
                                         design="\n".join(f"- {r}" for r in DESIGN_RULES),
-                                        fields=fields, skill_id=SKILL_ID, protocol_header=PROTOCOL_HEADER))
+                                        fields=fields, skill_id=SKILL_ID, display_name=logo.SYSTEM_DISPLAY_NAME,
+                                        protocol_header=PROTOCOL_HEADER))
     print(f"已生成：{f}（安装到其他 Agent 的 skill 目录即可；项目专属要求仍用 ./logo handoff brief 生成）")
 
 
