@@ -330,6 +330,30 @@ class ReadmeTest(unittest.TestCase):
         self.assertNotIn("- 用途：", alpha)
         self.assertNotIn("- 相关链接：", alpha)
 
+    def test_legacy_anchors_follow_brand_and_preserve_existing_output(self):
+        ws = self.ws
+        self.configure()
+        prepare_release(ws)
+        ws.new_project("alpha")
+        original = self.readme.read_bytes()
+        config = self.meta.read_text()
+        self.meta.write_text(config + '[readme.legacy_anchors]\n'
+                             'demo = ["示例-shì-lì", "demo_old"]\nalpha = ["early-alpha"]\n')
+        preview = ws.logo("index", "--preview").stdout
+        self.assertIn('name="示例-shì-lì"', preview)
+        self.assertEqual(self.readme.read_bytes(), original)
+        ws.logo("index")
+        text = self.readme.read_text()
+        self.assertIn('<a name="示例-shì-lì"></a>\n\n<a name="demo_old"></a>\n\n### Demo Démo\n', text)
+        self.assertIn('<a name="early-alpha"></a>\n\n### Alpha\n', text)
+        self.assertIn('alt="Demo Démo"', text)
+        self.assertEqual(text.count('<a name='), 3)
+        self.assertIn("不变", ws.logo("index").stdout)
+        self.assertEqual(ws.commit("projects", "兼容旧入口").returncode, 0)
+        self.meta.write_text(config)
+        ws.logo("index")
+        self.assertEqual(self.readme.read_bytes(), original)
+
     def test_invalid_brand_metadata_preserves_both_indexes(self):
         self.configure()
         self.ws.logo("index")
@@ -351,6 +375,18 @@ class ReadmeTest(unittest.TestCase):
             ("links", '{ demo = [{ label = "项目", url = "https://256.0.0.1/project" }] }'),
             ("links", '{ demo = [{ label = "项目", url = "https://4294967296/project" }] }'),
             ("usage", '{ unknown = "头像" }'),
+            ("legacy_anchors", '"旧入口"'),
+            ("legacy_anchors", '{ unknown = ["old"] }'),
+            ("legacy_anchors", '{ demo = "old" }'),
+            ("legacy_anchors", '{ demo = [5] }'),
+            ("legacy_anchors", '{ demo = [""] }'),
+            ("legacy_anchors", '{ demo = ["#old"] }'),
+            ("legacy_anchors", '{ demo = ["x\\"><img>"] }'),
+            ("legacy_anchors", '{ demo = ["dup", "DUP"] }'),
+            ("legacy_anchors", '{ demo = ["demo-démo"] }'),
+            ("legacy_anchors", '{ demo = ["使用声明"] }'),
+            ("legacy_anchors", '{ demo = ["yinxia-usage-notice"] }'),
+            ("legacy_anchors", '{ demo = ["user-content-old"] }'),
             ("before_download", '{ unknown = "用途" }'),
             ("before_download", '{ demo = "第一行\\n第二行" }'),
             ("usage", '{ demo = "第一行\\n第二行" }'),

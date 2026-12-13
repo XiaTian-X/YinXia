@@ -2879,6 +2879,39 @@ NOTICE_ASSET_RE = re.compile(r"[a-z0-9-]+/releases/r\d+")  # 使用声明逐项�
 NOTICE_ANCHOR = "yinxia-usage-notice"  # 不依赖 GitHub 为同名标题分配的序号
 
 
+def readme_legacy_anchors(cfg: dict, names: dict[str, str]) -> dict[str, list[str]]:
+    """按品牌保留已核实的旧链接，不从现名反推旧拼写或改动展示文字。"""
+    table = cfg.get("legacy_anchors", {})
+    field = "repository.toml [readme.legacy_anchors]"
+    if not isinstance(table, dict):
+        raise LogoError(f"{field} 需要以项目短名为键的表")
+    if not table:
+        return {}
+
+    # 防止占用生成器的入口。自由 Markdown 还需在发布时核对实际渲染结果。
+    def key(text: str) -> str:
+        return unicodedata.normalize("NFC", text).casefold()
+
+    used = {NOTICE_ANCHOR, "品牌", "系列", "标志所用字体", "使用声明"}
+    for title in (cfg["title"].strip(), *names.values()):
+        base = re.sub(r"[^\w -]", "", key(title)).replace(" ", "-")
+        anchor, n = base, 0
+        while anchor in used:
+            n += 1
+            anchor = f"{base}-{n}"
+        used.add(anchor)
+    for slug, anchors in table.items():
+        if slug not in names or not isinstance(anchors, list):
+            raise LogoError(f"{field} {slug} 需要本仓库项目短名和旧锚点数组")
+        for anchor in anchors:
+            if not isinstance(anchor, str) or not re.fullmatch(r"[\w-]+", anchor):
+                raise LogoError(f"{field} {slug} 旧锚点只能含文字、数字、下划线或连字符，不含 #")
+            if key(anchor) in used or key(anchor).startswith("user-content-"):
+                raise LogoError(f"{field} {slug} 旧锚点重复或与现有入口冲突：{anchor}")
+            used.add(key(anchor))
+    return table
+
+
 def notice_gaps() -> list[str]:
     """使用声明逐项列出了授权图样（引用了 <品牌>/releases/rN）时，当前发布与选定的应用图标里没有被提到的设计成品。
     只是提醒：要不要纳入授权由许可人决定；只写“保留所有权利”之类的简单声明不做核对。"""
@@ -2969,11 +3002,14 @@ def build_readme() -> str | None:
     names = {p.slug: label(p.cfg.get("project", {}).get("name", p.slug), cfg.get("names", {}).get(p.slug, ""))
              for p in projects}
     prompts, details = readme_brand_details(cfg, set(names))
+    legacy_anchors = readme_legacy_anchors(cfg, names)
     if projects:
         lines += ["## 品牌", ""]
     for p in projects:
         st = p.cfg.get("state", {})
         rid = st.get("current_release")
+        for anchor in legacy_anchors.get(p.slug, []):
+            lines += [f'<a name="{html.escape(anchor)}"></a>', ""]
         lines += [f"### {markdown_text(names[p.slug])}", ""]
         if p.slug in prompts and (rid or cfg.get("links", {}).get(p.slug)):
             lines += [f"> {prompts[p.slug]} [使用声明](#{NOTICE_ANCHOR})", ""]
