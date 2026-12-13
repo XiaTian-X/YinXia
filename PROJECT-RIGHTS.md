@@ -39,7 +39,7 @@
 | .githooks/projects/pre-commit | 509adbaf718410d3cff38b995a1ff80d7632fbf39645f2718170bfac055ab05c | 所选协议范围 |
 | .gitignore | 37d03d4a2cdcde319b47e3e60332e85e1a267e47a3b645756915629878e6d525 | 所选协议范围 |
 | AGENTS.md | 7a4d6ceed713caa244073d589911d2caf8dde6bfc96f6e1f8071cb7837dfaa2d | 所选协议范围 |
-| README.md | d20d14e02fc02c09dcf6b3cec83e8763a07239930654ac163425692fa4b9260e | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
+| README.md | 4a0e8b2397ff52aec9cb937505ec9964226625511f0910e66e2fa8a16c5eb448 | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
 | assets/fonts/fonts.toml | f84af726fbc5ad4f4f83797ec3b436c1678bd4af014d7c64df3fe03f44d47cd9 | 所选协议范围<br>公开说明：本仓原创登记与编排采用宽松许可证。各字体软件、名称和上游权利声明按其原有依据保留。 |
 | assets/fonts/inter/LICENSE.txt | 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a | 保留原许可 |
 | assets/fonts/lxgw-pinyin/LICENSE.txt | 5ff4da1dae5c4497d019b0daeeecd4515cab77c478a4088a24a3161fc8f62e49 | 保留原许可 |
