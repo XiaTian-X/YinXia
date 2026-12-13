@@ -38,8 +38,8 @@
 | .githooks/pre-commit | 42f90014e7f51d382f341e0ed5d966f1bcb61f71d6a009bf322442e985aee1b1 | 所选协议范围 |
 | .githooks/projects/pre-commit | 509adbaf718410d3cff38b995a1ff80d7632fbf39645f2718170bfac055ab05c | 所选协议范围 |
 | .gitignore | 37d03d4a2cdcde319b47e3e60332e85e1a267e47a3b645756915629878e6d525 | 所选协议范围 |
-| AGENTS.md | 726fabe6e947294994c5078869caf91ae1fc8b5bc06f07124e538cb6423f3feb | 所选协议范围 |
-| README.md | cc897785f4a5181e1321ba5b68b007b65a84b1672ec31e5a20e993025a292796 | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
+| AGENTS.md | 7a4d6ceed713caa244073d589911d2caf8dde6bfc96f6e1f8071cb7837dfaa2d | 所选协议范围 |
+| README.md | d20d14e02fc02c09dcf6b3cec83e8763a07239930654ac163425692fa4b9260e | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
 | assets/fonts/fonts.toml | f84af726fbc5ad4f4f83797ec3b436c1678bd4af014d7c64df3fe03f44d47cd9 | 所选协议范围<br>公开说明：本仓原创登记与编排采用宽松许可证。各字体软件、名称和上游权利声明按其原有依据保留。 |
 | assets/fonts/inter/LICENSE.txt | 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a | 保留原许可 |
 | assets/fonts/lxgw-pinyin/LICENSE.txt | 5ff4da1dae5c4497d019b0daeeecd4515cab77c478a4088a24a3161fc8f62e49 | 保留原许可 |
@@ -83,13 +83,13 @@
 | tests/test_setup.py | fa6eb7afeb16e90cdc1f4f43f6150511b8cff6f8d3e10525440749c25ff1e44f | 所选协议范围 |
 | tests/test_status.py | 225fd82494e01422560bf9c88e5ff6ae576da3376b9b87e1996af33a2c1befa1 | 所选协议范围 |
 | tests/test_unit.py | 649c08457631844e128e8e342cef244359db8f600a035b6eb38cab4014240cb8 | 所选协议范围 |
-| tests/test_workflow.py | a9a32196c29f77a0383411a9d6ff0824660eb04ba73bd5868adc740537c357ec | 所选协议范围 |
+| tests/test_workflow.py | f6bce51a8aadac701708c81fa01a42011d2d62d89004d37fea71c79feaa66f4a | 所选协议范围 |
 | tools/covers.py | ee4d65fdd21b07634f5dea9d5d1667e9c082dca94f686acc7473eaec1d2a8946 | 所选协议范围 |
 | tools/handoff.py | 9bd0fb5dd26c16649251404d2f311ee3516cde211e589543d91acb2a2e74bbf0 | 所选协议范围 |
 | tools/icons.py | 3eda0aa85495862c33bb28c0fd54ec4c0df73377f917479158c2c20dcd78bc73 | 所选协议范围 |
 | tools/importer.py | 6c30302ba78c14cf36f321e97b64319314c84e0ee023021fb0c0a34095db9d9b | 所选协议范围 |
 | tools/indexing.py | a1954f363020868abde3b5ed8c05b392b74ecd21fb5c80e922ea60a11d3d9bd1 | 所选协议范围 |
-| tools/logo.py | e03101983b54d6ed888a12ccda7fd5d8ac69d5367cc784204547179e9ce75f32 | 所选协议范围 |
+| tools/logo.py | 968e5ac1c6f1ce90410038777e746d5f5269e0c2e6e494d404e1921b988934b6 | 所选协议范围 |
 | tools/repositories.py | 565300cdbad8411b2367b4b290129ea6851634ee0fe1fd85987de846e6a359f9 | 所选协议范围 |
 | tools/requirements.txt | 223f9c8c5a69cb75655db7a5b248775c749f929f61d064788d1a82710de7b6d7 | 所选协议范围<br>公开说明：本仓原创依赖配置采用宽松许可证，列出的第三方软件本身依各自许可。 |
 | tools/series.py | 0d3ffdc582f0b0283ebae637b69eb4bbf57719fa85dac9ebc99a6bc57141bf02 | 所选协议范围 |
