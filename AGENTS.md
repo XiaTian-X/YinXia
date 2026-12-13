@@ -1,6 +1,6 @@
-# 印夏（YinXia）全局规则
+# 印夏 YìnXià 全局规则
 
-- **系统名称**：中文名“印夏”，英文名“YinXia”，工作区目录名 `YinXia`。对外说明、命令帮助与交接文案统一使用此名称；命令入口为 `./logo`，交接标记为 `YinXia`，通用 skill 标识为 `yinxia-handoff`。各实际品牌项目使用自己的名称。
+- **系统名称**　正式展示名为“印夏 YìnXià”，中文简称为“印夏”，拼音品牌名为“YìnXià”。对外说明、命令帮助与交接文案首次介绍时用全名，后文可用简称。仅在不支持声调的场合或需要稳定技术标识时使用 ASCII 写法 `YinXia`。仓库名、工作区目录名和交接标记均保留 `YinXia`，命令入口为 `./logo`，通用 Skill ID 为 `yinxia-handoff`。各实际品牌项目使用自己的名称。
 - **一个系统仓库、多个设计仓库**：根目录是公开的**系统仓库**；`projects/` 是兼容保留的 `default` 设计仓库（可以不用：删除后用 `repo use` 切换本机默认，`setup` 不会自动重建），其他仓库通过 `./logo repo new <名称> --kind single|workspace` 创建到 `repositories/<名称>/`，也可用 `repo add` 登记已有独立设计仓库。`single` 每库最多一个独立品牌；`workspace` 可有多个品牌及系列，同一系列必须在同一工作区内。两种模式均以 `<slug>/` 保存品牌资料。用 `--repo <名称>` 选择本次命令，或 `repo use` 切换本机默认；登记表 `.yinxia/repositories.toml` 不提交。设计工作只提交到对应仓库，默认仓库使用 `git -C projects …`，其他仓库使用 `git -C <仓库路径> …`；系统改动仅在根目录提交，绝不混合提交或上传设计仓库到系统远程。
 - **会话开始先看待办**：开始处理 Logo 工作时先运行 `./logo repo list` 和 `./logo status --all-repos`，把各仓库、各项目的待办讲给用户，确认目标仓库与项目后再操作，不要自己挑一项就开干。不同仓库允许同名项目，不能只凭项目短名选择目标。
 - **先访谈再设计**：用户要做 Logo 时，先按 `logo-workflow` 技能第 0 步向用户提问，明确是独立 Logo 还是品牌系列、系列架构（统一型 / 背书型 / 独立型）与角色、品牌、视觉与使用场景，并经用户确认；据此用 `./logo new`（系列项目先 `./logo series new`）建立对应结构的项目。brief.md 未填完不得开始设计（`./logo direction` 会拒绝）；系列成员还须系列规则 series.md 已填完。系列规则在所选设计仓库的 `_series/<系列名>/series.md`，只追加，系列内每个项目都按它设计与评审。统一型 / 背书型子品牌定稿前，必须用 `./logo series compare` 把对比图给用户看、按清单逐条征求意见，并用 `./logo series review --note` 记录用户结论（`./logo release` 会检查）。母品牌出新发布后，要逐个子品牌向用户确认是否跟进，用 `./logo series sync --note` 记录并执行（`check` 会持续提醒未跟进的子品牌）。系列已登记封面骨架时，成员做封面前要先问用户是否套用（`./logo cover new --from-skeleton | --no-skeleton`，不选会被拒绝）；做家族封面前要问用户展示哪些品牌、以谁为主（`./logo cover new series:<系列名> --members 主品牌,…`）。
@@ -15,8 +15,8 @@
   - `covers/*/assets/NNN-*.png|jpg|webp`：封面素材登记后不可替换，换图要重新登记。
 - **只追加文件**：`notes.md`、`direction.md`、`release.md`、`guide.md`（releases 下）、`decisions/*.md`、`concepts/*.md`、`_series/*/series.md`、`covers/*/cover.md`、`covers/*/assets/*.md`，已有字节（包括换行格式和末尾空行）不得修改，只能在末尾追加评审记录。
 - **交付物按需生成、不提交**：发布只需主版 `primary.svg`（可选 `icon.svg`、横版/字标；旧发布中已提交的 `app-icon.svg`/`avatar.svg` 照常使用，新发布不再接受）；各目标由 `./logo export` / `./logo render` 生成到所选设计仓库的 `<slug>/dist/`（被忽略、不提交），结果可重复。**唯一例外是 `<slug>/latest/`**：当前发布各标志版式（彩色、单色、反白）的固定地址副本，文件名 `<slug>-<版式>[-<配色>]-latest.svg`，供 README 等外部引用、随发布自动更新；只能由 `./logo latest <slug>` 生成、不得手改，需要提交，check 与钩子要求它与当前发布逐字节一致，出新发布时须重新生成并与发布同一次提交（没有 latest/ 的项目不受影响）。封面属于品牌物料，不在 Logo 资产流程内：由独立的封面模块 `tools/covers.py` 管理，平台与画幅登记在 `config/cover-platforms.toml`（`./logo cover platforms` 查看）。处理封面时参照 `cover-workflow` 技能：封面里的 Logo 只能来自发布、只能移动缩放；照片须先用 `./logo cover asset` 登记来源与授权，登记后不可替换；Logo 改版后用 `./logo cover sync-logo` 更新封面，不要手改 Logo 分组。
-- **应用图标与头像**：App 图标、网站图标、社交头像由标志派生，用 `./logo icon` 在 `<slug>/icons/NNN-名称/` 单独设计迭代，不作为标志的新版本或新发布。`icon.md` 须写明与标志的关系；版本 `icon.svg`/`small.svg` 提交后冻结，`icon.md` 与版本 `notes.md` 只追加；颜色用色板，另可用配色模式映射色与纯黑白。选定版本须引用决策记录（`icon select --decision`），每个用途只由一个图标负责；图标是标志的延伸，风格可以与标志和系列不同，选定不要求系列评审（需要时可用 `series compare --with <项目>=icon:<编号>` 对比）。标志出新发布后，问用户并用 `./logo icon follow --note` 记录是否跟进。导出优先用选定图标，没有时按标志自动排版并提醒。
-- **设计仓库首页**：设计仓库根目录的 `README.md` 只能由 `./logo index` 生成，依据 `repository.toml` 的 `[readme]`（`title`、`description`、`notice` 使用声明，`[readme.names]` / `[readme.series]` 品牌与系列显示名，可手工维护）与各项目记录；没有 `[readme]` 时不生成，也不允许提交 README。可按本仓库项目短名在 `[readme.usage]` 填单行纯文本用途，在 `[readme.links]` 按展示顺序列出公开入口（数组项含单行 `label` 和绝对 HTTP/HTTPS 地址 `url`）。check 与提交钩子会核对首页是否最新。`notice` 若逐项列出授权图样（引用了 `<品牌>/releases/rN`），出新发布或选定新的应用图标后，check 会提醒哪些成品还没写进声明；是否纳入授权须问许可人（用户），不得自行补写授权。改动发布、latest/ 或首页配置后，运行 `./logo --repo <名称> index` 与 `./logo --repo <名称> check`，将生成的首页与对应改动一起提交。
+- **应用图标与头像**：App 图标、网站图标、社交头像由标志派生，用 `./logo icon` 在 `<slug>/icons/NNN-名称/` 单独设计迭代，不作为标志的新版本或新发布。`icon.md` 须写明与标志的关系；版本 `icon.svg`/`small.svg` 提交后冻结，`icon.md` 与版本 `notes.md` 只追加；颜色用色板，另可用配色模式映射色与纯黑白。选定版本须引用决策记录（`icon select --decision`），每个用途只由一个图标负责；图标是标志的延伸，风格可以与标志和系列不同，选定不要求系列评审（需要时可用 `series compare --with <项目>=icon:<编号>` 对比）。标志出新发布后，问用户并用 `./logo icon follow --note` 记录是否跟进。导出优先用选定图标，其次用本次导出的发布中已提交的对应图标或头像，均无时按标志自动排版并提醒。
+- **设计仓库首页**：设计仓库根目录的 `README.md` 只能由 `./logo index` 生成，依据 `repository.toml` 的 `[readme]`（`title`、`description`、`notice` 使用声明，`[readme.names]` / `[readme.series]` 在品牌与系列原名后追加的补充名，可手工维护）与各项目记录；没有 `[readme]` 时不生成，也不允许提交 README。可按本仓库项目短名在 `[readme.usage]` 填单行纯文本用途，在 `[readme.links]` 按展示顺序列出公开入口（数组项含单行 `label` 和绝对 HTTP/HTTPS 地址 `url`）。获取原件前须提示的限制，经许可人确认后按项目短名填入可选的 `[readme.before_download]`，并在 `notice` 中提供声明或原文入口。check 与提交钩子会核对首页是否最新。`notice` 若逐项列出授权图样（引用了 `<品牌>/releases/rN`），出新发布或选定新的应用图标后，check 会提醒哪些成品还没写进声明；是否纳入授权须问许可人（用户），不得自行补写授权。改动发布、latest/ 或首页配置后，先用 `./logo --repo <名称> index --preview` 核对看板和首页。手改、外来内容、来源不明或意外缺失时先保留并核实，迁移需保留的内容，重新预览。只有用户明确同意替换或重建才用 `index --confirm <预览摘要>`。正常更新用 `index`，再对同仓运行 `check`，核对受影响的文件摘要，将生成结果与来源一起提交。
 - **密钥绝不入库**：`.env`、私钥、证书、凭据文件以及任何 API key/token 都不得出现在所有仓库的提交中；系统仓库的 `.gitignore` 是白名单，钩子还会按文件名与内容扫描拦截。需要密钥时放在仓库之外或环境变量中。
 - **目录纪律**：系统和各设计仓库里都只允许出现规定结构内的文件。设计仓库内禁止符号链接和嵌套 Git 仓库（不进 Git 的 `inbox/` 除外，其中的链接不会被导入）；项目参数必须是短名，不能用路径跨仓库操作。描摹中间件、临时脚本、测试输出一律放 `.cache/`（已被 Git 忽略）或用完删除，绝不提交到根目录或项目目录。`.cache/` 内不允许符号链接；临时 Python 虚拟环境例外，放在 `.cache/<名称>/` 或 `.cache/<项目>/<名称>/`，名称不与项目、系统缓存目录相同。
 - **SVG 规范**：使用 viewBox；禁止 hardcoded width/height；所有文字使用 `./logo outline --project <slug>` 转曲；颜色必须来自 `project.toml` 色板的十六进制值；不准用外链/位图/脚本/事件属性（`onload` 等）/CSS 外部资源（`@import`、`url(http…)`）。
@@ -26,3 +26,24 @@
 - **检查**：每次提交前对目标仓库运行 `./logo --repo <名称> check`；全局检查用 `./logo check --all-repos`。系统和每个设计仓库都有独立 pre-commit 检查，设计钩子按实际提交目录选择仓库，不依赖 active。提醒（⚠）要在回复中告知用户。
 - **修改系统时**：改动 `tools/`、`templates/`、`config/` 或钩子后，提交前必须运行 `./logo selftest` 全部通过；新增规则要同时补测试。
 - **工作流引导**：处理 Logo 项目时，始终参照 `logo-workflow` 技能；设计方法与自查见其 `references/design-method.md`，含汉字、拼音或中西混排时另见 `references/chinese-typography.md`。版本 notes.md 的“自查”须如实填写，没检查的写“未检查”。
+
+## 按任务采用 规夏 GuīXià 项目规范
+
+仅适用于 [印夏 YìnXià](https://github.com/XiaTian-X/YinXia) 系统仓库（`yinxia`）。配套仓、模板仓和实际设计仓分别决定采用范围。维护本仓生成器时按输出影响核对，保留上文的仓库隔离、写入入口和历史保护。仅查命令、处理无关业务代码或按已确认输入离线重建时，不读取清单或规范。CLI 和钩子不依赖规夏。许可与摘要由原流程维护，接入不改变授权。
+
+Agent 按下表取所需文件，任务扩展时再补读。完整首页审查同时核对名称及适用署名。单项修改只触发相关主题。
+
+| 任务 | [规夏仓库](https://github.com/XiaTian-X/GuiXia)中的原路径 |
+| --- | --- |
+| 编写、修改或审查根 README，或改变首页输出的配置、模板、生成逻辑 | `docs/project-readme.md` |
+| 项目命名、标识替代文本、GitHub About、跨仓名称与关系 | `docs/project-naming.md` |
+| 维护或审查个人公开署名、许可中的署名及历史引文 | `docs/personal-attribution.md` |
+| 制定、分配或审查系统发布号，维护本仓编号规则（不替下游选版） | `docs/project-versioning.md` |
+| 维护、分发或升级本仓 Skill 及其生成源 | `docs/skill-maintenance.md` 的目录、触发、引用与验证要求，沿用本仓白名单 |
+| 制定系统变更方案、变更分档或专项验收（不含日常业务代码处理） | `docs/development-workflow.md`，需变更单时加 `docs/templates/change-brief.md`，可复用等价工单 |
+| 按通用规则汇总审查、制定文档规范或判定例外 | `docs/project-standard.md` |
+| 调整采用范围、取用方式或验证接入 | `docs/adoption.md` |
+
+- 首次触发时按原 URL 读取一次正式清单 `https://raw.githubusercontent.com/XiaTian-X/GuiXia/main/latest/manifest.json`（保留 `main/latest/`）。用程序校验后复用同一份清单，禁止手抄提交或摘要。仅接受无重复键、恰含四字段的 JSON 对象。`version` 须为 `1.x.y`（三段十进制，无前导零或附加标记），`released_at` 为不晚于北京时间当天的有效 `YYYY-MM-DD`，`source_commit` 为 40 位小写十六进制，`files` 为非空原路径到 64 位小写十六进制 SHA-256 的映射。
+- 从 `https://raw.githubusercontent.com/XiaTian-X/GuiXia/{source_commit}/{原路径}` 读取，逐份比对原始字节与 `files` 对应路径的 SHA-256，匹配后才使用。记录版本、完整提交及校验结果。核对名称或关系时另取同提交的 `registry/projects.toml`（独立登记，不在清单内），按 ID 和仓库地址核对本仓及直接关联。登记缺失、身份或依据不明时，登记核对记「待确认」。
+- 清单或所需文件不可用、格式无效、版本越界、缺摘要或校验失败时，相关符合性记「待确认」并说明原因，越界提示评估迁移。不得取开发稿、混用版本或自行回退。当前无固定回退。若维护者事先确认了固定回退提交，则整次任务改按该提交重核并说明原因。规则冲突时列明依据，暂停受影响的改动。

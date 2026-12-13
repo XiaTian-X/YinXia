@@ -10,6 +10,18 @@ from pathlib import Path
 from helpers import FONT_BINARIES, REPO, fill_doc, logo
 
 
+class SystemNameTest(unittest.TestCase):
+    def test_public_name_and_handoff_identifiers(self):
+        import handoff
+
+        self.assertEqual(logo.SYSTEM_DISPLAY_NAME, "印夏 YìnXià")
+        self.assertEqual(handoff.SKILL_ID, "yinxia-handoff")
+        self.assertEqual(handoff.PROTOCOL_HEADER, "=== YinXia 交接 v1 · 文件 ")
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f">{logo.SYSTEM_DISPLAY_NAME}</h1>", readme)
+        self.assertIn(f'alt="{logo.SYSTEM_DISPLAY_NAME} Logo"', readme)
+
+
 class ReleaseMetaTest(unittest.TestCase):
     def parse(self, text: str) -> dict:
         with tempfile.TemporaryDirectory() as td:
@@ -35,6 +47,15 @@ class PlaceholderTest(unittest.TestCase):
     def test_every_doc_template_has_placeholders(self):
         for _, tpl in logo.DOC_TEMPLATES:
             self.assertTrue(logo.template_placeholders(tpl), tpl)
+
+    def test_current_and_legacy_guide_name_placeholders(self):
+        path = "demo/releases/r1/guide.md"
+        old = "（品牌名在文字中的标准写法：中文、英文或拼音，大小写、连写或分写，如“印夏 Yìn Xià”）"
+        current = old.replace("Yìn Xià", "YìnXià")
+        self.assertIn(current, logo.template_text("release-guide.md").splitlines())
+        for hint in (old, current):
+            self.assertEqual(logo.unfilled_placeholders(path, hint), [hint])
+        self.assertEqual(logo.unfilled_placeholders(path, "历史读音标注为 Yìn Xià。"), [])
 
     def test_fill_doc_clears_all_placeholders(self):
         for pat, tpl in logo.DOC_TEMPLATES:

@@ -1,17 +1,18 @@
 ---
 name: logo-workflow
-description: 印夏（YinXia）的核心操作流，包括需求访谈、独立/系列立项、概念图与概念筛选、设计方向、迭代精修与自查、评审、决策记录、文字转曲与中文排版、发布、检查导出。
+description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/系列立项、概念图与概念筛选、设计方向、迭代精修与自查、评审、决策记录、文字转曲与中文排版、发布、检查导出。
 ---
 
 # Logo Workflow
 
-> 所有 `./logo` 命令都在仓库根目录执行。首次使用先运行 `./logo setup`（创建 .venv、安装依赖、初始化项目仓库并启用两个仓库的钩子）。
+> 所有 `./logo` 命令都在仓库根目录执行。首次使用前核对 [安装条件和写入范围](../../../README.md#安装)，再运行 `./logo setup`。重跑前保留自定义钩子与忽略规则。
 > 先用 `./logo repo list` 确认目标设计仓库。`default` 在 `projects/`，其他仓库独立保存于 `repositories/<名称>/` 或登记路径；下文以 default 为例。操作其他仓库时统一使用 `./logo --repo <名称> …`，路径与 Git 提交位置替换为该仓库目录。`single` 每库一个独立品牌，系列须放在支持多品牌的 `workspace` 中。
 > 设计工作一律提交到对应的**设计仓库**；根目录的系统仓库只在修改系统本身时提交。
 > 任何中间产物（描摹、调试图、脚本）都放 `.cache/<slug>/`，不要放到根目录或项目目录。缓存内不允许符号链接；临时 Python 虚拟环境例外，放 `.cache/<名称>/` 或 `.cache/<slug>/<名称>/`（名称不与项目、系统缓存目录相同）。
 > 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌标志优先引用 latest/、系列、所用字体、使用声明）。
 > 可按项目短名在 `[readme.usage]` 填单行纯文本用途，在 `[readme.links]` 用数组按展示顺序列出主仓库、模板仓库或社交主页，每项填写单行 `label` 和完整的公开 HTTP/HTTPS 地址 `url`。
-> 发布、latest/ 或首页配置变化后，运行 `./logo --repo <名称> index` 与 `./logo --repo <名称> check`，在对应设计仓库将生成的首页与改动一起提交。
+> 首页的 `title` 是完整标题，`[readme.names]`、`[readme.series]` 只填追加的补充名。使用声明由许可人确认后维护在 `notice`，获取原件前必读的条件可按项目短名填入 `[readme.before_download]`，链接到同页使用声明。其他工具不要补写成品。
+> 发布、latest/ 或首页配置变化后，用 `./logo --repo <名称> index --preview` 核对看板和首页。遇到未确认改动或缺失，保留原状，核实来源、迁移要保留的内容并重新预览。只有用户明确同意替换或重建才使用 `index --confirm <预览摘要>`。正常刷新用 `index`，随后对同仓运行 `check`，核对声明、固定链接及文件摘要，将成品与来源一起提交。
 > **设计方法**：怎么从简报得出概念、怎么画、怎么精修和自查，见 [references/design-method.md](references/design-method.md)；
 > 标志里有汉字、拼音或中西混排时，再看 [references/chinese-typography.md](references/chinese-typography.md)。本文只管流程与命令。
 > **模板占位必须在提交前填完**：新建的 direction.md、notes.md、release.md、guide.md、决策与概念记录提交后只能追加，
@@ -115,20 +116,20 @@ description: 印夏（YinXia）的核心操作流，包括需求访谈、独立/
 1. 定稿决策：`./logo decision <slug> finalize-<字母>-vNNN`（为什么这个版本可以定稿）。
 2. 创建发布：`./logo release <slug> --from <字母>-vNNN`（自动把 selected_version/direction 同步为该版本，
    并以该版本的 `logo.svg` 起稿主版 `layouts/primary.svg`，提交前可调整留白等，提交后冻结）。
-   基于上一个发布修订版式：`./logo release <slug> --from rN`。
+   修订旧版可用 `./logo release <slug> --from rN`。创建时会切换当前发布并进入 `releasing`。稿次 `vNNN` 与各品牌独立递增的成果号 `rN` 分开。发布前核对本地不可见的历史和在办编号，防止旧号重用。
 3. 放入版式（`releases/rN/layouts/`）：
    - **必需** `primary.svg`（主版，已由版本起稿）；
    - 可选 `icon.svg`（纯图形，用于小尺寸与图标类目标，缺省时用 primary）、`horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（带文字的组合版；拼音字标用 wordmark-pinyin，英文名用 wordmark-en）；
-   - App 图标、网站图标与头像**不放在发布里**：需要专门设计时用 `./logo icon`（见第 4.5 节）；没有时导出按标志自动排版
+   - App 图标、网站图标与头像**不放在发布里**：需要专门设计时用 `./logo icon`（见第 4.5 节）；未选定时优先沿用本次导出的发布中已提交的对应图标或头像，再按标志自动排版
      （品牌底色 `app_background` + 图形配色 `icon_mode`）。旧发布中已提交的 `app-icon.svg` / `avatar.svg` 照常使用，新发布不再接受；
    - 单色/反白自动换色效果不好时，可提供 `<版式>.mono.svg` / `<版式>.reversed.svg`。
 4. 提交前必须：在 `release.md` 的“决策依据”中写明并引用 `decisions/NNN-*.md`（钩子校验存在）；
    填完 `guide.md`（标志结构、名称写法、最小尺寸、安全留白、错误用法、商标与授权）——它会进入交付物，未填完时 `export` 会拒绝。
    商标检索如实填写：没做过就写“未做”，并提醒用户正式使用或注册前请专业机构检索。导出时会自动附上色板（HEX 与 RGB）和标志所用字体及授权。
 5. 预览：`./logo preview <slug> rN`（全部版式 + 自动排版的 App 图标与头像）或 `./logo preview <slug> rN/icon`。
-6. 需要给外部（README、其他项目）固定地址时：`./logo latest <slug>` 把当前发布的各标志版式（彩色/单色/反白）写入 `<slug>/latest/<slug>-<版式>[-<配色>]-latest.svg`。
+6. 需要给外部（README、其他项目）固定地址时，先核对引用和迁移安排，刷新会删除已不再生成的固定副本。`./logo latest <slug>` 把当前发布的各标志版式（彩色/单色/反白）写入 `<slug>/latest/<slug>-<版式>[-<配色>]-latest.svg`。
    latest/ 一旦存在，之后每次发布都须重新运行并与发布同一次提交（check 与钩子核对它与当前发布逐字节一致）；不得手改。
-7. `./logo index && ./logo check`，提交：`git -C projects add -A && git -C projects commit -m "[<slug>] release rN"`
+7. 按开头说明预览后运行 `./logo index && ./logo check`。确认工作区与暂存区差异，按路径暂存本次发布、相应看板及已启用的首页等变动，获准后再在目标设计仓库提交。
 8. 按需生成交付物（不提交）：
    - `./logo export <slug>`：生成项目 `[export] targets` 声明的目标（svg、favicon、ios、android、avatar）；
    - `./logo export <slug> ios avatar`：只生成点名的目标；`--list` 查看可用与已声明的目标；

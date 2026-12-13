@@ -228,6 +228,33 @@ class IconMaskTest(unittest.TestCase):
 
 
 class IconRulesTest(unittest.TestCase):
+    def test_readme_escapes_the_same_title_once_for_each_context(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import logo
+
+        with tempfile.TemporaryDirectory() as td, patch.object(logo, "PROJECTS", Path(td)):
+            base = Path(td) / "demo"
+            base.mkdir()
+            (base / "project.toml").touch()
+            project = logo.Project("demo")
+            for key, title in (("001-app", "A&B_1"), ("002-avatar", '图 | [像] "晴"')):
+                idir = base / "icons" / key
+                (idir / "v001").mkdir(parents=True)
+                (idir / "v001" / "icon.svg").touch()
+                (idir / "icon.toml").write_text(
+                    f'[icon]\ntitle = {json.dumps(title, ensure_ascii=False)}\n[state]\nselected = "v001"\n',
+                    encoding="utf-8")
+                item, block = logo.readme_icons(project, Path.exists)
+                text = "\n".join(item + block)
+                self.assertIn(r"[A&amp;B\_1](demo/icons/001-app/v001/icon.svg)", text)
+                self.assertIn('alt="A&amp;B_1"', text)
+            self.assertEqual(item, [])
+            self.assertEqual([row.count("|") for row in block], [3, 3, 3])
+            self.assertIn(r'[图 &#124; \[像\] "晴"]', block[0])
+            self.assertIn('alt="图 &#124; [像] &quot;晴&quot;"', block[2])
+
     def test_paths_and_templates(self):
         import logo
         for ok in ("demo/icons/001-app/icon.toml", "demo/icons/001-app/icon.md", "demo/icons/001-app/v001/icon.svg",

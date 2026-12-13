@@ -338,7 +338,7 @@ def cmd_add(a) -> None:
     setup_data_repository(path)
     data["repositories"][a.id] = logo.rel(path)
     save(data)
-    print(f"已登记 {a.id} → {path}；Git 历史与设计文件保留。请用 --repo {a.id} index/check 检查。")
+    print(f"已登记 {a.id} → {path}；Git 历史与设计文件保留。请先用 ./logo --repo {a.id} index --preview 核对差异，再按需生成并运行 check。")
 
 
 @registry_locked

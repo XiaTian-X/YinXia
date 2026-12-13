@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""印夏（YinXia）命令行工具。
+"""印夏 YìnXià 命令行工具。
 
 所有项目操作（新建、出版本、发布、导出、检查）都通过本脚本完成，
 以保证目录结构、命名、追溯记录和不可变规则始终一致。
@@ -36,8 +36,9 @@ sys.modules.setdefault("logo", sys.modules[__name__])
 # 路径与常量
 # ---------------------------------------------------------------------------
 SYSTEM_NAME_ZH = "印夏"
-SYSTEM_NAME_EN = "YinXia"
-SYSTEM_NAME = f"{SYSTEM_NAME_ZH}（{SYSTEM_NAME_EN}）"
+SYSTEM_NAME_PINYIN = "YìnXià"
+SYSTEM_DISPLAY_NAME = f"{SYSTEM_NAME_ZH} {SYSTEM_NAME_PINYIN}"
+SYSTEM_NAME_ASCII = "YinXia"  # 仓库名、交接协议和 Skill ID 使用稳定的 ASCII 标识
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY_ID = "default"
 STAGED_CHECK = False  # 提交检查时，设计配置以将提交的暂存区内容为准
@@ -1123,11 +1124,44 @@ def cmd_decision(a) -> None:
     print(f"已创建决策记录：{rel(f)}")
 
 
+def release_ids(p: Project, paths) -> set[str]:
+    """仅提取本项目发布目录名。兼容旧编号，分配新号时按整数计入占用。"""
+    prefix = f"{p.slug}/releases/"
+    return {rid for path in paths if path.startswith(prefix)
+            and RELEASE_RE.fullmatch(rid := path[len(prefix):].partition("/")[0])}
+
+
+def next_release_id(p: Project) -> str:
+    """工作树、暂存区与本地可见历史共同占号，撤下或回退不回收。"""
+    if not projects_repo_ready():
+        raise LogoError(f"设计仓库 {REPOSITORY_ID} 未初始化，无法核对发布号")
+    env = {**git_env(PROJECTS), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+
+    def local_git(*args: str) -> bytes:
+        try:
+            result = subprocess.run(["git", "-C", str(PROJECTS), *args], capture_output=True, env=env)
+        except OSError as e:
+            raise LogoError(f"无法核对 {p.slug} 的发布号：{e}") from e
+        if result.returncode:
+            raise LogoError(f"无法核对 {p.slug} 的发布号：git {args[0]} 失败，{result.stderr.decode(errors='replace').strip()}")
+        return result.stdout
+
+    if local_git("rev-parse", "--is-shallow-repository").strip() == b"true":
+        print(f"⚠ 当前是浅克隆，仅能核对 {p.slug} 的本地可见发布号，请在发布前核对完整历史。")
+    prefix = f"{p.slug}/releases/"
+    staged = local_git("ls-files", "--cached", "-z", "--", prefix)
+    # --all 包含 HEAD、分支与标签；--reflog 涵盖本地回退前的提交。按路径查看每个父提交，保留合并时撤下的号。
+    history = local_git("log", "--all", "--reflog", "--full-history", "-m", "--root", "--no-renames",
+                        "--no-show-signature", "--format=", "--name-only", "-z", "--", prefix)
+    used = {rd.name for rd in p.releases()}
+    for raw in (staged, history):
+        used.update(release_ids(p, raw.decode("utf-8", errors="surrogateescape").split("\0")))
+    return f"r{max((int(rid[1:]) for rid in used), default=0) + 1}"
+
+
 def cmd_release(a) -> None:
     p = Project(a.slug)
-    rels = p.releases()
-    num = int(rels[-1].name[1:]) + 1 if rels else 1
-    rid = f"r{num}"
+    rid = next_release_id(p)
     rdir = p.dir / "releases" / rid
     layouts = rdir / "layouts"
     src = a.based_on
@@ -2072,7 +2106,14 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
     modes = cfg.get("color_modes", {}).get("modes", ["color"])
     release_versions: dict[str, str] = {}
     committed = projects_paths("ls-tree", "-r", "--name-only", "-z", "HEAD")  # 已提交（冻结/只追加生效）的文件
-    for rd in p.releases():
+    releases = p.releases()
+    # 暂存后即使删除工作树中的目录，仍按将提交的路径检查。旧号只读兼容，无须更改历史。
+    ids = release_ids(p, indexed) if staged else {rd.name for rd in releases}
+    for rid in sorted(ids - release_ids(p, committed)):
+        if not re.fullmatch(r"r[1-9][0-9]*", rid):
+            (errors if staged else warnings).append(
+                f"{p.slug}/releases/{rid}: 新发布号须为小写 r 加无前导零的正整数，例如 r1")
+    for rd in releases:
         if not included(rd):
             continue
         try:
@@ -2127,7 +2168,7 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
             warnings.append(f"{rel(ldir)}: 无法完成版式检查：{e}")
         warnings.extend(release_doc_warnings(p, cur_rel, committed))
 
-    check_latest(p, cur_rel if cur_rel in release_versions else None, errors, staged, indexed)
+    check_latest(p, cur_rel if cur_rel in release_versions else None, errors, staged, indexed, committed)
 
     if sel_ver and "selected_version" in valid and (cur_rel not in release_versions
                                                     or release_versions[cur_rel] != sel_ver):
@@ -2151,7 +2192,8 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
         warnings.append(f"{rel(p.dir / 'final')}: 交付物已改为按需生成到 dist/（不提交），旧的 final/ 可以删除")
 
 
-def check_latest(p: "Project", cur_rel: str | None, errors: list[str], staged: bool, indexed: set[str]) -> None:
+def check_latest(p: "Project", cur_rel: str | None, errors: list[str], staged: bool,
+                 indexed: set[str], committed: set[str]) -> None:
     """latest/ 存在时必须与当前发布逐字节一致（由 ./logo latest 生成），提交时以暂存区为准。"""
     d = p.dir / "latest"
     prefix = d.relative_to(PROJECTS).as_posix() + "/"
@@ -2162,6 +2204,8 @@ def check_latest(p: "Project", cur_rel: str | None, errors: list[str], staged: b
         names = {f.name for f in d.iterdir() if f.is_file()} if d.is_dir() else set()
         read = lambda f: f.read_bytes() if f.exists() else None
     if not names:
+        if any(x.startswith(prefix) for x in committed):
+            errors.append(f"{rel(d)}: 已提交的固定地址全部缺失，请核对外部引用，运行 {cli_prefix()} latest {p.slug} 恢复")
         return
     fix = f"运行 {cli_prefix()} latest {p.slug} 更新后与发布一起提交"
     if not cur_rel:
@@ -2437,6 +2481,9 @@ def template_placeholders(template_name: str) -> tuple[str, ...]:
             continue  # 空行、追加区、变量行与“>”引用的说明文字都不是占位
         if "（" in s or re.search(r"[:：]$", s):
             out.append(s)
+    if template_name == "release-guide.md":
+        # 已创建的指南保留旧模板文字，检查和导出时仍须识别整行占位。
+        out.append("（品牌名在文字中的标准写法：中文、英文或拼音，大小写、连写或分写，如“印夏 Yìn Xià”）")
     return tuple(out)
 
 
@@ -2633,11 +2680,26 @@ def check_stray_files(scope: str, errors: list[str], warnings: list[str]) -> Non
             (errors if path in tracked else warnings).append(msg)
 
 
+def markdown_text(text: str) -> str:
+    """在 Markdown 标题、列表、链接文字或表格内按字面显示。HTML 属性另从原文转义。"""
+    text = re.sub(r"([\\`*_\[\]~#])", r"\\\1", html.escape(text, quote=False))
+    return text.replace("|", "&#124;")
+
+
+def display_line(name: str) -> str:
+    """旧项目和系列名允许换行，首页和看板标题中只衔接为一行，不修改原记录。"""
+    if not isinstance(name, str):
+        raise LogoError("项目或系列名称须为字符串")
+    return re.sub(r"\r\n|[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", name).strip()
+
+
 def index_row(p: Project, role: str | None = None) -> str:
     c = p.cfg
     st = c.get("state", {})
-    name = html.escape(c.get('project', {}).get('name', ''), quote=False).replace("|", "&#124;")
-    name = name.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+    name = c.get("project", {}).get("name", "")
+    if not isinstance(name, str):
+        raise LogoError(f"{p.slug}/project.toml 的项目名称须为字符串")
+    name = re.sub(r"\r\n|[\r\n\x85\u2028\u2029]", "<br>", markdown_text(name))
     return (f"| [{p.slug}]({p.slug}/brief.md) | " + (f"{role} | " if role else "")
             + f"{name} | "
             f"{st.get('stage', '')} | {len(p.directions())} | {st.get('selected_direction') or '—'} | "
@@ -2647,11 +2709,15 @@ def index_row(p: Project, role: str | None = None) -> str:
 def build_index() -> str:
     """项目看板：独立项目一张表；有系列时每个系列一张表（含角色，母品牌在前）。"""
     import series  # 延迟导入：series.py 依赖本模块
-    header = "| 项目 | 名称 | 阶段 | 方向数 | 选定方向 | 选定版本 | 当前发布 | 更新 |"
     groups = series.index_groups()
     grouped = {p.slug for _, ms in groups for p, _, _ in ms}
-    lines = ["# 项目看板", "", "<!-- 由 ./logo index 自动生成，请勿手改 -->", ""]
     solo = [index_row(p) for p in all_projects() if p.slug not in grouped]
+    return render_index(groups, solo)
+
+
+def render_index(groups: list, solo: list[str]) -> str:
+    header = "| 项目 | 名称 | 阶段 | 方向数 | 选定方向 | 选定版本 | 当前发布 | 更新 |"
+    lines = ["# 项目看板", "", "<!-- 由 ./logo index 自动生成，请勿手改 -->", ""]
     if groups and solo:
         lines += ["## 独立项目", ""]
     if solo or not groups:  # 全部项目都在系列中时，不显示空的独立项目表
@@ -2659,7 +2725,8 @@ def build_index() -> str:
     else:
         lines.pop()  # 去掉表头前的空行，系列表自带分隔
     for title, ms in groups:
-        lines += ["", f"## {title}", "", header.replace("| 项目 |", "| 项目 | 角色 | 母品牌发布 |"), "|---" * 10 + "|"]
+        lines += ["", f"## {markdown_text(display_line(title))}", "",
+                  header.replace("| 项目 |", "| 项目 | 角色 | 母品牌发布 |"), "|---" * 10 + "|"]
         lines += [index_row(p, f"{role} | {based}") for p, role, based in ms] or ["| — | | | 暂无成员 | | | | | | |"]
     return "\n".join(lines) + "\n"
 
@@ -2701,20 +2768,25 @@ def readme_config() -> dict | None:
         return None
     if not isinstance(cfg, dict) or not isinstance(cfg.get("title"), str) or not cfg["title"].strip():
         raise LogoError(f"{rel(meta)}: [readme] 需要非空的 title")
+    readme_plain_text(cfg["title"], f"{rel(meta)} [readme] title")
     for key in ("description", "notice"):
         if not isinstance(cfg.get(key, ""), str):
             raise LogoError(f"{rel(meta)}: [readme] {key} 须为字符串")
     for key, what in (("names", "项目短名"), ("series", "系列名")):
         table = cfg.get(key, {})
         if not isinstance(table, dict) or not all(isinstance(v, str) for v in table.values()):
-            raise LogoError(f"{rel(meta)}: [readme.{key}] 须为 {what} = \"显示名\" 的映射")
+            raise LogoError(f"{rel(meta)}: [readme.{key}] 须为 {what} = \"补充名\" 的映射")
+        for key_id, value in table.items():
+            if value.strip():
+                readme_plain_text(value, f"{rel(meta)} [readme.{key}] {key_id}")
     return cfg
 
 
 def readme_plain_text(value: object, field: str) -> str:
+    """校验并返回单行原文，输出时再按上下文转义。"""
     if not isinstance(value, str) or not value.strip() or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value):
         raise LogoError(f"{field} 需要非空的单行文字")
-    return re.sub(r"([\\`*_\[\]~])", r"\\\1", html.escape(value.strip(), quote=False))
+    return value.strip()
 
 
 def valid_readme_host(parts: urllib.parse.SplitResult) -> bool:
@@ -2753,7 +2825,7 @@ def valid_readme_host(parts: urllib.parse.SplitResult) -> bool:
 def readme_link(item: object, field: str) -> str:
     if not isinstance(item, dict) or item.keys() != {"label", "url"}:
         raise LogoError(f"{field} 需要 label 和 url 两个字段")
-    label = readme_plain_text(item["label"], f"{field} label")
+    label = markdown_text(readme_plain_text(item["label"], f"{field} label"))
     url = item["url"]
     error = f"{field} url 需要完整的 HTTP(S) 网页地址，不能含账号密码"
     if not isinstance(url, str) or re.search(r'[\s\x00-\x1f\x7f-\x9f<>"\\]', url):
@@ -2773,10 +2845,11 @@ def readme_link(item: object, field: str) -> str:
     return f"[{label}](<{html.escape(url, quote=False)}>)"
 
 
-def readme_brand_details(cfg: dict, slugs: set[str]) -> dict[str, list[str]]:
-    """按品牌准备首页的可选用途和公开入口，两个表的短名都以本次生成的项目为准。"""
+def readme_brand_details(cfg: dict, slugs: set[str]) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """取得原件前的提示须在图片上方。普通用途和链接仍在下方。"""
+    prompts: dict[str, str] = {}
     details: dict[str, list[str]] = {}
-    for key in ("usage", "links"):
+    for key in ("before_download", "usage", "links"):
         table = cfg.get(key, {})
         section = f"repository.toml [readme.{key}]"
         if not isinstance(table, dict):
@@ -2785,19 +2858,25 @@ def readme_brand_details(cfg: dict, slugs: set[str]) -> dict[str, list[str]]:
             field = f"{section} {slug}"
             if slug not in slugs:
                 raise LogoError(f"{field} 不是本仓库的项目短名")
+            if key == "before_download":
+                if not cfg.get("notice", "").strip():
+                    raise LogoError(f"{field} 需要 [readme] notice 提供使用声明或原文入口")
+                prompts[slug] = markdown_text(readme_plain_text(value, field))
+                continue
             lines = details.setdefault(slug, [])
             if key == "usage":
-                lines.append(f"- 用途：{readme_plain_text(value, field)}")
+                lines.append(f"- 用途：{markdown_text(readme_plain_text(value, field))}")
             else:
                 if not isinstance(value, list):
                     raise LogoError(f"{field} 需要由 label、url 组成的链接数组")
                 links = [readme_link(item, f"{field} 第 {i} 项") for i, item in enumerate(value, 1)]
                 if links:
                     lines.append("- 相关链接：" + " · ".join(links))
-    return details
+    return prompts, details
 
 
 NOTICE_ASSET_RE = re.compile(r"[a-z0-9-]+/releases/r\d+")  # 使用声明逐项列出授权图样时会引用发布路径
+NOTICE_ANCHOR = "yinxia-usage-notice"  # 不依赖 GitHub 为同名标题分配的序号
 
 
 def notice_gaps() -> list[str]:
@@ -2810,7 +2889,7 @@ def notice_gaps() -> list[str]:
     import icons  # 延迟导入：icons.py 依赖本模块
 
     def mentioned(path: str) -> bool:  # 按完整路径比对：xia 不能被 yinxia 冒充，r1 不能被 r10 冒充
-        return re.search(rf"(?<![a-z0-9-]){re.escape(path)}(?![0-9])", notice) is not None
+        return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(path)}(?![A-Za-z0-9_-])", notice) is not None
     out = []
     for p in all_projects():
         rid = p.cfg.get("state", {}).get("current_release")
@@ -2846,15 +2925,15 @@ def readme_icons(p: Project, exists) -> tuple[list[str], list[str]]:
         src = (latest if exists(latest) else svg).relative_to(PROJECTS).as_posix()
         uses = "、".join(icons.USES.get(u, u) for u in c.get("uses", []))
         name = readme_plain_text(c.get("title", idir.name), f"{rel(idir)} 名称")
-        shown.append((f"[{name}]({src})" + ("" if uses == name else f"（{uses}）"), src, html.escape(name)))
+        label = f"[{markdown_text(name)}]({src})" + ("" if uses == name else f"（{uses}）")
+        shown.append((label, src, html.escape(name).replace("|", "&#124;")))
     if not shown:
         return [], []
     if len(shown) == 1:
         label_, src, alt = shown[0]
         return [f"- 应用图标：{label_}"], [f'<a href="{src}"><img src="{src}" alt="{alt}" height="64"></a>']
-    cell = lambda s: s.replace("|", "\\|")  # 表格内的竖线需转义
-    heads = [cell(label_) for label_, _, _ in shown]
-    imgs = [cell(f'<a href="{src}"><img src="{src}" alt="{alt}" height="64"></a>') for _, src, alt in shown]
+    heads = [label_ for label_, _, _ in shown]
+    imgs = [f'<a href="{src}"><img src="{src}" alt="{alt}" height="64"></a>' for _, src, alt in shown]
     return [], ["| " + " | ".join(heads) + " |", "|" + " :---: |" * len(heads), "| " + " | ".join(imgs) + " |"]
 
 
@@ -2867,31 +2946,37 @@ def build_readme() -> str | None:
     import series  # 延迟导入：series.py 依赖本模块
     exists = (lambda f: staged_bytes(f) is not None) if STAGED_CHECK else (lambda f: f.exists())
     read = (lambda f: decode_utf8(staged_bytes(f) or b"", f)) if STAGED_CHECK else read_utf8
-    names = cfg.get("names", {})
+    groups = series.all_series()
 
-    def label(p: Project) -> str:
-        name = p.cfg.get("project", {}).get("name", p.slug)
-        alt = names.get(p.slug, "").strip()
-        return f"{name} {alt}" if alt and alt != name else name
+    def label(name: str, extra: str, suffix: str = "") -> str:
+        # names / series 均为补充文字。只为比较做 NFC 归一化，保留所选文字的原始拼写。
+        name, extra = display_line(name), extra.strip()
+        if extra and unicodedata.normalize("NFC", name) != unicodedata.normalize("NFC", extra):
+            return f"{name} {extra}"
+        return name + suffix
 
     def series_label(sid: str) -> str:
-        name = series.all_series().get(sid, {}).get("name", sid)
-        alt = cfg.get("series", {}).get(sid, "").strip()
-        return f"{name} {alt}" if alt and alt != name else f"{name}（{sid}）"
+        name = groups.get(sid, {}).get("name", sid)
+        return markdown_text(label(name, cfg.get("series", {}).get(sid, ""), f"（{sid}）"))
 
-    lines = [f"# {cfg['title'].strip()}", "", "<!-- 由 ./logo index 自动生成，请勿手改；标题、简介、显示名与声明见 repository.toml 的 [readme] -->", ""]
+    lines = [f"# {markdown_text(cfg['title'].strip())}", "", "<!-- 由 ./logo index 自动生成，请勿手改；标题、简介、显示名与声明见 repository.toml 的 [readme] -->", ""]
     if cfg.get("description", "").strip():
         lines += [cfg["description"].strip(), ""]
-    lines += ["## 品牌", ""]
     used_fonts: dict[str, None] = {}
     # 已发布的在前；同为已发布或未发布时母品牌在前，其余按短名
     projects = sorted(all_projects(), key=lambda p: (not p.cfg.get("state", {}).get("current_release"),
                                                      (series.membership(p) or {}).get("role") != "master", p.slug))
-    details = readme_brand_details(cfg, {p.slug for p in projects})
+    names = {p.slug: label(p.cfg.get("project", {}).get("name", p.slug), cfg.get("names", {}).get(p.slug, ""))
+             for p in projects}
+    prompts, details = readme_brand_details(cfg, set(names))
+    if projects:
+        lines += ["## 品牌", ""]
     for p in projects:
         st = p.cfg.get("state", {})
         rid = st.get("current_release")
-        lines += [f"### {label(p)}", ""]
+        lines += [f"### {markdown_text(names[p.slug])}", ""]
+        if p.slug in prompts and (rid or cfg.get("links", {}).get(p.slug)):
+            lines += [f"> {prompts[p.slug]} [使用声明](#{NOTICE_ANCHOR})", ""]
         if not rid:
             lines += ["尚未发布。", ""]
             if details.get(p.slug):
@@ -2901,10 +2986,9 @@ def build_readme() -> str | None:
         latest = p.dir / "latest" / latest_name(p.slug, "primary", "color")
         img = latest if exists(latest) else ldir / "primary.svg"
         src = img.relative_to(PROJECTS).as_posix()
-        lines += [f'<a href="{src}"><img src="{src}" alt="{html.escape(label(p))}" height="200"></a>', ""]
+        lines += [f'<a href="{src}"><img src="{src}" alt="{html.escape(names[p.slug])}" height="200"></a>', ""]
         m = series.membership(p)
-        role = (f"{series_label(m['id'])} 系列的{series.ROLES.get(m.get('role'), m.get('role', ''))}"
-                if m else "独立品牌")
+        role = f"{series.ROLES.get(m.get('role'), '?')} · 系列：{series_label(m['id'])}" if m else "独立品牌"
         rdir = f"{p.slug}/releases/{rid}"
         lines += [f"- 角色：{role}", *details.get(p.slug, []),
                   f"- 当前发布：[{rid}]({rdir}/release.md) · [使用指南]({rdir}/guide.md)"]
@@ -2916,35 +3000,31 @@ def build_readme() -> str | None:
             lines += [*block, ""]
         for fid in layout_font_ids(ldir, exists, read):
             used_fonts[fid] = None
-    groups = series.all_series()
-    if groups:
-        lines += ["## 系列", ""]
-        for sid, s in groups.items():
-            arch = series.ARCHITECTURES.get(s.get("architecture"), "")
-            lines.append(f"- [{series_label(sid)}](_series/{sid}/series.md) · {arch}："
-                         + "、".join(f"{series.ROLES.get(role, role)} {label(p)}"
-                                    for p, role in sorted(series.members(sid), key=lambda x: (x[1] != "master", x[0].slug))))
-        lines.append("")
+    series_lines = []
+    for sid, s in groups.items():
+        members = sorted(series.members(sid), key=lambda x: (x[1] != "master", x[0].slug))
+        if not members:
+            continue
+        arch = series.ARCHITECTURES.get(s.get("architecture"), "")
+        entries = "、".join(f"{series.ROLES.get(role, '?')}：{markdown_text(names[p.slug])}" for p, role in members)
+        series_lines.append(f"- [{series_label(sid)}](_series/{sid}/series.md) · {arch}：{entries}")
+    if series_lines:
+        lines += ["## 系列", "", *series_lines, ""]
     fonts = {f["id"]: f for f in load_fonts()}
     if used_fonts:
         lines += ["## 标志所用字体", ""]
         lines += [font_line(fid, fonts) for fid in used_fonts] + [""]
     if cfg.get("notice", "").strip():
+        if prompts:
+            lines += [f'<a name="{NOTICE_ANCHOR}"></a>', ""]
         lines += ["## 使用声明", "", cfg["notice"].strip(), ""]
     lines += ["---", "", "项目进度见 [PROJECTS.md](PROJECTS.md)。"]
     return "\n".join(lines) + "\n"
 
 
 def cmd_index(a) -> None:
-    board = build_index()
-    readme = build_readme()
-    PROJECTS_MD.write_text(board, encoding="utf-8")
-    print(f"已更新：{rel(PROJECTS_MD)}")
-    if readme is not None:
-        README_MD.write_text(readme, encoding="utf-8")
-        print(f"已更新：{rel(README_MD)}")
-    elif README_MD.exists():
-        print(f"⚠ {rel(README_MD)} 不再生成（repository.toml 没有 [readme]）；不需要时请删除")
+    import indexing
+    indexing.generate(preview=a.preview, confirm=a.confirm)
 
 
 def cmd_check(a) -> None:
@@ -2994,16 +3074,17 @@ def cmd_check(a) -> None:
                     stale = False
                     perr.append(f"{rel(PROJECTS_MD)} 无法生成：{e}")
                 if stale:
-                    msg = f"{rel(PROJECTS_MD)} 不是最新，请运行 {cli_prefix()} index"
+                    msg = f"{rel(PROJECTS_MD)} 不是最新，请运行 {cli_prefix()} index --preview 核对后再生成"
                     (perr if staged else warnings).append(msg)
                 readme = staged_bytes(README_MD) if staged else README_MD.read_bytes() if README_MD.exists() else None
                 try:
                     want = build_readme()
                     if want is None and readme is not None:
                         (perr if staged else warnings).append(
-                            f"{rel(README_MD)} 只能由 {cli_prefix()} index 生成：先在 repository.toml 中填写 [readme]，或删除它")
+                            f"{rel(README_MD)} 只能由 {cli_prefix()} index 生成，请先核实原文与维护来源，再配置 [readme] 或迁移原文")
                     elif want is not None and readme != want.encode("utf-8"):
-                        (perr if staged else warnings).append(f"{rel(README_MD)} 不是最新，请运行 {cli_prefix()} index")
+                        (perr if staged else warnings).append(
+                            f"{rel(README_MD)} 不是最新，请运行 {cli_prefix()} index --preview 核对后再生成")
                 except LogoError as e:
                     perr.append(f"{rel(README_MD)} 无法生成：{e}")
                 try:
@@ -3082,6 +3163,7 @@ def cmd_setup(a) -> None:
     run(["git", "-C", str(ROOT), "config", "core.hooksPath", ".githooks"])
     print("已启用系统仓库钩子（.githooks/pre-commit）")
     import repositories
+    init_board = False
     if not projects_repo_ready() and not getattr(a, "repo_selected", False) and (others := other_ready_repos()):
         # 已经在用别的设计仓库时，不重建未初始化（多半是有意删除）的默认仓库
         print(f"未创建设计仓库 {REPOSITORY_ID}（{rel(PROJECTS)}/ 不存在）；已有仓库：{'、'.join(others)}。"
@@ -3089,14 +3171,16 @@ def cmd_setup(a) -> None:
     else:
         repositories.setup_data_repository(PROJECTS)
         print(f"已启用设计仓库 {REPOSITORY_ID} 的钩子（{rel(PROJECTS)}）")
-        if not PROJECTS_MD.exists():
-            PROJECTS_MD.write_text(build_index(), encoding="utf-8")
+        init_board = True
     venv = ROOT / ".venv"
     if not venv.exists():
         run([sys.executable, "-m", "venv", str(venv)])
         print("已创建 .venv")
     print("正在安装 Python 依赖……")
     run([str(venv / "bin" / "pip"), "install", "-q", "-r", str(ROOT / "tools" / "requirements.txt")])
+    if init_board:  # 保留可用的环境，旧看板缺失时才能按提示预览并恢复
+        import indexing
+        indexing.generate(board_only=True)
     for tool in ("resvg", "magick"):
         if not shutil.which(tool):
             print(f"⚠ 未找到 {tool}，请用 Homebrew 安装")
@@ -3110,7 +3194,7 @@ def cmd_setup(a) -> None:
 # 入口
 # ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="logo", description=f"{SYSTEM_NAME}项目管理工具")
+    ap = argparse.ArgumentParser(prog="logo", description=f"{SYSTEM_DISPLAY_NAME} 项目管理工具")
     ap.add_argument("--repo", dest="repository", help="本次操作的设计仓库名（默认：本机 active，初始为 default）")
     ap.add_argument("--repo-path", help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<命令>")
@@ -3248,7 +3332,11 @@ def build_parser() -> argparse.ArgumentParser:
     import repositories
     repositories.register(sub)
 
-    s = sub.add_parser("index", help="重新生成 PROJECTS.md")
+    summary = "更新 PROJECTS.md 和启用 [readme] 时的整页 README.md，未确认的改动会阻止写入"
+    s = sub.add_parser("index", help=summary, description=summary)
+    mode = s.add_mutually_exclusive_group()
+    mode.add_argument("--preview", action="store_true", help="只读查看两份输出、差异及本次确认摘要")
+    mode.add_argument("--confirm", metavar="摘要", help="已核实并同意替换时，传入同一仓库此次预览的摘要")
     s.set_defaults(fn=cmd_index)
     return ap
 

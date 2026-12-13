@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/XiaTian-X/xia-logo/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/layouts/primary.svg" alt="印夏 Yìn Xià Logo" width="240">
+  <img src="https://raw.githubusercontent.com/XiaTian-X/xia-logo/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/layouts/primary.svg" alt="印夏 YìnXià Logo" width="240">
 </p>
 
-<h1 align="center">印夏 Yìn Xià</h1>
+<a name="印夏-yìn-xià"></a>
+<h1 align="center">印夏 YìnXià</h1>
 
 <p align="center"><strong>面向设计者与 AI Agent 协作的本地 Logo 与品牌物料管理系统</strong></p>
 
 <p align="center">
-  <a href="#许可与标识">许可与标识</a> ·
   <a href="#用途">用途</a> ·
   <a href="#安装">安装</a> ·
   <a href="#系统与设计仓库">系统与设计仓库</a> ·
@@ -15,20 +15,15 @@
   <a href="#扩展工作流">扩展工作流</a> ·
   <a href="#检查与安全规则">检查与安全规则</a> ·
   <a href="#开发与维护">开发与维护</a> ·
-  <a href="#常见问题">常见问题</a>
+  <a href="#常见问题">常见问题</a> ·
+  <a href="#许可与标识">许可与标识</a>
 </p>
 
 设计由你选用的 Agent 或设计工具完成，印夏负责把需求、概念图、设计方向、版本、评审和交付组织在一起。通过 SVG、Markdown、TOML 和 Git，你可以从最终交付物追溯到设计版本、参考图与关键决策。
 
 本公开仓库只包含系统代码、模板、规则和测试，**不附带维护者的业务项目或本地测试项目**。安装后会创建默认设计仓库；也可接入多个独立仓库，分别存放自己的设计资料。
 
-## 许可与标识
-
-夏 Xià以个人身份于 2026-11-30 将本仓库中有权授权的原创代码、工具、模板、测试、工作流和文档按《允夏宽松许可证》`2026.11.29` 向公众提供。现行公开署名为「夏 Xià」。此前使用的「夏Xià」指同一许可人。已发布的许可证正文和既有声明中的「夏Xià」继续有效，转交这些材料时请保留原署名。[许可全文](LICENSE.md) · [逐文件授权范围](PROJECT-RIGHTS.md)
-
-页首图样是夏 Xià的「印夏 Yìn Xià」r1 主版，用于标识本官方项目。该图样单独适用《允夏品牌标识展示许可证》`2026.11.30`，系统的宽松许可不授予标识使用权。引用、转载或分叉时，请保留图样来源与署名，按设计仓库的采用声明核对展示及项目身份用途。[图样与视觉规范](https://github.com/XiaTian-X/xia-logo/blob/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/guide.md) · [设计仓库采用声明](https://github.com/XiaTian-X/xia-logo/blob/9fc6b19015150a349b5ccae4ca399400c0f3b6aa/README.md#使用声明) · [标识许可全文](https://github.com/XiaTian-X/YunXia-Agreements/blob/aa63ddaf02088b5e1c595a0cd0f3d8d0aca95f29/agreements/yunxia-brand-mark-display-license/LICENSE.md)
-
-字体保留各自的 OFL-1.1 声明，系统调用的第三方依赖依各自许可提供。[字体登记](assets/fonts/fonts.toml) · [第三方与保留声明](THIRD-PARTY.md)
+系统原创内容按[逐文件授权范围](PROJECT-RIGHTS.md)采用[《允夏宽松许可证》`2026.12.12`](LICENSE.md)。**页首图样另有使用条件**，引用、转载或分叉前请查阅[许可与标识](#许可与标识)。
 
 ## 用途
 
@@ -46,19 +41,21 @@
 
 ## 安装
 
+首次使用时，先准备环境，再克隆并初始化。运行 `./logo status` 即可查看当前设计仓库的待办，空仓库会提示还没有项目。
+
 ### 1. 准备环境
 
-下方提供 **macOS + Homebrew** 的安装步骤。其他环境需要提供 Bash、Git、Python 3.11+、`resvg` 与 ImageMagick 的 `magick` 命令，并自行验证运行情况。
+以下步骤适用于 **macOS + Homebrew**。其他环境须支持 Bash 和 Python 的 `fcntl` 文件锁，并提供下表所列工具，请自行验证运行情况。
 
 | 依赖 | 用途 |
 |---|---|
 | Git | 系统与项目版本管理、提交前检查 |
-| Python 3.11+ | 运行 CLI；首次安装时须可通过 `python3` 调用 |
+| Python 3.11+ | 运行 CLI，首次安装时须可通过 `python3` 调用，支持 `venv` 及 `pip` |
 | resvg | SVG 渲染与位图导出 |
 | ImageMagick（`magick`） | 预览拼图、图片处理与像素检查 |
 | FontTools、uharfbuzz | 字体读取、排版和文字转曲，由 `setup` 安装 |
 
-已安装 Homebrew 后执行。下例使用本地验证过的 Python 3.14，并将它的 `python3` 放到当前终端的 PATH 前部：
+安装 Homebrew 后，联网执行下列命令。下例使用本地验证过的 Python 3.14，并将它的 `python3` 放到当前终端的 PATH 前部。
 
 ```bash
 brew install git python@3.14 resvg imagemagick
@@ -66,6 +63,10 @@ export PATH="$(brew --prefix python@3.14)/libexec/bin:$PATH"
 ```
 
 ### 2. 克隆并初始化
+
+先[准备环境](#1-准备环境)。首次克隆和安装依赖需要联网。请选择可写的工作目录，确保能够写入两个仓库及其本地 Git 配置。
+
+`setup` 会创建 `.venv`、安装 [Python 依赖](tools/requirements.txt)，并在 `projects/` 初始化独立的设计仓库、忽略规则和看板。**在已有安装上重跑时**，它仍会安装依赖、设置系统和目标设计仓库的 `core.hooksPath`，并用系统模板替换目标设计仓库中有差异的 `.gitignore`。请先检查自定义钩子与忽略规则，保留需要的设置。若检测到原有看板缺失，安装依赖后会停止生成，请按[预览和恢复步骤](#生成看板与首页)核实。
 
 ```bash
 git clone https://github.com/XiaTian-X/YinXia.git
@@ -76,18 +77,11 @@ python3 --version
 ./logo status
 ```
 
-`setup` 会：
-
-1. 创建本地 `.venv` 并安装 [Python 依赖](tools/requirements.txt)。
-2. 在 `projects/` 初始化独立 Git 仓库，生成忽略规则和项目看板。
-3. 为系统与默认设计仓库启用各自的提交钩子。
-4. 检查渲染工具与已登记字体的就绪情况。
-
-首次运行需要联网安装 Python 依赖。以后执行命令会自动使用 `.venv`，无需先手工激活。渲染工具缺失时，`setup` 会提醒你安装；请处理这些提醒后再预览和导出。
+此后在印夏系统仓库根目录运行 `./logo`，它会自动使用 `.venv`。`setup` 还会检查渲染工具和已登记的字体。预览和导出前请补齐缺失的渲染工具，[按需下载字体](#4-按需下载字体)。
 
 ### 3. 配置提交身份并保存初始项目仓库
 
-两个仓库都需要可用的 Git 提交身份。若已有合适的全局配置，可以沿用；否则把下面的示例姓名和邮箱替换为自己的信息，分别配置本地身份：
+[完成初始化](#2-克隆并初始化)后，两个仓库都需要可用的 Git 提交身份。已有合适的全局配置时可跳过下一组命令。否则将示例姓名和邮箱替换为自己的信息，以下命令会设置或更新各仓库的本地身份。
 
 ```bash
 git config --local user.name "Your Name"
@@ -96,7 +90,7 @@ git -C projects config --local user.name "Your Name"
 git -C projects config --local user.email "you@example.com"
 ```
 
-在新初始化的项目仓库中保存看板与忽略规则：
+在新初始化的项目仓库中保存看板与忽略规则。
 
 ```bash
 ./logo check
@@ -107,6 +101,8 @@ git -C projects commit -m "chore: initialize design workspace"
 新项目仓库没有远程地址时会出现备份提醒，不影响本地使用。是否保留测试数据、何时为正式项目配置独立远程，由你决定。
 
 ### 4. 按需下载字体
+
+[完成初始化](#2-克隆并初始化)后，`./logo fonts` 会汇总所有已登记且可用的设计仓库中的字体使用情况。`fetch` 需要写入 `.cache/` 和 `assets/fonts/`，没有缓存时使用 `curl` 联网下载。已就绪的字体会跳过，校验不符的本地文件会被通过 SHA-256 校验的副本替换。
 
 ```bash
 ./logo fonts
@@ -119,9 +115,11 @@ git -C projects commit -m "chore: initialize design workspace"
 ./logo fonts fetch lxgw-wenkai-medium
 ```
 
-字体登记与授权原文位于 [assets/fonts](assets/fonts)。字体文件本身不进入 Git；`fetch` 从登记的官方地址下载，并核对 SHA-256。新增字体须先登记，非开源字体还须完成授权复核。详细流程见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md)。
+字体登记与授权原文位于 [assets/fonts](assets/fonts)。字体文件本身不进入 Git。新增字体须先登记，非开源字体还须完成授权复核。详细流程见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md)。
 
 ## 系统与设计仓库
+
+印夏的拼音品牌名为 YìnXià。仓库名、工作区目录名和交接标记沿用 ASCII 兼容标识 `YinXia`。无法显示声调时也可使用这一写法。
 
 **一个系统仓库可以管理多个独立的设计 Git 仓库。** 每个设计仓库都有自己的提交历史、远程地址与访问权限；系统与设计改动分别提交。
 
@@ -142,6 +140,8 @@ git -C projects commit -m "chore: initialize design workspace"
 
 两种模式都把品牌资料放在仓库内的 `<slug>/`（`inbox` 为收件箱保留名），由根目录的 `repository.toml` 记录模式。旧 `projects/` 没有此文件时按 `workspace` 处理，无需迁移历史。不同仓库可以使用相同品牌短名，因此操作目标由“仓库名 + 品牌短名”共同确定。
 
+[安装并初始化](#安装)后，在系统根目录操作。`repo new` 会在 `repositories/` 中创建独立 Git 仓库、忽略规则、提交钩子、模式文件与看板，并写入本机登记表。品牌、提交和远程地址均由你按需创建。
+
 ```bash
 ./logo repo list
 ./logo repo new studio --kind workspace
@@ -150,7 +150,7 @@ git -C projects commit -m "chore: initialize design workspace"
 # 只为本次命令选择仓库，不改变其他会话的默认选择
 ./logo --repo studio status
 
-# 切换本机默认：后续省略 --repo 的命令使用 studio
+# 切换本机默认，影响所有会话后续省略 --repo 的命令
 ./logo repo use studio
 ./logo status
 
@@ -159,7 +159,7 @@ git -C projects commit -m "chore: initialize design workspace"
 ./logo check --all-repos
 ```
 
-`repo new` 会初始化独立 Git 仓库、忽略规则、提交钩子、模式文件与看板，**不会自动创建品牌、提交或配置远程**。新建仓库后配置自己的 Git 身份，并保存初始文件；例如：
+新建仓库后，先按[提交身份说明](#3-配置提交身份并保存初始项目仓库)替换示例值，或沿用已配置的身份。以下示例在 `studio` 保存初始文件。
 
 ```bash
 git -C repositories/studio config --local user.name "Your Name"
@@ -171,18 +171,20 @@ git -C repositories/studio commit -m "chore: initialize design workspace"
 
 `single` 仓库也执行相同的初始化提交。完成需求访谈后，再通过 `./logo --repo acme new <slug> …` 创建其中的品牌。
 
-接入已有的印夏设计仓库时，先克隆到系统目录外或 `repositories/<名称>/`，再登记。以下路径需替换为自己的实际路径：
+### 接入已有设计仓库
+
+[安装印夏](#安装)后，将已有的独立 Git 仓库克隆到系统目录外或 `repositories/<名称>/`。仓库须符合 `<slug>/project.toml` 等目录规范。请将示例路径换成实际路径。
+
+**登记会改动目标仓库**。`repo add` 会将目标仓库的 `core.hooksPath` 指向印夏的钩子，并按系统模板替换有差异的 `.gitignore`。请先确认有写权限，检查并保存自定义设置。
 
 ```bash
 ./logo repo add client /absolute/path/to/design-repo
-./logo --repo client index
-./logo --repo client check
-
-# 只取消本机登记，保留目录、设计文件与 Git 历史
-./logo repo forget client
+./logo --repo client index --preview
 ```
 
-已有仓库须符合 `<slug>/project.toml` 等设计目录规范，不能直接登记任意代码仓库或扁平的单品牌目录。`repo add` 会同步忽略规则和提交钩子，必要时在该设计仓库单独提交这些维护改动。并发登记与切换通过本机文件锁顺序处理。登记表只保存在本机；换机器后需重新登记，并为各设计仓库分别配置提交身份和远程。
+核对预览后按[生成看板与首页](#生成看板与首页)更新并检查该仓库。忽略规则等维护改动需在该设计仓库单独提交。登记表只保存在本机，登记和切换使用文件锁。换机器后需重新登记，分别核对 Git 提交身份与远程地址。
+
+仅在需要取消登记时运行 `./logo repo forget client`。它保留目录、设计文件和 Git 历史，也保留登记时写入的忽略规则和钩子设置。若 `client` 是本机默认仓库，默认选择将回到 `default`。
 
 ### 目录布局
 
@@ -230,7 +232,15 @@ YinXia/                           # 系统仓库
 
 `project.toml` 的 `[state]` 由 CLI 维护，`PROJECTS.md` 是自动生成的视图。色板、配色模式、字体和导出配置可按需求维护。创建项目、方向、版本、发布和决策记录时，统一使用 `./logo`。
 
-设计仓库首页 `README.md` 由 `./logo index` 生成，展示各品牌当前标志（优先引用 `latest/`）、发布与指南、系列、所用字体和使用声明。在设计仓库的 `repository.toml` 中填写 `[readme]` 的 `title`、`description`、`notice`，并可用 `[readme.names]` 和 `[readme.series]` 设置显示名。
+### 生成看板与首页
+
+[安装印夏](#安装)后，在系统仓库根目录运行 `index`。它会更新目标设计仓库的看板 `PROJECTS.md`，启用 `[readme]` 时还会整页更新 `README.md`。内容相同的文件跳过写入。没有 `[readme]` 时，已有首页不会被覆盖或删除，但不能随仓库提交。
+
+请在设计仓库的 `repository.toml` 中维护首页。其他工具可提供已确认的资料，由印夏统一生成页面。不要直接改写成品或向其中插入章节。
+
+- `[readme]` 中的 `title` 填写仓库完整展示名（单行纯文本），`description` 用于简介及必要的首步提示，`notice` 用于使用声明。后两项支持多行 Markdown。变更图样授权范围需先征得许可人同意。
+- 若点击图片或链接取得原件前有须知条件，在 `[readme.before_download]` 中以项目短名填写经许可人确认的单行纯文本。提示会出现在该品牌首个获取入口之前，并链接到末尾的“使用声明”。此时 `notice` 应提供完整声明或原文入口。没有此类限制时省略该项。仅写普通用途或页首简介可能让从品牌标题进入的读者错过限制。
+- `[readme.names]` 和 `[readme.series]` 分别按品牌短名和系列短名**追加**拼音或英文等单行纯文本。例如已有项目名“晴夏”，希望显示“晴夏 QíngXià”，只填 `QíngXià`。原名已经完整时，省略该项或留空。系列未填补充名时，名称后保留括号内的系列 ID。
 
 要在某个品牌下展示项目仓库、独立模板仓库或社交主页，可在 `[readme.links]` 中以该品牌的项目短名列出公开链接。每项填写单行名称 `label` 和完整的 HTTP 或 HTTPS 地址 `url`，首页按数组顺序展示。模板仓库公开后再添加其地址。`[readme.usage]` 可以单独填写一句用途说明，值为单行纯文本。假设仓库中已有项目 `demo`，可添加以下配置。
 
@@ -245,7 +255,20 @@ demo = [
 demo = "此标志也用作社交平台头像。"
 ```
 
-从印夏系统仓库运行 `./logo --repo <名称> index` 重新生成首页，再用 `./logo --repo <名称> check` 核对。在对应设计仓库一起提交 `repository.toml` 和生成的 `README.md`。
+以下以 `studio` 为例。先只读预览两份输出，核对目标、差异和需要保留的内容。旧仓库首次使用或本地 `.cache/` 被清空后，若现有文件与预览完全一致，可先运行一次普通 `index` 记录生成摘要，再改动来源。
+
+```bash
+./logo --repo studio index --preview
+```
+
+若文件来源不明、有未解释的手改或其他工具的内容，或旧文件意外缺失，印夏会阻止写入。先核实来源和删除意图，将要保留的内容迁回相应配置或记录，再预览。只有明确批准替换或重建时，才用 `./logo --repo studio index --confirm <预览摘要>` 代替下面的生成命令。摘要绑定本仓、输入和两份输出，变化后需重新预览。
+
+正常刷新会替换有变化的看板和已启用的首页。生成期间请暂停编辑相关文件。目录锁会串行执行印夏的生成命令，外部工具仍可改动文件。发生中断时请检查两份文件的实际差异，保留外来编辑，再重新预览。请检查命令结果，再核对声明、固定链接和其他工具维护的文件摘要。将配置、项目记录与相应生成文件在同一设计仓库一起提交。
+
+```bash
+./logo --repo studio index
+./logo --repo studio check
+```
 
 ## 使用流程
 
@@ -262,21 +285,21 @@ flowchart LR
 
 ### 与 Agent 协作
 
-让能读取本地文件、编辑 SVG 并运行命令的 Agent 先阅读 [AGENTS.md](AGENTS.md)，再按对应工作流操作。可以从下面的请求开始：
+[完成安装](#安装)后，确认 Agent 有权查看已登记仓库的待办。让能读取本地文件、编辑 SVG 并运行命令的 Agent 先阅读 [AGENTS.md](AGENTS.md)，再按对应工作流操作。可以从下面的请求开始：
 
 > 请阅读 AGENTS.md 和 .agents/skills/logo-workflow/SKILL.md，先运行 ./logo repo list 和 ./logo status --all-repos 告诉我现有仓库与待办，确认目标仓库。我想为一个品牌设计 Logo，请先完成需求访谈，确认项目类型、品牌信息、视觉偏好和使用场景，再开始设计。
 
 设计方法（从简报到概念筛选、起稿、精修与自查）见 [设计方法](.agents/skills/logo-workflow/references/design-method.md)；标志含汉字、拼音或中西混排时，另见 [中文字标与中西混排](.agents/skills/logo-workflow/references/chinese-typography.md)。
 
-每次新会话先看 `./logo repo list` 和 `./logo status --all-repos`，确认目标仓库；后续可用 `./logo --repo <名称> status` 查看该仓库。预览或对比图生成后，需要打开并交给用户审阅，再把结论记录进项目。
+每次开始 Logo 工作先看 `./logo repo list` 和 `./logo status --all-repos`，确认目标仓库。后续可用 `./logo --repo <名称> status` 查看该仓库。预览或对比图生成后，需要打开并交给用户审阅，再把结论记录进项目。
 
 ### 1. 确认需求并建立项目
 
 以下以虚构项目 `demo` 演示独立 Logo 流程。**按阶段执行；中间的文档填写、设计和用户评审完成后，再执行下一阶段。**
 
-下面在默认仓库演示；使用其他仓库时，将每条 `./logo` 命令加上 `--repo <名称>`，并将 `projects/` 和 `git -C projects` 替换为对应仓库路径。多人或多个 Agent 并行操作时，应始终显式指定 `--repo`。
+先[完成安装](#安装)，确认有权写入目标设计仓库。下例会将本机默认选择切到 `default`，影响各会话后续未指定 `--repo` 的命令，并在 `projects/demo/` 创建项目。
 
-确认需求后选择默认仓库并创建项目：
+使用其他仓库或多人并行时，跳过 `repo use`，改用 `./logo --repo <名称> …`，并将 `projects/` 和 `git -C projects` 替换为对应的仓库路径和提交位置。
 
 ```bash
 ./logo repo use default
@@ -289,6 +312,8 @@ flowchart LR
 
 ### 2. 建立方向并迭代 SVG
 
+先[建立项目](#1-确认需求并建立项目)并填完简报。以下命令创建方向 A 和首个版本，新项目从 `briefing` 进入 `exploring`。
+
 ```bash
 ./logo direction demo A geometric --title "几何方向"
 ./logo version demo A
@@ -300,7 +325,7 @@ flowchart LR
 - `directions/A-geometric/v001/logo.svg`：实际设计，使用项目色板中的颜色。
 - `directions/A-geometric/v001/notes.md`：改动说明、理念体现、自查（没检查的如实写“未检查”）与评审记录。
 
-上述路径均位于 `projects/demo/`。文字须使用已登记字体，通过 `./logo outline --project demo …` 转曲。
+上述路径均位于 `projects/demo/`。文字须使用[已登记并下载的字体](#4-按需下载字体)，通过 `./logo outline --project demo …` 转曲。预览和对比需要[渲染工具](#1-准备环境)，重跑会更新缓存中的同名图片。
 
 ```bash
 ./logo preview demo A-v001   # 配色、小尺寸、剪影 / 眯眼 / 镜像 / 倒转三行
@@ -309,53 +334,64 @@ flowchart LR
 ./logo compare demo
 ```
 
-审阅预览并填完文档后保存迭代：
+审阅预览并填完文档后，`index` 会更新看板和已启用的首页。遇到冲突按[生成看板与首页](#生成看板与首页)处理。**提交会冻结本版 SVG**。先检查变更，下例只暂存本项目和看板，避免 `git add -A` 将其他项目一并纳入。若启用了首页且内容有变，还要一并暂存 `README.md`。下列各组命令逐条执行，遇到错误先停止，提交前核对暂存内容。
 
 ```bash
 ./logo index
 ./logo check
-git -C projects add -A
+git -C projects status --short
+git -C projects add -- demo PROJECTS.md
+# 若启用了首页且内容有变化，另执行 git -C projects add -- README.md
+git -C projects diff --cached --stat
 git -C projects commit -m "[demo] A-v001: geometric direction"
 ```
 
-**提交后，该版本的 SVG 冻结。** 下一次修改用 `./logo version demo A` 创建 `A-v002`，评审文字在原记录末尾追加。
+下一次修改用 `./logo version demo A` 创建 `A-v002`，评审文字在原记录末尾追加。
 
 ### 3. 记录定稿决策并发布
 
-用户确认方案后：
+完成[设计迭代](#2-建立方向并迭代-svg)，用户确认后创建决策记录，并将项目的选定版本设为 `A-v001`。
 
 ```bash
 ./logo decision demo finalize-a-v001 --title "确认 A-v001 定稿"
 ./logo state demo selected_version=A-v001
 ```
 
-填写新建决策文档，记录选项、取舍和用户结论，再创建发布：
+填写新建决策文档，记录选项、取舍和用户结论。`release` 创建发布目录时就会把它设为当前发布，同步选定方向和版本，并将阶段改为 `releasing`。此时还需完成版式、指南和评审。
 
 ```bash
 ./logo release demo --from A-v001
 ```
 
-首次发布生成 `projects/demo/releases/r1/`。发布前须完成：
+首次发布生成 `projects/demo/releases/r1/`。每个品牌独立编号，设计稿次 `A-v001`、图标稿次 `v001` 与成果号 `r1` 分开。新成果取该品牌已占用的最大序号加一，撤下或回退也不回收。命令只核对本仓工作区、暂存区和本地可见的 Git 历史。浅克隆、离线分支或多人并行发布时，先核实完整历史和在办编号。
+
+提交前须完成以下内容。
 
 - `layouts/primary.svg`：必需主版，由选定版本起稿。按需增加 `icon.svg`、`horizontal.svg`、`wordmark-cn.svg`、`wordmark-en.svg`、`wordmark-pinyin.svg`；单色、反白可用 `<版式>.mono.svg`、`<版式>.reversed.svg` 覆盖。App 图标、网站图标与头像不放在发布里，需要专门设计时用 `./logo icon`（见扩展工作流）。
 - `release.md`：填写发布说明，并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。
 - `guide.md`：填完标志结构、名称写法、最小尺寸、安全留白、错误用法与商标检索情况，它会随交付物一起导出；所用字体及授权在导出时自动附上。
-- 可选 `./logo latest demo`：把当前发布的标志版式（彩色、单色、反白）写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，README 等外部引用这个固定地址即可随发布更新；选定的应用图标也会写入 `demo-icon-<编号-名称>-latest.svg`。latest/ 一旦存在，之后每次发布都要重新生成并一起提交，检查会核对它与当前发布一致。
+
+需要固定地址时，**先核对外部引用**。刷新会覆盖当前副本，删除已不再提供的 `*-latest.svg`。若有入口将失效，先安排迁移。运行 `./logo latest demo` 可将标志各版式和配色写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，选定的应用图标写入 `demo-icon-<编号-名称>-latest.svg`。启用 `latest/` 后，每次发布或变更选定图标都要刷新并一起提交。
 
 ```bash
 ./logo preview demo r1
 ```
 
-用户审阅通过后：
+用户审阅通过后，[更新看板和已启用的首页](#生成看板与首页)，核对使用声明是否涵盖本次图样。新增授权需由许可人确认。提交会冻结版式，发布说明与指南此后只能追加。
 
 ```bash
 ./logo index
 ./logo check
-git -C projects add -A
+git -C projects status --short
+git -C projects add -- demo PROJECTS.md
+# 若启用了首页且内容有变化，另执行 git -C projects add -- README.md
+git -C projects diff --cached --stat
 git -C projects commit -m "[demo] release r1"
 ```
 
 ### 4. 导出并交付
+
+完成[发布和评审](#3-记录定稿决策并发布)，确认[渲染工具](#1-准备环境)可用。**导出会替换当前发布下所选目标的整个目录，重写 `guide.md` 和 `manifest.json`**，其他目标的产物保留。请先另存需要保留的旧文件。以下两种命令按需任选一种。
 
 ```bash
 ./logo export demo
@@ -373,21 +409,26 @@ git -C projects commit -m "[demo] release r1"
 | `android` | 多密度图标、Play 图标、自适应背景/前景/单色层 |
 | `avatar` | 多尺寸社交头像，图形留在圆形安全区内，适配圆形裁切 |
 
-App 图标、网站图标与头像优先用 `./logo icon` 选定的应用图标；没有时按标志自动排版（图形优先取 `icon.svg`，缺省时用 `primary.svg`，配合项目底色与配色配置），导出会提醒。具体尺寸与规则见 [Logo 导出配置](config/logo-targets.toml)。
+各用途优先采用 `./logo icon` 选定的图标。未选定时，App 图标和头像分别查找本次导出的发布中已有的 `app-icon.svg` 和 `avatar.svg`。只查这一版，缺少对应文件时自动排版并提醒，图形优先取 `icon.svg`，缺省时用 `primary.svg`。自动生成的网站图标使用透明底彩色图形，App 图标与头像按项目底色和配色配置排版。具体尺寸与规则见 [Logo 导出配置](config/logo-targets.toml)。
 
-`manifest.json` 记录仓库名称、发布来源、设计版本、每个目标对应的系统提交、项目提交、渲染器版本及文件 SHA-256。部分导出时，未重新生成且校验一致的目标保留原来源；文件若被改动，来源字段标为空，避免误认成原始导出。图标类目标（favicon、ios、android、avatar）还记录每个用途来自哪个应用图标版本或自动排版；导出后又选定了新图标时，`./logo status` 会提醒重新导出。复现导出时应保持这些版本与配置一致。
+`manifest.json` 记录仓库名称、发布来源、设计版本、每个目标对应的系统提交、项目提交、渲染器版本及文件 SHA-256。部分导出时，未重新生成且校验一致的目标保留原来源；文件若被改动，来源字段标为空，避免误认成原始导出。图标类目标（favicon、ios、android、avatar）还记录各用途来自选定版本、旧发布手工版式或自动排版。导出后又选定了新图标时，`./logo status` 会提醒重新导出。复现导出时应保持这些版本与配置一致。
 
-实际完成交付后，再记录状态：
+实际完成交付后，再将阶段改为 `delivered`，并[更新看板和已启用的首页](#生成看板与首页)。
 
 ```bash
 ./logo state demo stage=delivered
 ./logo index
 ./logo check
-git -C projects add -A
+git -C projects status --short
+git -C projects add -- demo PROJECTS.md
+# 若启用了首页且内容有变化，另执行 git -C projects add -- README.md
+git -C projects diff --cached --stat
 git -C projects commit -m "[demo] mark r1 delivered"
 ```
 
 ## 扩展工作流
+
+先[完成安装](#安装)并[确认目标仓库](#系统与设计仓库)。下列涉及发布成果的操作需要已有的[发布记录](#3-记录定稿决策并发布)。
 
 | 场景 | 入口与说明 |
 |---|---|
@@ -395,9 +436,9 @@ git -C projects commit -m "[demo] mark r1 delivered"
 | 外部 Logo | `./logo inbox`、`./logo import … --analyze`；先展示预演，再逐项决定颜色冲突、来源和使用条款。详见 [导入工作流](.agents/skills/import-workflow/SKILL.md) |
 | 外部 Agent 交接 | `./logo handoff brief`、`receive`、`validate`、`feedback`；外发说明书前确认用户同意。交接标记为 `YinXia`，生成的通用 skill 标识为 `yinxia-handoff` |
 | 封面与家族封面 | `./logo cover platforms` 查看 [平台规格](config/cover-platforms.toml)；先立项与登记素材，再设计、预览、导出。Logo 只能引用发布版并移动缩放。详见 [封面工作流](.agents/skills/cover-workflow/SKILL.md) |
-| 母品牌与封面同步 | `./logo series sync` 记录子品牌跟进；`./logo cover sync-logo` 更新封面中的 Logo，之后重新预览 |
+| 母品牌与封面同步 | 子品牌跟进会更新依据的母品牌发布，并可改动色板。先与用户确认再用 `./logo series sync`。封面同步会改写各画幅（含预备稿）的 Logo 和封面配置，用 `./logo cover sync-logo` 后重新预览 |
 | 应用图标与头像 | `./logo icon`；App 图标、网站图标、社交头像从标志派生、单独设计迭代，记录依据的标志发布，选定须引用决策，标志改版后记录是否跟进。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.5 节 |
-| 单张渲染 | `./logo render demo primary --mode mono --size 800`，输出到 `dist/render/` |
+| 单张渲染 | 会覆盖 `dist/render/<发布号>/` 中的同名文件。示例 `./logo render demo primary --mode mono --size 800` |
 
 查看完整参数：
 
@@ -412,7 +453,7 @@ git -C projects commit -m "[demo] mark r1 delivered"
 
 ## 检查与安全规则
 
-规则总览见 [AGENTS.md](AGENTS.md)。系统与各设计仓库的提交钩子都会运行对应的 `check`；任何错误都需要先修复，再提交。
+[完成初始化](#2-克隆并初始化)后，系统与各设计仓库的提交钩子都会运行对应的 `check`。如有错误，请先修复再提交。规则总览见 [AGENTS.md](AGENTS.md)。
 
 | 对象 | 规则 |
 |---|---|
@@ -423,7 +464,7 @@ git -C projects commit -m "[demo] mark r1 delivered"
 | 提交内容 | 系统与各设计仓库均采用目录白名单；设计资料禁止符号链接和嵌套 Git 仓库（不进 Git 的收件箱除外，其中的链接不会被导入）；缓存、依赖、临时文件、生成物、字体文件和凭据受忽略与钩子检查保护 |
 | 敏感内容 | 扫描已知密钥特征和敏感字段中的长字符串，覆盖大文件及二进制中的明文；诊断不回显匹配内容 |
 
-提交时以暂存区中的设计配置和项目看板为准，检查 SVG、不可变文件及敏感内容；几何与目录一致性检查仍需工作区文件，暂存区中的 SVG 或配置文件若在工作区缺失，须先恢复再提交。设计仓库钩子根据实际提交目录选择检查对象，不受 `repo use` 切换或其他仓库 Git 环境变量影响；部分提交仍检查该次提交自己的暂存区。系统钩子固定检查系统，默认设计仓库的问题作为提醒；默认仓库不用（`projects/` 已删除）时不再提醒。要检查全部设计仓库，运行 `./logo check --all-repos`。
+提交时以暂存区中的设计配置、项目看板及生成的首页为准，检查 SVG、不可变文件及敏感内容；几何与目录一致性检查仍需工作区文件，暂存区中的 SVG 或配置文件若在工作区缺失，须先恢复再提交。设计仓库钩子根据实际提交目录选择检查对象，不受 `repo use` 切换或其他仓库 Git 环境变量影响；部分提交仍检查该次提交自己的暂存区。系统钩子固定检查系统，默认设计仓库的问题作为提醒；默认仓库不用（`projects/` 已删除）时不再提醒。要检查全部设计仓库，运行 `./logo check --all-repos`。
 
 手动运行 `./logo check` 还会查看当前发布是否可交付、历史不可变性、钩子状态和备份情况。它也会提醒单色细节丢失、图标安全区、封面过时或平台规格需复核等问题；视觉与授权判断仍需要用户参与。
 
@@ -433,7 +474,7 @@ git -C projects commit -m "[demo] mark r1 delivered"
 
 维护本仓库的许可清单时，以 Git 交付的源码文件建立干净副本并运行允夏工具。本机采用目录为 `.yunxia/source-delivery/`，其中保留私有采用记录。核验时可将当前提交用 `git archive` 导出为 ZIP，与采用记录一同交给 `verify-all --artifact` 核对；设计仓库、下载的字体及缓存另行管理。
 
-修改系统代码、模板、配置或钩子后，提交前运行：
+先[完成安装](#安装)。修改系统代码、模板、配置或钩子后，提交前运行以下检查。`selftest` 在临时目录中使用隔离副本，`check --all-repos` 则会检查实际登记的全部设计仓库，请确认有相应访问权限。
 
 ```bash
 ./logo selftest
@@ -447,22 +488,34 @@ git -C projects commit -m "[demo] mark r1 delivered"
 ./logo selftest -j 1
 ```
 
-系统改动在根目录提交，设计改动在各自仓库提交，各仓库分别检查、分别保存历史。更新系统后，对每个已登记仓库运行 `./logo --repo <名称> setup` 同步忽略规则与钩子；若更新了 `.gitignore`，在对应设计仓库单独提交该变化。系统目录搬迁后，重新登记失效的外部路径并为各仓库执行 `setup`。
+系统改动在根目录提交，设计改动在各自仓库提交。更新或搬迁系统后，先[重新登记失效的路径](#接入已有设计仓库)。同步会重设系统和目标仓库的 `core.hooksPath`，按模板覆盖有差异的设计仓库 `.gitignore`，并重新安装 Python 依赖。请核对[权限与联网条件](#2-克隆并初始化)，保存自定义设置后，对每个已登记仓库运行 `./logo --repo <名称> setup`。如 `.gitignore` 有更新，在对应设计仓库单独提交。
 
 ## 常见问题
+
+首次运行请先[安装](#安装)，已有仓库的登记和切换见[系统与设计仓库](#系统与设计仓库)。
 
 **为什么 GitHub 上没有项目看板或示例品牌？** 公开仓库只分发系统；看板和实际项目在本地独立项目仓库中生成，示例中的 `demo` 只是流程演示。
 
 **旧 `projects/` 需要拆分或迁移吗？** 不需要，它继续作为 `default` 多品牌工作区运行。新仓库可与它并存；`repo add` 只登记符合结构的独立仓库，不拆分已有历史。
 
-**只用命名仓库时，默认仓库能删吗？** 可以。删除 `projects/` 后运行 `./logo repo use <名称>` 把本机默认切到常用仓库；系统提交不再为它提醒，`setup` 也不会自动重建。需要时用 `./logo --repo default setup` 重新创建。
+**只用命名仓库时，默认仓库能删吗？** `projects/` 是独立仓库。**删除它会一并删除本地设计文件和 Git 历史**，系统仓库无法恢复未备份的资料。先核实备份可恢复，并用 `./logo repo use <名称>` 将本机各会话的默认选择切到可用仓库，再决定是否删除。仍有其他可用仓库时，普通 `setup` 不会自动重建它。按[初始化说明](#2-克隆并初始化)运行 `./logo --repo default setup` 可重建空仓库，同时重新安装依赖并设置钩子。
 
 **切换仓库后操作不明确怎么办？** 先运行 `./logo repo list` 核对路径，再显式使用 `./logo --repo <名称> …`。可用 `./logo repo use <名称>` 切回常用仓库（如 `default`；默认仓库已删除时用其他仓库名）；`--repo` 只影响当前命令。
 
 **`direction` 提示需求未完成怎么办？** 补齐简报必需章节、字段和用户确认；系列成员还须填完系列规则。删掉占位所在的整段不能代替填写。
 
-**已提交文件需要修改怎么办？** SVG 用新版本或新发布；只追加文档在末尾补充记录。指南事实错误可追加明确勘误并重新导出；已提交指南仍留有模板占位时，需通过 `release --from rN` 新建发布并填完。
+**已提交文件需要修改怎么办？** SVG 用新版本或新发布，只追加文档在末尾补充记录。指南事实错误可追加明确勘误，再按[导出步骤](#4-导出并交付)替换对应目标和交付指南。已提交指南仍留有模板占位时，须[新建发布](#3-记录定稿决策并发布)并填完。`./logo release demo --from rN` 会把新发布设为当前发布，`rN` 请换成原发布号。
 
 **为什么新安装后有字体或备份提醒？** 字体按需下载；项目仓库默认只在本地初始化，远程地址由你自行配置。正式设计资料建议单独备份，系统仓库的远程不会备份项目数据。
 
 **在哪里查找操作细节？** 命令参数看 `./logo <命令> --help`；完整设计流程看 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md)，外部设计与品牌物料分别看 [导入工作流](.agents/skills/import-workflow/SKILL.md) 和 [封面工作流](.agents/skills/cover-workflow/SKILL.md)。
+
+## 许可与标识
+
+2026 年 12 月 13 日，夏 Xià 以个人身份将本仓库中有权授权的原创代码、工具、配置、模板、测试、工作流和文档按《允夏宽松许可证》向公众提供。基准版和本次选用版均为 `2026.12.12`。接收者可在授权范围内完整选用该版或同一协议的任一后续正式版，同一次使用须遵守所选版本的全部条款。[许可全文](LICENSE.md) · [逐文件授权范围与选版声明](PROJECT-RIGHTS.md) · [正式发布](https://github.com/XiaTian-X/YunXia-Agreements/releases/tag/yunxia-license/v2026.12.12)
+
+页首图样是 夏 Xià 的「印夏 YìnXià」r1 主版，用于标识本官方项目。该图样单独适用《允夏品牌标识展示许可证》。夏 Xià 自 2026 年 12 月 13 日起以 `2026.12.12` 为基准并选用该版，允许接收者在原图样和用途范围内完整选用该版或同一协议的任一后续正式版。系统的宽松许可不授予标识使用权。引用、转载或分叉时，请保留图样来源与署名，按标识许可核对展示及项目身份用途。[图样与视觉规范](https://github.com/XiaTian-X/xia-logo/blob/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/guide.md) · [设计仓库使用声明](https://github.com/XiaTian-X/xia-logo#使用声明) · [标识许可全文](https://github.com/XiaTian-X/YunXia-Agreements/blob/939f81e54e4915131d233e0ff1ce310c9fc3c18f/agreements/yunxia-brand-mark-display-license/LICENSE.md)
+
+2026 年 11 月 30 日起已取得的[宽松许可 `2026.11.29`](https://github.com/XiaTian-X/YinXia/blob/1b63297faca29aafee3423765cf3e74cba1e128f/PROJECT-RIGHTS.md)和[标识许可 `2026.11.30`](https://github.com/XiaTian-X/xia-logo/blob/9fc6b19015150a349b5ccae4ca399400c0f3b6aa/README.md#使用声明)继续按原条件有效。现行公开署名写作「夏 Xià」，旧署名「夏Xià」指同一许可人。转交历史材料时请保留原署名。
+
+字体保留各自的 OFL-1.1 声明，系统调用的第三方依赖依各自许可提供。[字体登记](assets/fonts/fonts.toml) · [第三方与保留声明](THIRD-PARTY.md)
