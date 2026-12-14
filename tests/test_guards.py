@@ -538,6 +538,72 @@ class StructureAndSecretsTest(GuardBase):
         self.assertCommitted(self.ws.commit("projects", "[demo] decision"))
 
 
+class SystemCheckTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = Workspace()
+        self.addCleanup(self.ws.cleanup)
+
+    def test_system_only_never_selects_a_design_repo(self):
+        # 包括手动检查中的钩子、备份和输出 ./logo fonts fetch 提醒时的隐式读取。
+        for mode in ([], ["--staged"]):
+            text = self.ws.py(f"""
+import repositories
+def fail(*args, **kw):
+    raise AssertionError('访问了设计仓库')
+repositories.configure = repositories.registry = repositories.validate_cache = fail
+logo.projects_repo_ready = logo.other_ready_repos = logo.projects_git_prefix = fail
+logo.main(["check", "--system-only"] + {mode!r})
+""")
+            self.assertIn("检查通过", text)
+            self.assertIn("字体文件未下载", text)
+            self.assertNotIn("项目仓库", text)
+        self.ws.write(".yinxia/repositories.toml", "[bad")
+        self.assertIn("检查通过", self.ws.logo("check", "--system-only").stdout)
+
+    def test_system_only_rejects_ambiguous_targets(self):
+        for other in (["--repo", "default"], ["--repo-path", str(self.ws.projects)],
+                      ["--all-repos"], ["demo"], ["--scope", "projects"]):
+            with self.subTest(other=other):
+                result = self.ws.logo("check", "--system-only", *other, ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--system-only", result.stderr)
+
+    def test_system_only_does_not_read_link_target(self):
+        ws = self.ws
+        (ws.root / "tools/alias.py").symlink_to(ws.projects / "PROJECTS.md")
+        result = ws.logo("check", "--system-only", ok=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("tools/alias.py: 系统检查不跟随符号链接", result.stdout)
+        fonts = "assets/fonts/fonts.toml"
+        ws.write(fonts, ws.read(fonts).replace('"open-source"', '"free-commercial"', 1))
+        review = ws.root / "assets/fonts/inter/LICENSE-REVIEW.md"
+        review.symlink_to(ws.projects / "PROJECTS.md")
+        self.assertIn("授权复核不跟随符号链接", ws.logo("check", "--system-only", ok=False).stdout)
+        config = ws.root / "config/logo-targets.toml"
+        config.unlink()
+        config.symlink_to(ws.projects / "PROJECTS.md")
+        for mode in ([], ["--staged"]):
+            result = ws.logo("check", "--system-only", *mode, ok=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("config/logo-targets.toml: 系统检查不跟随符号链接", result.stderr)
+            self.assertNotIn("格式错误", result.stdout + result.stderr)
+
+    def test_cached_deletion_cannot_hide_behind_a_working_file(self):
+        ws = self.ws
+        for path in ("templates/brief.md", "templates/blank.svg", "assets/fonts/fonts.toml"):
+            with self.subTest(path=path):
+                ws.git("system", "rm", "--cached", "--", path)
+                self.assertTrue((ws.root / path).is_file())
+                self.assertIn("检查通过", ws.logo("check", "--system-only").stdout)
+                staged = ws.logo("check", "--system-only", "--staged", ok=False)
+                self.assertNotEqual(staged.returncode, 0)
+                self.assertIn(path, staged.stdout)
+                failed = ws.commit("system", "missing file", add=False)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(path, failed.stdout + failed.stderr)
+                ws.git("system", "add", "--", path)
+
+
 class RepoSplitTest(GuardBase):
     def test_system_commit_not_blocked_by_project_wip(self):
         v2 = self.ws.new_version()

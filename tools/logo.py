@@ -21,6 +21,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import tomllib
 import unicodedata
@@ -1248,7 +1249,7 @@ def cmd_state(a) -> None:
 # 命令：outline（文字转路径）
 # ---------------------------------------------------------------------------
 def load_fonts() -> list[dict]:
-    if not FONTS_TOML.exists():
+    if not STAGED_SYSTEM and not FONTS_TOML.exists():
         return []
     return load_toml(FONTS_TOML).get("font", [])
 
@@ -2233,6 +2234,9 @@ def license_review_path(entry: dict) -> Path:
 def license_review_errors(entry: dict) -> list[str]:
     """非开源字体的授权复核：文件存在、模板填完、两项“允许”均为“是”。"""
     f = license_review_path(entry)
+    for path in (f, TEMPLATES / "font-license-review.md"):
+        if path.resolve() != path:
+            return [f"{rel(path)}: 授权复核不跟随符号链接"]
     text = system_text(f)
     if text is None:
         return [f"非开源字体须有授权复核 {rel(f)}（./logo fonts review {entry.get('id')} 创建）"]
@@ -2250,12 +2254,23 @@ def license_review_errors(entry: dict) -> list[str]:
 
 def check_fonts(errors: list[str], warnings: list[str]) -> None:
     """检查字体登记表（使用情况由各项目的 [fonts] used 与 SVG 内容推导，不在此登记）。"""
-    if not FONTS_TOML.exists():
+    if not STAGED_SYSTEM and not FONTS_TOML.is_file():
+        errors.append(f"系统字体登记缺失：{rel(FONTS_TOML)}")
+        return
+    try:
+        fonts = load_fonts()
+    except LogoError as e:
+        errors.append(str(e))
         return
     seen = set()
-    for f in load_fonts():
+    for f in fonts:
         fid = f.get("id", "?")
         where = f"fonts.toml [{fid}]"
+        if any(not isinstance(f.get(k, ""), str) or
+               not (FONTS_DIR / f.get(k, "")).resolve().is_relative_to(FONTS_DIR)
+               for k in ("file", "license_file")):
+            errors.append(f"{where}: 字体和授权文件须位于 assets/fonts/ 内")
+            continue
         if fid in seen:
             errors.append(f"{where}: id 重复")
         seen.add(fid)
@@ -2448,20 +2463,20 @@ def check_history(warnings: list[str]) -> None:
                         "历史无法自动修复，请确认是否有意为之")
 
 
-def check_backup(warnings: list[str]) -> None:
+def check_backup(warnings: list[str], *, system_only: bool = False) -> None:
     """两个仓库是否有本机之外的备份：没有远程、没有上游或有未推送的提交时提醒（只读本地记录，不访问网络）。"""
-    for repo, label, cmd in (("system", "系统", "git"), ("projects", "项目", projects_git_prefix())):
-        if repo == "projects" and not projects_repo_ready():
-            continue
+    repos = [("system", "系统")]
+    if not system_only and projects_repo_ready():
+        repos.append(("projects", "项目"))
+    for repo, label in repos:
         if git("rev-parse", "--verify", "HEAD", check=False, repo=repo).returncode != 0:
             continue  # 尚无提交
         if not git("remote", check=False, repo=repo).stdout.decode().split():
-            warnings.append(f"{label}仓库没有配置远程仓库：全部历史只存在本机，磁盘损坏即丢失，也无法在服务器端防止历史被改写；"
-                            f"建议添加私有远程（{cmd} remote add origin <地址>）并定期推送")
+            warnings.append(f"{label}仓库没有配置远程仓库：请核实备份情况，获准后再配置远程和推送")
             continue
         up = git("rev-parse", "--abbrev-ref", "@{u}", check=False, repo=repo)
         if up.returncode != 0:
-            warnings.append(f"{label}仓库当前分支没有设置上游，无法判断是否已备份（{cmd} push -u origin <分支>）")
+            warnings.append(f"{label}仓库当前分支没有设置上游：无法判断是否已备份，请核实目标分支和推送授权")
             continue
         ahead = int(git("rev-list", "--count", "@{u}..HEAD", repo=repo).stdout.decode().strip() or 0)
         if ahead:
@@ -2580,18 +2595,17 @@ def check_new_docs(staged: bool, errors: list[str], warnings: list[str]) -> None
                     sink.append(f"{rel(PROJECTS)}/{path}: 灵感来源引用的概念图不存在 concepts/{ref}" + ("（或未暂存）" if staged else ""))
 
 
-def check_hooks(warnings: list[str]) -> None:
+def check_hooks(warnings: list[str], *, system_only: bool = False) -> None:
     """钩子缺失时 git 会静默跳过检查，这里显式提醒。"""
-    expected = {"system": (".githooks", ROOT / ".githooks" / "pre-commit"),
-                "projects": (project_hooks_path(), ROOT / ".githooks" / "projects" / "pre-commit")}
-    gi = PROJECTS / ".gitignore"
-    if projects_repo_ready() and (not gi.exists() or gi.read_bytes() != PROJECTS_GITIGNORE_TEMPLATE.read_bytes()):
-        warnings.append(f"{rel(gi)} 与系统模板不一致，运行 {cli_prefix()} setup 更新后在项目仓库提交")
+    expected = {"system": (".githooks", ROOT / ".githooks" / "pre-commit")}
+    if not system_only and projects_repo_ready():
+        expected["projects"] = (project_hooks_path(), ROOT / ".githooks" / "projects" / "pre-commit")
+        gi = PROJECTS / ".gitignore"
+        if not gi.exists() or gi.read_bytes() != PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
+            warnings.append(f"{rel(gi)} 与系统模板不一致，运行 {cli_prefix()} setup 更新后在项目仓库提交")
     for repo, (hooks_path, script) in expected.items():
-        if repo == "projects" and not projects_repo_ready():
-            continue
         r = git("config", "core.hooksPath", check=False, repo=repo)
-        if r.stdout.decode().strip() != hooks_path or not script.exists():
+        if r.stdout.decode().strip() != hooks_path or not script.is_file() or not os.access(script, os.X_OK):
             warnings.append(f"{repo} 仓库的 pre-commit 钩子未启用或缺失，提交不会被检查；请运行 ./logo setup")
 
 
@@ -2630,7 +2644,7 @@ def check_secrets(scope: str, staged: bool, errors: list[str]) -> None:
         return [x for x in git(*args, repo=scope).stdout.decode("utf-8").split("\0") if x]
 
     if staged:
-        paths = ls("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
+        paths = ls("diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-only", "--diff-filter=ACMRT", "-z")
     else:
         paths = ls("ls-files", "-z", "--cached", "--others", "--exclude-standard")
     for path in sorted(set(paths)):
@@ -2642,6 +2656,9 @@ def check_secrets(scope: str, staged: bool, errors: list[str]) -> None:
             data = git("show", f":{path}", check=False, repo=scope).stdout
         else:
             f = root / path
+            if scope == "system" and f.resolve() != f:
+                errors.append(f"{path}: 系统检查不跟随符号链接")
+                continue
             if not f.is_file():
                 continue
             data = f.read_bytes()
@@ -3067,13 +3084,20 @@ def cmd_check(a) -> None:
     """scope=system/projects 供两个仓库的 pre-commit 钩子使用；默认 all 检查全部。"""
     errors: list[str] = []
     warnings: list[str] = []
-    scope = a.scope
+    system_only = a.system_only
+    scope = "system" if system_only else a.scope
+    if system_only:
+        # 在配置解析前拦截文件及上级目录的链接，不能等到扫描提交内容时再报错。
+        import covers
+        for path in (FONTS_TOML, TARGETS_TOML, covers.PLATFORMS_TOML):
+            if path.resolve() != path:
+                raise LogoError(f"{path.relative_to(ROOT)}: 系统检查不跟随符号链接")
     global STAGED_CHECK, STAGED_SYSTEM
     STAGED_CHECK = a.staged and scope == "projects"
     STAGED_SYSTEM = a.staged and scope == "system"
     if a.staged and scope == "all":
         raise LogoError("--staged 需要配合 --scope system 或 --scope projects（由各仓库的钩子传入）")
-    has_projects = projects_repo_ready()
+    has_projects = not system_only and projects_repo_ready()
     projects: list[Project] | None = None
     tree_problem = getattr(a, "project_selection_error", "")
     if has_projects and not tree_problem:
@@ -3086,14 +3110,14 @@ def cmd_check(a) -> None:
             tree_problem = str(e)
     if tree_problem:
         warnings.append(f"[项目仓库] {tree_problem}，已跳过项目内容检查")
-    elif not has_projects:
+    elif not system_only and not has_projects:
         if scope == "projects" or a.slug:
             raise LogoError(missing_repo_hint())
         if not other_ready_repos():
             warnings.append(f"未找到项目仓库 {rel(PROJECTS)}/（运行 {cli_prefix()} setup 初始化），已跳过项目检查")
         elif scope != "system":  # 默认仓库不用时不打扰系统提交；手动检查时提示它查的是哪个仓库
             warnings.append(f"{missing_repo_hint()}；本次只检查了系统")
-    else:
+    elif has_projects:
         staged = a.staged and scope == "projects"
         perr: list[str] = []
         try:
@@ -3149,15 +3173,23 @@ def cmd_check(a) -> None:
     if not a.slug:
         check_fonts(errors, warnings)
         if scope != "projects":
-            errors.extend(f"系统模板缺失：{rel(TEMPLATES / name)}，请从 Git 恢复"
-                          for name in sorted({tpl for _, tpl in DOC_TEMPLATES}) if not (TEMPLATES / name).is_file())
+            required = {tpl for _, tpl in DOC_TEMPLATES} | {
+                "project.toml", "blank.svg", "projects.gitignore", "font-license-review.md"}
+            if a.staged:
+                indexed = set(git("ls-files", "-z", "--cached", "--", "templates").stdout.decode().split("\0"))
+            for name in sorted(required):
+                if a.staged and f"templates/{name}" not in indexed:
+                    errors.append(f"暂存区系统模板缺失：templates/{name}，请核对本次提交")
+                elif not (TEMPLATES / name).is_file():
+                    errors.append(f"系统模板缺失：templates/{name}，请从 Git 恢复")
             check_stray_files("system", errors, warnings)
             check_secrets("system", a.staged, errors)
         if not a.staged:  # 以下只在手动检查时运行，不拖慢提交
-            check_hooks(warnings)
-            import importer  # 延迟导入：importer.py 依赖本模块
-            importer.check_inbox(warnings)
-            check_backup(warnings)
+            check_hooks(warnings, system_only=system_only)
+            if not system_only:
+                import importer  # 延迟导入：importer.py 依赖本模块
+                importer.check_inbox(warnings)
+            check_backup(warnings, system_only=system_only)
             if has_projects and scope != "system":
                 check_history(warnings)
         try:
@@ -3167,9 +3199,9 @@ def cmd_check(a) -> None:
         except LogoError as e:
             errors.append(str(e))
     for w in warnings:
-        print(f"⚠ {scope_hint(w)}")
+        print(f"⚠ {w if system_only else scope_hint(w)}")
     for e in errors:
-        print(f"✗ {scope_hint(e)}")
+        print(f"✗ {e if system_only else scope_hint(e)}")
     if errors:
         print(f"\n检查未通过：{len(errors)} 个错误，{len(warnings)} 个提醒")
         sys.exit(1)
@@ -3179,17 +3211,90 @@ def cmd_check(a) -> None:
 # ---------------------------------------------------------------------------
 # 命令：selftest
 # ---------------------------------------------------------------------------
-def cmd_selftest(a) -> None:
-    """运行 tests/ 下的自动化测试（每个测试在临时目录中搭建隔离工作区，不触碰真实仓库）。
-    默认多进程并行（tests/parallel.py）；-j 1 按原样串行，便于排查。"""
+def staged_test_copy(dest: Path) -> str:
+    """从单一 Git 树提取普通文件，不复制工作区代码或执行检出过滤器。"""
+    result = git("write-tree", check=False)
+    if result.returncode:
+        raise LogoError("无法固定系统暂存树，请检查 Git 状态和未解决的冲突")
+    tree = result.stdout.decode().strip()
+    names = []
+    for entry in git("ls-tree", "-rz", tree).stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, raw = entry.split(b"\t", 1)
+        mode, _, oid = meta.decode().split()
+        name = os.fsdecode(raw)
+        if mode not in ("100644", "100755") or not path_allowed(name, "system"):
+            raise LogoError(f"暂存树包含非普通文件或白名单外路径：{name}")
+        path = dest / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        blob = git("cat-file", "blob", oid, check=False)
+        if blob.returncode:
+            raise LogoError(f"无法读取暂存文件：{name}")
+        with path.open("xb") as f:
+            f.write(blob.stdout)
+        if mode == "100755":
+            path.chmod(0o755)
+        names.append(name)
+    if not any((dest / "tests").glob("test_*.py")):
+        raise LogoError("系统暂存树中缺少测试，无法自测")
+
+    # 夹具会从测试根目录查询 Git 文件清单。只在临时目录建索引，再核对提取的文件树。
+    env = git_env(dest)
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+    def local(*args: str) -> bytes:
+        r = subprocess.run(["git", *args], cwd=dest, env=env, capture_output=True)
+        if r.returncode:
+            raise LogoError(f"无法准备自测副本：git {args[0]} 失败")
+        return r.stdout
+
+    local("init", "-q", "--object-format=" + ("sha256" if len(tree) == 64 else "sha1"))
+    local("update-index", "--add", "--", *names)
+    if local("write-tree").decode().strip() != tree:
+        raise LogoError("自测副本和系统暂存树不一致")
+    # 测试夹具会运行 setup。它们的 pip 必须指向独立环境，不能改写开发者的 .venv。
+    r = subprocess.run([sys.executable, "-I", "-m", "venv", str(dest / ".venv")], env=env)
+    if r.returncode:
+        raise LogoError("创建暂存自测的临时 Python 环境失败")
+    for font in FONTS_DIR.glob("*/*"):
+        if FONT_BINARY_RE.search(font.name) and font.resolve() == font and font.is_file():
+            target = dest / font.relative_to(ROOT)
+            if target.parent.is_dir():
+                shutil.copyfile(font, target)
+    return tree
+
+
+def run_selftests(a, root: Path) -> int:
+    """默认多进程并行，-j 1 串行。测试模块和夹具都从同一副本读取。"""
     jobs = a.jobs if a.jobs is not None else min(os.cpu_count() or 1, 8)
     if jobs <= 1:
-        cmd = [sys.executable, "-m", "unittest", *(a.tests or ["discover", "-s", str(ROOT / "tests")])]
+        cmd = [sys.executable, "-m", "unittest", *(a.tests or ["discover", "-s", str(root / "tests")])]
         if a.verbose:
             cmd.append("-v")
     else:
-        cmd = [sys.executable, str(ROOT / "tests" / "parallel.py"), "-j", str(jobs), *(["-v"] if a.verbose else []), *a.tests]
-    sys.exit(subprocess.run(cmd, cwd=ROOT / "tests").returncode)
+        cmd = [sys.executable, str(root / "tests" / "parallel.py"), "-j", str(jobs), *(["-v"] if a.verbose else []), *a.tests]
+    env = git_env(root)
+    if a.staged:
+        # 可复用已安装的依赖，但不能从用户 PYTHONPATH 加载未暂存的测试或模块。
+        env = {k: v for k, v in env.items() if not k.startswith(("PYTHON", "PIP_"))}
+        libs = dict.fromkeys(sysconfig.get_path(k) for k in ("purelib", "platlib"))
+        env.update(PYTHONPATH=os.pathsep.join(libs), PYTHONNOUSERSITE="1",
+                   PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX="1", PIP_DISABLE_PIP_VERSION_CHECK="1")
+    return subprocess.run(cmd, cwd=root / "tests", env=env).returncode
+
+
+def cmd_selftest(a) -> None:
+    if not a.staged:
+        sys.exit(run_selftests(a, ROOT))
+    with tempfile.TemporaryDirectory(prefix="yinxia-staged-") as tmp:
+        dest = Path(tmp).resolve()
+        tree = staged_test_copy(dest)
+        print(f"自测系统暂存树：{tree}", flush=True)
+        code = run_selftests(a, dest)
+        if git("write-tree", check=False).stdout.decode().strip() != tree:
+            raise LogoError("自测期间系统暂存树发生变化，请核对后重新验证")
+        sys.exit(code)
 
 
 # ---------------------------------------------------------------------------
@@ -3339,15 +3444,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--release", help="发布号（默认 current_release）")
     s.set_defaults(fn=cmd_render)
 
-    s = sub.add_parser("check", help="检查规范、不可变规则与导出一致性")
+    s = sub.add_parser("check", help="检查规范、不可变规则与导出一致性", allow_abbrev=False)
     s.add_argument("--all-repos", action="store_true", help="检查系统与所有已登记设计仓库")
     s.add_argument("slug", nargs="?")
     s.add_argument("--staged", action="store_true", help="检查暂存区（供 pre-commit 使用）")
-    s.add_argument("--scope", choices=["all", "system", "projects"], default="all",
-                   help="检查范围：all（默认）、system（系统仓库提交）、projects（项目仓库提交）")
+    scope = s.add_mutually_exclusive_group()
+    scope.add_argument("--scope", choices=["all", "system", "projects"], default="all",
+                       help="all（默认）、system（系统提交，仍报告设计仓提醒）、projects（设计仓提交）")
+    scope.add_argument("--system-only", action="store_true", help="仅查印夏系统，跳过设计仓、登记表、收件箱和设计缓存")
     s.set_defaults(fn=cmd_check)
 
     s = sub.add_parser("selftest", help="运行系统自动化测试（修改系统后、提交前运行）")
+    s.add_argument("--staged", action="store_true", help="在临时副本运行已审查的系统暂存树中的测试")
     s.add_argument("tests", nargs="*", help="只运行指定测试，如 test_unit 或 test_guards.DocsTest")
     s.add_argument("-v", "--verbose", action="store_true")
     s.add_argument("-j", "--jobs", type=int, help="并行进程数（默认 CPU 核心数，最多 8）；-j 1 串行运行，便于排查")
@@ -3388,6 +3496,7 @@ def needs_design_repo(args) -> bool:
 
 
 def main(argv: list[str] | None = None) -> None:
+    system_only = False
     try:
         import repositories
         selection = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
@@ -3395,6 +3504,18 @@ def main(argv: list[str] | None = None) -> None:
         group.add_argument("--repo")
         group.add_argument("--repo-path")
         selected, rest = selection.parse_known_args(sys.argv[1:] if argv is None else argv)
+        # 需在按 active 选择仓库和检查缓存之前分流。旧 --scope system 保留设计仓提醒。
+        if rest[:1] == ["check"] and "--system-only" in rest:
+            system_only = True
+            args = build_parser().parse_args(rest)
+            if not args.system_only or selected.repo or selected.repo_path or args.slug or args.all_repos:
+                raise LogoError("--system-only 不能与项目名、仓库选择或 --all-repos 同时使用")
+            return cmd_check(args)
+        if rest[:1] == ["selftest"] and "--staged" in rest:
+            system_only = True
+            if selected.repo or selected.repo_path:
+                raise LogoError("selftest --staged 只验证系统仓库，不接受设计仓库选择")
+            return cmd_selftest(build_parser().parse_args(rest))
         management = bool(rest and rest[0] in ("repo", "selftest", "--help", "-h")) or "--all-repos" in rest
         system_check = rest[:1] == ["check"] and ("--scope=system" in rest or any(
             rest[i:i + 2] == ["--scope", "system"] for i in range(len(rest))))
@@ -3429,7 +3550,7 @@ def main(argv: list[str] | None = None) -> None:
             raise LogoError(missing_repo_hint())  # 不在未初始化的目录里写看板、系列等文件
         args.fn(args)
     except LogoError as e:
-        print(f"✗ {scope_hint(str(e))}", file=sys.stderr)
+        print(f"✗ {e if system_only else scope_hint(str(e))}", file=sys.stderr)
         sys.exit(1)
     except OSError as e:
         path = Path(os.fsdecode(e.filename)) if isinstance(e.filename, (str, bytes)) else None
