@@ -90,11 +90,12 @@ git -C projects config --local user.name "Your Name"
 git -C projects config --local user.email "you@example.com"
 ```
 
-在新初始化的项目仓库中保存看板与忽略规则。
+以下仅适用于新初始化的空仓库。先核对看板与忽略规则，确认没有其他暂存内容，获准后保存初始提交。
 
 ```bash
 ./logo check
-git -C projects add .gitignore PROJECTS.md
+git -C projects add -- .gitignore PROJECTS.md
+git -C projects diff --cached --no-ext-diff --no-textconv
 git -C projects commit -m "chore: initialize design workspace"
 ```
 
@@ -159,13 +160,14 @@ git -C projects commit -m "chore: initialize design workspace"
 ./logo check --all-repos
 ```
 
-新建仓库后，先按[提交身份说明](#3-配置提交身份并保存初始项目仓库)替换示例值，或沿用已配置的身份。以下示例在 `studio` 保存初始文件。
+新建仓库后，先按[提交身份说明](#3-配置提交身份并保存初始项目仓库)替换示例值，或沿用已配置的身份。以下仅在新建的 `studio` 中执行。先确认没有无关暂存项，获准后保存初始文件。
 
 ```bash
 git -C repositories/studio config --local user.name "Your Name"
 git -C repositories/studio config --local user.email "you@example.com"
 ./logo --repo studio check
-git -C repositories/studio add .gitignore repository.toml PROJECTS.md
+git -C repositories/studio add -- .gitignore repository.toml PROJECTS.md
+git -C repositories/studio diff --cached --no-ext-diff --no-textconv
 git -C repositories/studio commit -m "chore: initialize design workspace"
 ```
 
@@ -335,17 +337,7 @@ flowchart LR
 ./logo compare demo
 ```
 
-审阅预览并填完文档后，`index` 会更新看板和已启用的首页。遇到冲突按[生成看板与首页](#生成看板与首页)处理。**提交会冻结本版 SVG**。先检查变更，下例只暂存本项目和看板，避免 `git add -A` 将其他项目一并纳入。若启用了首页且内容有变，还要一并暂存 `README.md`。下列各组命令逐条执行，遇到错误先停止，提交前核对暂存内容。
-
-```bash
-./logo index
-./logo check
-git -C projects status --short
-git -C projects add -- demo PROJECTS.md
-# 若启用了首页且内容有变化，另执行 git -C projects add -- README.md
-git -C projects diff --cached --stat
-git -C projects commit -m "[demo] A-v001: geometric direction"
-```
+审阅预览、填完文档后，[核对设计仓库的提交](#核对设计仓库的提交)。**提交会冻结本版 SVG**。本例的提交说明可用 `[demo] A-v001: geometric direction`。
 
 下一次修改用 `./logo version demo A` 创建 `A-v002`，评审文字在原记录末尾追加。
 
@@ -378,17 +370,7 @@ git -C projects commit -m "[demo] A-v001: geometric direction"
 ./logo preview demo r1
 ```
 
-用户审阅通过后，[更新看板和已启用的首页](#生成看板与首页)，核对使用声明是否涵盖本次图样。新增授权需由许可人确认。提交会冻结版式，发布说明与指南此后只能追加。
-
-```bash
-./logo index
-./logo check
-git -C projects status --short
-git -C projects add -- demo PROJECTS.md
-# 若启用了首页且内容有变化，另执行 git -C projects add -- README.md
-git -C projects diff --cached --stat
-git -C projects commit -m "[demo] release r1"
-```
+用户审阅通过后，核对使用声明是否涵盖本次图样。新增授权需由许可人确认。按[设计仓提交检查](#核对设计仓库的提交)一并核实发布、固定副本与生成文件。提交会冻结版式，发布说明与指南此后只能追加。本例的提交说明可用 `[demo] release r1`。
 
 ### 4. 导出并交付
 
@@ -414,18 +396,32 @@ git -C projects commit -m "[demo] release r1"
 
 `manifest.json` 记录仓库名称、发布来源、设计版本、每个目标对应的系统提交、项目提交、渲染器版本及文件 SHA-256。部分导出时，未重新生成且校验一致的目标保留原来源；文件若被改动，来源字段标为空，避免误认成原始导出。图标类目标（favicon、ios、android、avatar）还记录各用途来自选定版本、旧发布手工版式或自动排版。导出后又选定了新图标时，`./logo status` 会提醒重新导出。复现导出时应保持这些版本与配置一致。
 
-实际完成交付后，再将阶段改为 `delivered`，并[更新看板和已启用的首页](#生成看板与首页)。
+实际完成交付后，再用 `./logo state demo stage=delivered` 更新阶段。按[设计仓提交检查](#核对设计仓库的提交)保存状态和看板，保留已生成的交付目录在本地。
+
+### 核对设计仓库的提交
+
+先[确认目标仓库](#系统与设计仓库)，检查用户授权的操作范围。以下示例只适用于 `default`。其他仓库需将命令前缀换为 `./logo --repo <名称>`，并把 `git -C projects` 的路径换成实际仓库路径。依次执行，遇到错误先停下。
+
+1. **先看现状**。分别核对暂存区、工作区和未跟踪文件。已暂存的其他工作也会进入普通提交，应先保留并隔离。检查操作只读时，停在预览。
 
 ```bash
-./logo state demo stage=delivered
-./logo index
-./logo check
-git -C projects status --short
-git -C projects add -- demo PROJECTS.md
-# 若启用了首页且内容有变化，另执行 git -C projects add -- README.md
-git -C projects diff --cached --stat
-git -C projects commit -m "[demo] mark r1 delivered"
+git -C projects --no-optional-locks status --short --branch --untracked-files=all
+git -C projects --no-optional-locks -c diff.autoRefreshIndex=false diff --no-ext-diff --no-textconv --cached
+git -C projects --no-optional-locks -c diff.autoRefreshIndex=false diff --no-ext-diff --no-textconv
+./logo --repo default index --preview
 ```
+
+2. **核对后再生成**。看板和已启用的首页会一起更新。遇到手改、缺失或其他来源的内容，按[生成看板与首页](#生成看板与首页)处理。确认差异后运行 `./logo --repo default index` 和 `./logo --repo default check`，检查图样授权、固定地址和受影响的摘要。
+
+3. **按路径暂存并复核**。只选本次确认的文件或改动块，包含对应的来源和变更过的 `PROJECTS.md`、`README.md`。例如只更新交付阶段和看板时，可以用 `git -C projects add -- demo/project.toml PROJECTS.md`。不要把其他项目或同一项目的无关修改带入提交。
+
+```bash
+git -C projects diff --cached --check
+git -C projects diff --cached --no-ext-diff --no-textconv
+./logo --repo default check --scope projects --staged
+```
+
+4. **获准后提交**。核对新增、删除、路径、权限位、二进制内容及生成结果，确认暂存区仅含本次改动，再按实际阶段提交。例如交付记录可用 `git -C projects commit -m "[demo] mark r1 delivered"`。提交后核对父提交、文件树和剩余改动。推送须另有授权。
 
 ## 扩展工作流
 
@@ -465,7 +461,7 @@ git -C projects commit -m "[demo] mark r1 delivered"
 | 提交内容 | 系统与各设计仓库均采用目录白名单；设计资料禁止符号链接和嵌套 Git 仓库（不进 Git 的收件箱除外，其中的链接不会被导入）；缓存、依赖、临时文件、生成物、字体文件和凭据受忽略与钩子检查保护 |
 | 敏感内容 | 扫描已知密钥特征和敏感字段中的长字符串，覆盖大文件及二进制中的明文；诊断不回显匹配内容 |
 
-提交时以暂存区中的设计配置、项目看板及生成的首页为准，检查 SVG、不可变文件及敏感内容；几何与目录一致性检查仍需工作区文件，暂存区中的 SVG 或配置文件若在工作区缺失，须先恢复再提交。设计仓库钩子根据实际提交目录选择检查对象，不受 `repo use` 切换或其他仓库 Git 环境变量影响；部分提交仍检查该次提交自己的暂存区。系统钩子固定检查系统，默认设计仓库的问题作为提醒；默认仓库不用（`projects/` 已删除）时不再提醒。要检查全部设计仓库，运行 `./logo check --all-repos`。
+提交时以暂存区中的设计配置、项目看板及生成的首页为准，检查 SVG、不可变文件及敏感内容；几何与目录一致性检查仍需工作区文件，暂存区中的 SVG 或配置文件若在工作区缺失，须先恢复再提交。设计仓库钩子根据实际提交目录选择检查对象，不受 `repo use` 切换或其他仓库 Git 环境变量影响；部分提交仍检查该次提交自己的暂存区。系统检查的范围见[系统验收](#系统验收)。
 
 手动运行 `./logo check` 还会查看当前发布是否可交付、历史不可变性、钩子状态和备份情况。它也会提醒单色细节丢失、图标安全区、封面过时或平台规格需复核等问题；视觉与授权判断仍需要用户参与。
 
@@ -473,21 +469,29 @@ git -C projects commit -m "[demo] mark r1 delivered"
 
 ## 开发与维护
 
-维护本仓库的许可清单时，以 Git 交付的源码文件建立干净副本并运行允夏工具。本机采用目录为 `.yunxia/source-delivery/`，其中保留私有采用记录。核验时可将当前提交用 `git archive` 导出为 ZIP，与采用记录一同交给 `verify-all --artifact` 核对；设计仓库、下载的字体及缓存另行管理。
+### 系统验收
 
-先[完成安装](#安装)。修改系统代码、模板、配置或钩子后，提交前运行以下检查。`selftest` 在临时目录中使用隔离副本，`check --all-repos` 则会检查实际登记的全部设计仓库，请确认有相应访问权限。
+先[完成安装](#安装)，在系统仓根目录核对当前分支、基线、已暂存和未暂存差异及未跟踪文件。只改系统时，无需打开设计仓或执行全仓状态查询。按 [AGENTS.md](AGENTS.md#系统开发) 确认目标、需保留的行为和验收证据。可在当前任务中记录，不必另建流程文件。
 
-```bash
-./logo selftest
-./logo check --all-repos
-```
+| 场景 | 命令 | 检查对象 |
+|---|---|---|
+| 开发中快速核对 | `./logo check --system-only` | 系统配置、模板、字体登记、目录、敏感内容、钩子及本地备份状态。跳过设计仓、登记表、收件箱和设计缓存 |
+| 定位问题 | `./logo selftest test_unit` | 先跑相关用例，必要时用 `-j 1` 串行排查 |
+| 回归旧流程 | `./logo selftest` | 当前系统工作区，包括未忽略的新文件。修改代码、模板、配置或钩子后，提交前须完整运行并通过 |
+| 核对拟提交内容 | `./logo check --system-only --staged` | 系统暂存区的配置、模板清单和变动文件，仍会核对工作区的模板及本机字体 |
+| 复验已审查的暂存树 | `./logo selftest --staged` | 在临时副本中运行暂存版本的用例。输出 Git 树 ID，便于和提交后的 `git rev-parse HEAD^{tree}` 对照 |
 
-测试会在临时目录中搭建隔离的系统仓库与项目仓库，覆盖实际命令、多仓库选择与隔离、两种仓库模式、Git 钩子、导出、系列、封面、应用图标、导入和安全规则。默认最多使用 8 个进程；测试缺少渲染工具或字体时，相关用例会跳过，需留意输出。
+**先审查再运行测试**。测试会执行仓库内的代码并在临时仓库中演练初始化、提交、导出等流程。默认最多 8 个进程，留意缺少渲染工具或字体导致的跳过。暂存自测会在本地生成 Git 树对象，使用临时环境和本机已安装的依赖、字体。它隔离文件版本，仍需信任被执行的代码。
 
-```bash
-./logo selftest test_unit
-./logo selftest -j 1
-```
+提交前复核全部暂存差异和许可清单。若工作区测试用到了未暂存的文件，或两次检查之间内容发生了变化，按最终暂存树复验。修复缺陷时保留触发输入，用相同条件检查修复效果和相邻边界。涉及实际使用体验时，另记使用者的反馈和未覆盖的场景。
+
+**检查范围**　系统提交钩子沿用 `--repo default check --staged --scope system`，可能读取默认设计仓并报告提醒。仅获准检查系统时，用 `--system-only` 做开发检查，实际提交前另核钩子的访问范围。只有确需联查且有权访问所有登记仓库时，才运行 `./logo check --all-repos`。
+
+### 交付与维护
+
+- **许可清单**　将本次拟交付的系统文件放入干净副本，按已确认的授权范围用允夏工具更新清单。私有采用记录留在本机 `.yunxia/source-delivery/`。最终用 `git archive` 导出核定版本的 ZIP，运行 `verify-all --artifact` 核验。设计资料、字体文件和缓存另行管理。
+- **协作与交付**　分工前明确各自的写入范围和最终整合人。交接时带上仓库、基线、改动、验证证据和未决事项。获准提交后核对实际文件树和剩余差异。获准推送前检查目标引用、实际推送地址及将新增的完整历史，推送后逐仓读回。不要把本地测试通过当作远端交付完成。
+- **清理与归档**　已纳入 Git 的历史版本由 Git 保留。可重建的临时输出确认无用后清理。需追溯的本地审查资料按任务归档并核对文件摘要。不要整目录清空 `.cache/`，其中还可能有导入原件、来源说明和生成凭据。
 
 系统改动在根目录提交，设计改动在各自仓库提交。更新或搬迁系统后，先[重新登记失效的路径](#接入已有设计仓库)。同步会重设系统和目标仓库的 `core.hooksPath`，按模板覆盖有差异的设计仓库 `.gitignore`，并重新安装 Python 依赖。请核对[权限与联网条件](#2-克隆并初始化)，保存自定义设置后，对每个已登记仓库运行 `./logo --repo <名称> setup`。如 `.gitignore` 有更新，在对应设计仓库单独提交。
 
@@ -513,7 +517,7 @@ git -C projects commit -m "[demo] mark r1 delivered"
 
 ## 许可与标识
 
-2026 年 12 月 13 日，夏 Xià 以个人身份将本仓库中有权授权的原创代码、工具、配置、模板、测试、工作流和文档按《允夏宽松许可证》向公众提供。基准版和本次选用版均为 `2026.12.12`。接收者可在授权范围内完整选用该版或同一协议的任一后续正式版，同一次使用须遵守所选版本的全部条款。[许可全文](LICENSE.md) · [逐文件授权范围与选版声明](PROJECT-RIGHTS.md) · [正式发布](https://github.com/XiaTian-X/YunXia-Agreements/releases/tag/yunxia-license/v2026.12.12)
+夏 Xià 以个人身份将本仓库中有权授权的原创代码、工具、配置、模板、测试、工作流和文档按《允夏宽松许可证》向公众提供。基准版和本次选用版均为 `2026.12.12`。接收者可在授权范围内完整选用该版或同一协议的任一后续正式版，同一次使用须遵守所选版本的全部条款。[许可全文](LICENSE.md) · [逐文件授权范围、采用日期与选版声明](PROJECT-RIGHTS.md) · [正式发布](https://github.com/XiaTian-X/YunXia-Agreements/releases/tag/yunxia-license/v2026.12.12)
 
 页首图样是 夏 Xià 的「印夏 YìnXià」r1 主版，用于标识本官方项目。该图样单独适用《允夏品牌标识展示许可证》。夏 Xià 自 2026 年 12 月 13 日起以 `2026.12.12` 为基准并选用该版，允许接收者在原图样和用途范围内完整选用该版或同一协议的任一后续正式版。系统的宽松许可不授予标识使用权。引用、转载或分叉时，请保留图样来源与署名，按标识许可核对展示及项目身份用途。[图样与视觉规范](https://github.com/XiaTian-X/xia-logo/blob/68cef3f5ecb9789096b37f6aa6295c9aea0de72e/yinxia/releases/r1/guide.md) · [设计仓库使用声明](https://github.com/XiaTian-X/xia-logo#使用声明) · [标识许可全文](https://github.com/XiaTian-X/YunXia-Agreements/blob/939f81e54e4915131d233e0ff1ce310c9fc3c18f/agreements/yunxia-brand-mark-display-license/LICENSE.md)
 

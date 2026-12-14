@@ -57,6 +57,70 @@ class RunnerLogicTest(unittest.TestCase):
         self.assertEqual(parallel.account(expected, records), [])  # 夹具出错：错误已记在夹具上
 
 
+class StagedSelftestTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = Workspace()
+        self.addCleanup(self.ws.cleanup)
+
+    def test_staged_test_uses_exact_index_and_isolated_imports(self):
+        ws = self.ws
+        ws.env["PYTHONPATH"] = str(ws.root / "tests")
+        ws.write("tests/test_snapshot.py", """
+from pathlib import Path
+import importlib.util
+import unittest
+class Snapshot(unittest.TestCase):
+    def test_tree(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertIn('INDEX ONLY', (root / 'README.md').read_text())
+        self.assertFalse((root / 'tests/test_untracked.py').exists())
+        self.assertFalse((root / 'projects').exists())
+        self.assertFalse((root / '.yinxia').exists())
+        self.assertIsNone(importlib.util.find_spec('test_untracked'))
+        self.assertFalse((root / '.venv').is_symlink())
+        self.assertTrue((root / '.venv/bin/python').is_file())
+""")
+        ws.write("README.md", ws.read("README.md") + "\nINDEX ONLY\n")
+        ws.git("system", "add", "--", "tests/test_snapshot.py", "README.md")
+        tree = ws.git("system", "write-tree").stdout.strip()
+        ws.write("README.md", "WORKTREE")
+        ws.write("tests/test_snapshot.py", "raise AssertionError('WORKTREE')")
+        ws.write("tests/test_untracked.py", "raise AssertionError('UNTRACKED')")
+        for jobs in ("1", "2"):
+            r = ws.logo("selftest", "--staged", "-j", jobs, "test_snapshot")
+            self.assertIn(tree, r.stdout)
+            self.assertIn("OK", r.stdout + r.stderr)
+        ws.git("system", "add", "--", "README.md")
+        failed = ws.logo("selftest", "--staged", "-j", "1", "test_snapshot", ok=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("INDEX ONLY", failed.stderr)
+        self.assertIn("WORKTREE", ws.read("tests/test_snapshot.py"))
+
+    def test_staged_test_rejects_symlinks(self):
+        ws = self.ws
+        (ws.root / "tools/alias.py").symlink_to("logo.py")
+        ws.git("system", "add", "--", "tools/alias.py")
+        r = ws.logo("selftest", "--staged", "test_unit", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("非普通文件", r.stderr)
+
+    def test_staged_test_rejects_design_selector_and_changed_index(self):
+        r = self.ws.logo("--repo", "default", "selftest", "--staged", "test_unit", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("只验证系统仓库", r.stderr)
+        out = self.ws.py("""
+import argparse
+from unittest.mock import patch
+with patch.object(logo, 'staged_test_copy', return_value='initial-tree'), \\
+     patch.object(logo, 'run_selftests', return_value=0):
+    try:
+        logo.cmd_selftest(argparse.Namespace(staged=True))
+    except logo.LogoError as exc:
+        print(exc)
+""")
+        self.assertIn("暂存树发生变化", out)
+
+
 class TemplateIsolationTest(unittest.TestCase):
     def test_copied_workspaces_are_independent(self):
         a, b = Workspace(), Workspace()
