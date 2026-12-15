@@ -37,3 +37,11 @@ safe_radius_ratio = 0.8
 basis = "common"
 verified_on = "2026-10-13"
 verify_note = "各平台头像普遍为方图圆裁，无单一官方出处；按 1:1 高分辨率导出"
+
+[motion]
+fps = 25                 # 取样帧率：GIF 延迟以 1/100 秒计，25 帧每帧正好 4/100 秒
+gif_size = 480           # GIF 长边像素
+gif_background = "#FFFFFF" # GIF 只有全透明或不透明，默认铺白底；写 "none" 保留透明
+hold = 1.5               # 一次性动画结束后停留的秒数，之后从头重播
+max_seconds = 10         # 一遍动画的时长上限
+preview_frames = 8       # ./logo motion preview 的关键帧数量（含开头与结尾）

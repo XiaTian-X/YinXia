@@ -1,0 +1,235 @@
+"""动态标志：SMIL 子集的校验与取样，以及 ./logo motion 的完整流程。"""
+from __future__ import annotations
+
+import json
+import subprocess
+import unittest
+from pathlib import Path
+
+from helpers import HAS_RENDER, PRIMARY, TRIANGLE, Workspace, fill_doc, logo
+import motions  # noqa: E402  helpers 先把 tools/ 加入搜索路径
+from test_series import SeriesBase
+from test_workflow import pixel, prepare_release
+
+
+def svg(body: str) -> str:
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{body}</svg>\n'
+
+
+FADE = svg(f'<g><animate attributeName="opacity" values="0;1" dur="1s" fill="freeze"/>'
+           f'<path fill="{PRIMARY}" d="M10 90 50 10 90 90Z"/></g>')
+
+
+def frame(text: str, t: float | None):
+    return motions.parse_svg(motions.frame_svg(text, t))
+
+
+class SmilSubsetTest(unittest.TestCase):
+    """系统自己取样动画：只接受能准确取样的 SMIL 子集，静态画面与各时刻的取值按 SMIL 规则计算。"""
+
+    def test_sampling_follows_smil_timing(self):
+        self.assertEqual(motions.smil_problems(FADE), [])
+        g = lambda t: frame(FADE, t)[0].get("opacity")  # noqa: E731
+        self.assertEqual((g(0), g(0.5), g(1), g(3)), ("0", "0.5", "1", "1"))  # fill=freeze：结束后保持
+        self.assertIsNone(g(None))  # 静态画面去掉动画、保留元素本身的属性
+        removed = FADE.replace('fill="freeze"', "")
+        self.assertIsNone(frame(removed, 2)[0].get("opacity"))  # 不保持：结束后回到元素本身的属性
+        late = FADE.replace('dur="1s"', 'dur="1s" begin="0.5s"')
+        self.assertIsNone(frame(late, 0.2)[0].get("opacity"))  # 还没开始
+        self.assertEqual(motions.timeline(motions.parse_animations(motions.parse_svg(late))[0]), (1.5, False))
+
+    def test_easing_discrete_transform_and_morph(self):
+        spline = FADE.replace('dur="1s"', 'dur="1s" calcMode="spline" keySplines="0.42 0 1 1"')
+        self.assertLess(float(frame(spline, 0.5)[0].get("opacity")), 0.4)  # 缓入：一半时间走不到一半
+        discrete = FADE.replace('values="0;1"', 'values="0;1;0.5" calcMode="discrete"')
+        self.assertEqual([frame(discrete, t)[0].get("opacity") for t in (0.1, 0.4, 0.9, 2)], ["0", "1", "0.5", "0.5"])
+        spin = svg(f'<g transform="translate(10 0)"><animateTransform attributeName="transform" type="rotate" '
+                   f'values="0 50 50;360 50 50" dur="2s" repeatCount="indefinite" additive="sum"/>'
+                   f'<path fill="{PRIMARY}" d="M10 90 50 10 90 90Z"/></g>')
+        self.assertEqual(frame(spin, 2.5)[0].get("transform"), "translate(10 0) rotate(90 50 50)")  # sum 叠在原变换后
+        self.assertEqual(motions.timeline(motions.parse_animations(motions.parse_svg(spin))[0]), (2.0, True))
+        morph = svg(f'<path fill="{PRIMARY}" d="M10 90 50 10 90 90Z"><animate attributeName="d" '
+                    'values="M50 90 50 50 50 90Z;M10 90 50 10 90 90Z" dur="1s" fill="freeze"/></path>')
+        self.assertEqual(frame(morph, 0.5)[0].get("d"), "M 30 90 50 30 70 90 Z")
+
+    def test_delayed_start_that_jumps_is_flagged(self):
+        late = FADE.replace('dur="1s"', 'dur="1s" begin="0.3s"')
+        self.assertIn("画面会闪一下", "\n".join(motions.start_jumps(late)))  # 开始前完整可见，开始时跳到透明
+        waited = FADE.replace('values="0;1"', 'values="0;0;1" keyTimes="0;0.3;1"')
+        self.assertEqual(motions.start_jumps(waited), [])  # 从 0s 开始、用 keyTimes 等待：不闪
+        self.assertEqual(motions.start_jumps(late.replace('values="0;1"', 'values="1;0.5;1"')), [])
+
+    def test_rejects_what_cannot_be_sampled(self):
+        cases = {
+            "CSS 动画": svg('<style>@keyframes a { to { opacity: 0 } }</style><path d="M0 0h1v1z"/>'),
+            "<set>": svg('<g><set attributeName="opacity" to="0"/><path d="M0 0h1v1z"/></g>'),
+            "沿路径运动": svg('<g><animateMotion path="M0 0h10" dur="1s"/><path d="M0 0h1v1z"/></g>'),
+            "begin 不支持事件": FADE.replace('dur="1s"', 'dur="1s" begin="click"'),
+            "不支持的属性 href": FADE.replace("<animate ", '<animate href="#x" '),
+            "attributeName 只能是": FADE.replace('"opacity"', '"fill"').replace('values="0;1"', 'values="#000;#fff"'),
+            "命令或数字个数不一致": svg('<path d="M0 0h1v1z"><animate attributeName="d" values="M0 0h1v1z;M0 0h1v1h1z" '
+                               'dur="1s"/></path>'),
+            "超过上限": FADE.replace('dur="1s"', 'dur="11s"'),
+            "没有动画": TRIANGLE.format(c=PRIMARY),
+            "keySplines": FADE.replace('dur="1s"', 'dur="1s" calcMode="spline"'),
+            "不能直接放在根元素下": svg('<animate attributeName="opacity" values="0;1" dur="1s"/>'),
+        }
+        for expect, text in cases.items():
+            with self.subTest(expect):
+                self.assertIn(expect, "\n".join(motions.smil_problems(text)))
+        with self.assertRaises(logo.LogoError):
+            motions.frame_svg(cases["<set>"], 0)
+
+
+@unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+class MotionWorkflowTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = Workspace()
+        self.addCleanup(self.ws.cleanup)
+        ws = self.ws
+        self.p = ws.new_project()
+        ws.new_version()
+        self.assertEqual(ws.commit("projects", "[demo] A-v001").returncode, 0)
+        prepare_release(ws)
+
+    def decision(self, name: str) -> str:
+        self.ws.logo("decision", "demo", name, "--title", "选定动态标志")
+        f = sorted((self.p / "decisions").glob(f"*-{name}.md"))[-1]
+        fill_doc(f)
+        return f.name[:3]
+
+    def new_motion(self) -> tuple:
+        ws = self.ws
+        out = ws.logo("motion", "new", "demo", "intro", "--title", "开场").stdout
+        self.assertIn("依据标志 r1", out)
+        self.assertNotIn("还是旧模板", out)
+        mdir = self.p / "motions" / "001-intro"
+        fill_doc(mdir / "motion.md")
+        ws.logo("motion", "version", "demo", "001")
+        vdir = mdir / "v001"
+        fill_doc(vdir / "notes.md")
+        return mdir, vdir
+
+    def test_motion_flows_to_preview_export_latest_and_readme(self):
+        ws = self.ws
+        mdir, vdir = self.new_motion()
+        text = (vdir / "motion.svg").read_text(encoding="utf-8")
+        self.assertIn("<animate", text)  # 起稿附淡入示例
+        self.assertEqual(motions.smil_problems(text), [])
+        out = ws.logo("motion", "preview", "demo", "001").stdout
+        for kind in ("关键帧：", "动画："):
+            path = ws.root / out.split(kind, 1)[1].split()[0].split("（")[0]
+            self.assertTrue(path.exists(), out)
+        self.assertNotIn("⚠", out)  # 起稿的结束画面就是完整标志
+        self.assertIn("尚未选定", ws.logo("status").stdout)
+        self.assertIn("决策记录不存在", ws.logo("motion", "select", "demo", "001", "v001", "--decision", "009", ok=False).stderr)
+        num = self.decision("pick-motion")
+        ws.logo("motion", "select", "demo", "001", "v001", "--decision", num)
+        self.assertIn(f"decisions/{num}-pick-motion.md", (mdir / "motion.md").read_text(encoding="utf-8"))
+        ws.logo("latest", "demo")
+        self.assertTrue((self.p / "latest" / "demo-motion-001-intro-latest.svg").exists())
+        meta = ws.projects / "repository.toml"
+        old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
+        meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n'
+                        'notice = "授权图样：demo/releases/r1"\n', encoding="utf-8")
+        ws.logo("index")
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertIn("- 动态标志：[开场](demo/latest/demo-motion-001-intro-latest.svg)", readme)
+        self.assertIn('<img src="demo/latest/demo-motion-001-intro-latest.svg" alt="开场" height="120">', readme)
+        self.assertIn("demo 动态标志 001-intro/v001", ws.logo("check").stdout)  # 声明逐项列出授权图样时提醒
+        r = ws.commit("projects", "[demo] motion")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        tracked = ws.git("projects", "ls-files", "demo/motions").stdout
+        for f in ("motion.toml", "motion.md", "v001/motion.svg", "v001/notes.md"):
+            self.assertIn(f"demo/motions/001-intro/{f}", tracked)
+
+        ws.logo("export", "demo", "motion")
+        dist = self.p / "dist" / "r1"
+        self.assertEqual((dist / "motion" / "demo-motion-001-intro.svg").read_text(encoding="utf-8"), text)
+        gif = dist / "motion" / "demo-motion-001-intro.gif"
+        frames = subprocess.run(["magick", "identify", str(gif)], capture_output=True, text=True, check=True).stdout
+        self.assertGreater(len(frames.splitlines()), 10)
+        self.assertEqual(pixel(Path(f"{gif}[0]"), "w/2", "h*0.6")[:6], "FFFFFF")  # 第一帧：淡入前，白底
+        manifest = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["targets"]["motion"]["sources"],
+                         {"001-intro": {"motion": "001-intro", "version": "v001", "release": "r1"}})
+
+        # 母版提交后冻结；改动要出新版本，换选定后交付过期
+        (vdir / "motion.svg").write_text(text.replace("0.8s", "1.2s"), encoding="utf-8")
+        r = ws.commit("projects", "[demo] edit frozen")
+        self.assertNotEqual(r.returncode, 0)
+        ws.git("projects", "checkout", "--", "demo/motions")
+        ws.logo("motion", "version", "demo", "001")
+        fill_doc(mdir / "v002" / "notes.md")
+        ws.logo("motion", "select", "demo", "001", "v002", "--decision", num)
+        self.assertIn("dist/r1/motion 不是用当前选定的动态标志生成的", ws.logo("status").stdout)
+
+    def test_check_flags_static_animation_and_mismatched_rest_frame(self):
+        ws = self.ws
+        mdir, vdir = self.new_motion()
+        # 结束时停在半透明：不播放动画的环境与播放完的样子不一致
+        (vdir / "motion.svg").write_text(FADE.replace('values="0;1"', 'values="0;0.3"'), encoding="utf-8")
+        ws.logo("motion", "select", "demo", "001", "v001", "--decision", self.decision("pick"))
+        self.assertIn("播放结束的画面与静态画面不一致", ws.logo("check").stdout)
+        (vdir / "motion.svg").write_text(FADE.replace("<animate ", '<animate begin="click" '), encoding="utf-8")
+        r = ws.logo("check", ok=False)
+        self.assertIn("begin 不支持事件", r.stdout + r.stderr)
+        layout = self.p / "releases" / "r1" / "layouts" / "icon.svg"
+        layout.write_text(FADE, encoding="utf-8")  # 发布版式是静态标志，不能藏动画
+        r = ws.logo("check", ok=False)
+        self.assertIn("静态 SVG 不能含动画", r.stdout + r.stderr)
+
+
+@unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+class SeriesMotionTest(SeriesBase):
+    """系列的动效语言：写在 series.md，成员做动态标志时提示；可逐帧对比各成员节奏，不要求系列评审。"""
+
+    def motion(self, slug: str) -> None:
+        ws = self.ws
+        ws.logo("motion", "new", slug, "intro", "--title", "开场")
+        fill_doc(ws.projects / slug / "motions" / "001-intro" / "motion.md")
+        ws.logo("motion", "version", slug, "001")
+        fill_doc(ws.projects / slug / "motions" / "001-intro" / "v001" / "notes.md")
+
+    def test_motion_language_guides_members_and_compare(self):
+        ws = self.ws
+        self.released_family("unified")
+        self.commit_ok("[food] r1")
+        import series
+        lang = ws.py("import series; print(series.motion_language('pets'))")
+        self.assertIn("共同动作", lang)
+        review = ws.logo("series", "compare", "pets").stdout
+        self.assertNotIn("动效语言", review)  # 动效约定不进标志的评审清单
+        self.assertIn("系列 pets 的动效语言", ws.logo("motion", "new", "brand", "intro").stdout)
+        fill_doc(ws.projects / "brand" / "motions" / "001-intro" / "motion.md")
+        ws.logo("motion", "version", "brand", "001")
+        self.motion("food")
+        out = ws.logo("series", "compare", "pets", "--with", "brand=motion:001", "--with", "food=motion:001").stdout
+        self.assertIn("动态标志对比图：", out)
+        self.assertTrue((ws.root / out.split("动态标志对比图：", 1)[1].split("（")[0]).exists())
+        self.assertIn("food（子品牌，motion:001-intro/v001）", out)
+        self.assertIn("系列动效语言", out)
+        self.assertNotIn("series review", out)
+        self.assertEqual(series.MOTION_SECTION, "动效语言")
+
+    def test_inheriting_series_without_motion_language_is_reminded(self):
+        ws = self.ws
+        self.released_family("endorsed")
+        md = ws.projects / "_series" / "pets" / "series.md"  # 模拟旧系列：规则里没有“动效语言”一节
+        text = md.read_text(encoding="utf-8")
+        start, end = text.index("## 动效语言"), text.index("## 评审（追加区）")
+        md.write_text(text[:start] + text[end:], encoding="utf-8")
+        self.commit_ok("[food] r1")
+        self.assertIn("还没有约定动效语言", ws.logo("motion", "new", "food", "intro").stdout)
+        fill_doc(ws.projects / "food" / "motions" / "001-intro" / "motion.md")
+        ws.logo("motion", "version", "food", "001")
+        self.assertIn("系列 pets（背书型）还没有约定动效语言", ws.logo("check").stdout)
+        self.assertIn("系列 pets 还没有约定动效语言", ws.logo("status").stdout)
+        with md.open("a", encoding="utf-8") as f:  # 旧系列在末尾追加约定（只追加）
+            f.write("\n## 动效语言\n- **共同的一拍**：各自设定\n")
+        self.assertNotIn("动效语言", ws.logo("check").stdout)
+        self.assertEqual(ws.py("import series; print(series.motion_language('pets'))").strip(), "['共同的一拍：各自设定']")
+
+
+if __name__ == "__main__":
+    unittest.main()

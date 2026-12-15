@@ -182,7 +182,9 @@ REVIEW_RESULTS = {"pass": "通过", "revise": "需修改"}
 REVIEW_HEAD_RE = re.compile(r"^### (\d{4}-\d{2}-\d{2}) 系列评审：(通过|需修改)\s*$")
 REVIEW_WITH_RE = re.compile(r"^- \*\*对比\*\*：(.*)$")
 RULE_LINE_RE = re.compile(r"^- \*\*(.+?)\*\*[:：]\s*(.*)$")
-PROCESS_SECTIONS = {"改版跟进", "系列封面", "家族封面"}  # 流程约定，不是设计评审项，不进评审清单
+PROCESS_SECTIONS = {"改版跟进", "系列封面", "家族封面", "动效语言"}  # 流程约定或动态标志的约定，不进标志评审清单
+MOTION_SECTION = "动效语言"
+MOTION_UNSET = {"", "暂不规定", "各自设定", "无"}  # 这些写法表示系列没有约定共同的动效
 
 
 def default_ref(p: "logo.Project") -> str | None:
@@ -201,6 +203,10 @@ def ref_text(p: "logo.Project", ref: str, mode: str) -> str:
     if ref.startswith("icon:"):
         import icons  # 延迟导入：icons.py 依赖 logo
         return logo.recolor_svg(icons.resolve_ref(p, ref)[1] / "icon.svg", p.mode_map(mode))
+    if ref.startswith("motion:"):  # 动态标志取静态画面
+        import motions  # 延迟导入：motions.py 依赖 logo
+        still = motions.frame_svg(logo.read_utf8(motions.resolve_ref(p, ref)[1] / "motion.svg"), None)
+        return logo.recolor_text(still, p.mode_map(mode))
     if logo.RELEASE_RE.fullmatch(ref):
         ldir = p.release_dir(ref) / "layouts"
         if not (ldir / "primary.svg").exists():
@@ -217,7 +223,8 @@ def compare_set(sid: str, with_: list[str] | None) -> list[tuple["logo.Project",
     for item in with_ or []:
         slug, _, ref = item.partition("=")
         if not ref:
-            raise logo.LogoError(f"--with 写法为 项目=版本，如 food=A-v003、brand=r2 或应用图标 food=icon:001/v002，收到：{item}")
+            raise logo.LogoError(f"--with 写法为 项目=版本，如 food=A-v003、brand=r2、应用图标 food=icon:001/v002 "
+                                 f"或动态标志 food=motion:001/v002，收到：{item}")
         picks[slug] = ref
     unknown = [s for s in picks if s not in {p.slug for p, _ in ms}]
     if unknown:
@@ -230,6 +237,9 @@ def compare_set(sid: str, with_: list[str] | None) -> list[tuple["logo.Project",
         if ref.startswith("icon:"):
             import icons  # 延迟导入：icons.py 依赖 logo
             ref = icons.resolve_ref(p, ref)[0]  # 规范写法（icon:001-名称/v002），对比图与可选的评审记录一致
+        elif ref.startswith("motion:"):
+            import motions  # 延迟导入：motions.py 依赖 logo
+            ref = motions.resolve_ref(p, ref)[0]
         elif logo.RELEASE_RE.fullmatch(ref):
             p.release_dir(ref)
         else:
@@ -244,6 +254,26 @@ def rules_lines(sid: str) -> list[str]:
     """series.md 的各行；文件缺失时为空（缺失由 check_series 报错，这里不中断检查与命令）。"""
     md = SERIES_DIR / sid / "series.md"
     return logo.read_utf8(md).splitlines() if md.exists() else []
+
+
+def motion_language(sid: str) -> list[str]:
+    """series.md 的“动效语言”：模板中的一节，或旧系列在末尾追加的 “## 动效语言”（也接受 ### 小标题）。
+    返回 “字段：内容” 各行；没有这一节时为空。"""
+    out, inside = [], False
+    for line in rules_lines(sid):
+        s = line.strip()
+        if re.match(r"^#{2,3} ", s):
+            inside = s.lstrip("#").strip() == MOTION_SECTION
+            continue
+        if inside and s and not s.startswith(">"):
+            m = RULE_LINE_RE.match(s)
+            out.append(f"{m.group(1)}：{m.group(2)}" if m else s.lstrip("- "))
+    return out
+
+
+def motion_language_set(sid: str) -> bool:
+    """系列是否约定了共同的动效（有一项不是“暂不规定 / 各自设定”）。"""
+    return any(line.split("：", 1)[-1].strip() not in MOTION_UNSET for line in motion_language(sid))
 
 
 def checklist(sid: str) -> list[str]:
@@ -263,8 +293,43 @@ def checklist(sid: str) -> list[str]:
     return out
 
 
+def compare_motions(sid: str, items: list, frames: int) -> None:
+    """动态标志的系列对比：每个指定了 motion: 的成员一行关键帧，按同一时间轴取样，方便比较节奏；只供参考。"""
+    import motions  # 延迟导入：motions.py 依赖 logo
+    chosen = [(p, role, ref) for p, role, ref in items if ref.startswith("motion:")]
+    texts = [logo.read_utf8(motions.resolve_ref(p, ref)[1] / "motion.svg") for p, _, ref in chosen]
+    ends = [motions.frame_times(t, 2)[1:] for t in texts]
+    span = max(end for end, _ in ends)
+    times = [span * i / (max(frames, 2) - 1) for i in range(max(frames, 2))]
+    out = logo.CACHE / "_series" / sid / "compare-motion.png"
+    with tempfile.TemporaryDirectory() as td:
+        rows = []
+        for i, ((p, role, ref), text) in enumerate(zip(chosen, texts)):
+            row = Path(td) / f"row-{i}.png"
+            motions.keyframe_sheet(p, text, row, len(times), f"{p.slug} {ROLES.get(role, role)} ", times=times)
+            rows.append(str(row))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        logo.run(["magick", *rows, "-background", "#DDDDDD", "-gravity", "west", "-append", str(out)])
+    print(f"动态标志对比图：{logo.rel(out)}（每行一个成员，第一格为静态画面，其后按同一时间轴取样）")
+    for (p, role, ref), (end, loops) in zip(chosen, ends):
+        print(f"  {p.slug}（{ROLES.get(role, role)}，{ref}）：{motions.describe_timeline(end, loops)}")
+    if (rest := [p.slug for p, _, ref in items if not ref.startswith("motion:")]):
+        print(f"未指定动态标志、不在对比中：{'、'.join(rest)}（用 --with <项目>=motion:<编号> 加入）")
+    lang = motion_language(sid)
+    if lang and motion_language_set(sid):
+        print(f"\n系列动效语言（来自 {rules_path(sid)}），可逐条请用户对照：")
+        for i, r in enumerate(lang, 1):
+            print(f"  {i}. {r}")
+    else:
+        print(f"\n系列 {sid} 还没有约定共同的动效语言；需要统一时与用户商定后在 {rules_path(sid)} 末尾追加 “## {MOTION_SECTION}”")
+    print("动态标志是标志的延伸，选定不要求系列评审；用户的意见追加到对应版本的 notes.md。")
+
+
 def cmd_compare(a) -> None:
     items = compare_set(a.id, a.with_)
+    if any(ref.startswith("motion:") for _, _, ref in items):
+        compare_motions(a.id, items, a.frames)
+        return
     out = logo.CACHE / "_series" / a.id / "compare.png"
     with tempfile.TemporaryDirectory() as td:
         cells = []
@@ -675,7 +740,9 @@ def register(sub) -> None:
     c = ss.add_parser("compare", help="系列对比图（彩色/单色/小尺寸）与评审清单")
     c.add_argument("id", help="系列名")
     c.add_argument("--with", dest="with_", action="append", metavar="项目=版本",
-                   help="指定某成员参与对比的版本，如 food=A-v003（默认：当前发布 → 选定版本 → 最新版本），可重复")
+                   help="指定某成员参与对比的版本，如 food=A-v003（默认：当前发布 → 选定版本 → 最新版本），可重复；"
+                        "应用图标写 food=icon:001，动态标志写 food=motion:001（改为逐帧对比节奏）")
+    c.add_argument("--frames", type=int, default=6, help="动态标志对比时每行的关键帧数量（默认 6）")
     c.set_defaults(fn=cmd_compare)
     c = ss.add_parser("review", help="记录系列评审结论（用户的意见），追加到 series.md")
     c.add_argument("id", help="系列名")

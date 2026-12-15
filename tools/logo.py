@@ -92,6 +92,7 @@ FROZEN_PATTERNS = [
     re.compile(r"^[^/]+/covers/[^/]+/assets/\d{3}-[^/]+\.(png|jpe?g|webp)$"),  # 封面素材登记后不可替换
     re.compile(r"^_series/[^/]+/covers/[^/]+/assets/\d{3}-[^/]+\.(png|jpe?g|webp)$"),  # 家族封面素材同样
     re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/(icon|small)\.svg$"),  # 应用图标版本
+    re.compile(r"^[^/]+/motions/[^/]+/v\d{3}/motion\.svg$"),  # 动态标志版本
 ]
 
 APPEND_ONLY_PATTERNS = [
@@ -107,6 +108,8 @@ APPEND_ONLY_PATTERNS = [
     re.compile(r"^_series/[^/]+/covers/[^/]+/assets/[^/]+\.md$"),
     re.compile(r"^[^/]+/icons/[^/]+/icon\.md$"),
     re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/notes\.md$"),
+    re.compile(r"^[^/]+/motions/[^/]+/motion\.md$"),
+    re.compile(r"^[^/]+/motions/[^/]+/v\d{3}/notes\.md$"),
 ]
 
 # 系统仓库允许提交的文件（相对仓库根目录，精确到目录与文件类型）；与 .gitignore 的白名单保持一致
@@ -166,6 +169,8 @@ PROJECT_FILE_PATTERNS = [re.compile(p) for p in (
     r"latest/[a-z0-9.-]+-latest\.svg",  # 当前发布的固定地址副本，由 ./logo latest 生成
     r"icons/\d{3}-[a-z0-9-]+/icon\.(toml|md)",  # 应用图标，由 ./logo icon 管理
     r"icons/\d{3}-[a-z0-9-]+/v\d{3}/(icon\.svg|small\.svg|notes\.md)",
+    r"motions/\d{3}-[a-z0-9-]+/motion\.(toml|md)",  # 动态标志，由 ./logo motion 管理
+    r"motions/\d{3}-[a-z0-9-]+/v\d{3}/(motion\.svg|notes\.md)",
 )]
 
 # 项目文档与其模板（用于检测未填写的模板占位）
@@ -181,6 +186,8 @@ DOC_TEMPLATES = [
     (re.compile(r"^[^/]+/covers/[^/]+/assets/\d{3}-[^/]+\.md$"), "cover-asset.md"),
     (re.compile(r"^[^/]+/icons/[^/]+/icon\.md$"), "icon.md"),
     (re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/notes\.md$"), "icon-notes.md"),
+    (re.compile(r"^[^/]+/motions/[^/]+/motion\.md$"), "motion.md"),
+    (re.compile(r"^[^/]+/motions/[^/]+/v\d{3}/notes\.md$"), "motion-notes.md"),
     # 系列规则按架构使用不同模板，同一路径匹配多个模板时合并检测
     (re.compile(r"^_series/[^/]+/series\.md$"), "series-unified.md"),
     (re.compile(r"^_series/[^/]+/series\.md$"), "series-endorsed.md"),
@@ -207,14 +214,15 @@ RELEASE_LAYOUT_CHECKLIST = "\n".join((
     "- [ ] `primary.svg`（必需：主版）",
     "- [ ] `icon.svg`（可选：纯图形版，用于小尺寸与图标类目标；缺省时用 primary）",
     "- [ ] `horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（可选：带文字的组合版）",
+    "- [ ] `slogan.svg`（可选：标志与标语的组合版，标语须在下方“标语”一节登记）",
     "- App 图标、网站图标与头像不放在发布里：用 ./logo icon 单独设计（没有时导出按标志自动排版）",
 ))
 
 # Logo 资产：标志版式（svg 目标与单色结构检查的对象）与按需生成的目标
-LOGO_LAYOUTS = ("primary", "icon", "horizontal", "wordmark-cn", "wordmark-en", "wordmark-pinyin")
+LOGO_LAYOUTS = ("primary", "icon", "horizontal", "wordmark-cn", "wordmark-en", "wordmark-pinyin", "slogan")
 MANUAL_LAYOUTS = ("app-icon", "avatar")  # 旧发布中的手工覆盖：已冻结的照常使用，新发布改用 ./logo icon
 LAYOUT_NAMES_HINT = "可用：" + "、".join(LOGO_LAYOUTS) + " 及 <标志版式>.<配色>.svg"
-TARGET_NAMES = ("svg", "favicon", "ios", "android", "avatar")
+TARGET_NAMES = ("svg", "favicon", "ios", "android", "avatar", "motion")
 LEGACY_PROFILE_TARGETS = {"general": "svg", "favicon": "favicon", "ios": "ios", "android": "android",
                           "social": "avatar"}  # 旧写法 [export] profiles 的换算
 
@@ -482,6 +490,7 @@ class Project:
         files += [f for rd in self.releases() for f in sorted((rd / "layouts").glob("*.svg"))]
         files += sorted((self.dir / "covers").glob("*/*.svg"))  # 封面中的标题等文字同样计入
         files += sorted((self.dir / "icons").glob("*/v[0-9][0-9][0-9]/*.svg"))  # 应用图标同样计入
+        files += sorted((self.dir / "motions").glob("*/v[0-9][0-9][0-9]/motion.svg"))  # 动态标志同样计入
         found: dict[str, list[str]] = {}
         for f in files:
             if not f.exists():
@@ -613,6 +622,15 @@ def latest_files(p: "Project", ldir: Path, read=None) -> dict[str, bytes]:
         data = read(idir / sel / "icon.svg") if sel else None
         if data is not None:
             out[latest_name(p.slug, f"icon-{idir.name}", "color")] = data
+    import motions  # 延迟导入：motions.py 依赖本模块
+    for mdir in motions.project_motions(p):  # 选定的动态标志：<slug>-motion-<编号-名称>-latest.svg
+        try:
+            sel = motions.motion_cfg(mdir)["state"].get("selected", "")
+        except LogoError:
+            continue
+        data = read(mdir / sel / "motion.svg") if sel else None
+        if data is not None:
+            out[latest_name(p.slug, f"motion-{mdir.name}", "color")] = data
     return out
 
 
@@ -1187,8 +1205,12 @@ def cmd_release(a) -> None:
             shutil.copyfile(version_svg, layouts / "primary.svg")  # 主版以定稿版本起稿
     else:
         raise LogoError("--from 需要版本号（A-v004）或发布号（r1）")
-    write_new(rdir / "release.md", render_template(
-        "release.md", id=rid, based_on=src, date=today(), layouts=RELEASE_LAYOUT_CHECKLIST))
+    release_text = render_template("release.md", id=rid, based_on=src, date=today(), layouts=RELEASE_LAYOUT_CHECKLIST)
+    if RELEASE_RE.fullmatch(src):  # 标语随发布冻结：新发布先带上上一版的标语，提交前可以改
+        for key, value in read_release_slogan(p.release_dir(src)).items():
+            release_text = re.sub(rf"^- \*\*{key}\*\*：（.*）$", lambda _: f"- **{key}**：{value}", release_text,
+                                  count=1, flags=re.M)
+    write_new(rdir / "release.md", release_text)
     write_new(rdir / "guide.md", render_template("release-guide.md", id=rid, name=p.cfg["project"]["name"]))
     (p.dir / "releases" / ".gitkeep").unlink(missing_ok=True)
     # 发布即确认定稿：选定方向/版本与发布的来源保持一致（唯一事实来源仍是 project.toml）
@@ -1690,6 +1712,9 @@ def build_target(p: Project, ldir: Path, target: str, out: Path) -> None:
         av = avatar_text(p, ldir)
         for s in t["avatar"]["sizes"]:
             render_text(av, out / f"{slug}-avatar@{s}.png", s)
+    elif target == "motion":
+        import motions  # 延迟导入：motions.py 依赖本模块
+        motions.build_target(p, out)
     else:
         raise LogoError(f"未知目标：{target}")
 
@@ -1711,6 +1736,9 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
     fonts = {f["id"]: f for f in load_fonts()} if font_ids else {}
     font_part = ("\n## 附录：标志所用字体（自动生成）\n\n" + "\n".join(font_line(fid, fonts) for fid in font_ids)
                  + "\n\n标志中的文字已转为图形；字体的授权不延伸到标志本身。\n") if font_ids else ""
+    slogan = read_release_slogan(rdir)
+    font_part = ("\n## 附录：标语（自动生成）\n\n" + "\n".join(f"- {k}：{v}" for k, v in slogan.items())
+                 + f"\n\n以发布记录 {rel(rdir / 'release.md')} 为准，随发布冻结。\n" if slogan else "") + font_part
     (dist / "guide.md").write_text(
         f"<!-- 由 ./logo export 生成；内容来源：{rel(guide_src)} 与 project.toml -->\n\n"
         + read_utf8(guide_src)
@@ -1739,6 +1767,9 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
         retained = old.get(target)
         import icons  # 延迟导入：icons.py 依赖本模块
         used = {u: (sources or {})[u] for u in icons.TARGET_USES.get(target, ()) if u in (sources or {})}
+        if target == "motion":
+            import motions  # 延迟导入：motions.py 依赖本模块
+            used = motions.export_sources(p)
         targets[target] = ({**origin, "sources": used} if used else origin) if target in built else retained if (
             isinstance(retained, dict) and current_files == previous_files) else dict.fromkeys(origin)
     manifest = {
@@ -1780,6 +1811,8 @@ def cmd_export(a) -> None:
         raise LogoError("没有要生成的目标：在 [export] targets 中声明，或在命令中点名，如 ./logo export demo ios")
     import icons  # 延迟导入：icons.py 依赖本模块
     icons.validate_selected(p, targets)
+    import motions  # 延迟导入：motions.py 依赖本模块
+    motions.validate_selected(p, targets)
     dist = p.dir / "dist" / rid
     build = p.dir / "dist" / f".build-{rid}"
     if build.exists():
@@ -1857,6 +1890,49 @@ def cmd_render(a) -> None:
     print(f"已生成：{rel(out)}（不提交）")
 
 
+SLOGAN_FIELDS = ("中文", "英文", "拼音")  # release.md “标语”一节的字段，随发布冻结
+OUTLINE_TEXT_RE = re.compile(r'<!--\s*outline:[^>]*?\btext="([^"]*)"')
+
+
+def release_slogan(text: str) -> dict[str, str]:
+    """release.md 的“标语”一节 {中文/英文/拼音: 文字}；写“无”、留空或仍是模板提示的项不计。"""
+    fields = brief_fields(text).get("标语", {})
+    out = {}
+    for key in SLOGAN_FIELDS:
+        values = [v for v in fields.get(key, []) if v and v != "无" and not v.startswith("（")]
+        if values:
+            out[key] = values[0]
+    return out
+
+
+def read_release_slogan(rdir: Path, read=None) -> dict[str, str]:
+    """读取发布的标语；read(path) 返回文本（提交检查时读暂存区），文件不存在时为空。"""
+    f = rdir / "release.md"
+    try:
+        text = read(f) if read else (read_utf8(f) if f.exists() else "")
+    except FileNotFoundError:
+        return {}
+    return release_slogan(text or "")
+
+
+def slogan_key(text: str) -> str:
+    """比对标语与转曲文字：去掉空白、标点、声调符号与数字（拼音字体以 Xia4 这类写法输入；标语分行转曲时没有标点），不分大小写。"""
+    text = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in text if unicodedata.category(c)[0] not in "MPZC" and not c.isdigit()).casefold()
+
+
+def slogan_problems(slogan: dict[str, str], svg_text: str, where: str) -> list[str]:
+    """组合版式 slogan.svg 与登记标语的一致性：没有登记，或转曲文字里找不到任何一种登记的标语。"""
+    if not slogan:
+        return [f"{where}: 有标语组合版，但 release.md 的“标语”一节没有登记标语"]
+    outlined = slogan_key("".join(OUTLINE_TEXT_RE.findall(svg_text)))
+    if not outlined:
+        return [f"{where}: 没有转曲记录，无法核对标语；文字请用 ./logo outline 转曲"]
+    if not any(slogan_key(v) in outlined for v in slogan.values()):
+        return [f"{where}: 转曲的文字与登记的标语（{' / '.join(slogan.values())}）对不上"]
+    return []
+
+
 def load_release_meta(rdir: Path) -> dict:
     """解析 release.md 头部字段，兼容 “- **基于**: A-v001” 与 “- based_on: A-v001” 两种写法。"""
     meta = {}
@@ -1920,9 +1996,14 @@ def staged_dir(d: Path) -> bool:
     return r.returncode == 0 and bool(r.stdout.strip(b"\0"))
 
 
+ANIMATION_TAGS = ("animate", "animateTransform", "animateMotion", "animateColor", "set", "discard")
+CSS_ANIMATION_RE = re.compile(r"@keyframes|(?<![\w-])(animation|transition)(-[a-z-]+)?\s*:", re.I)
+
+
 def check_svg(path: Path, palette: set[str], errors: list[str], warnings: list[str],
-              staged: bool = False) -> None:
-    """检查 SVG 规范；staged=True 时检查暂存区里将被提交的内容，而不是工作区。"""
+              staged: bool = False, animated: bool = False) -> None:
+    """检查 SVG 规范；staged=True 时检查暂存区里将被提交的内容，而不是工作区。
+    animated=True 用于动态标志母版：允许动画元素（是否在支持的子集内由 motions 模块检查）；静态 SVG 不允许任何动画。"""
     r = rel(path)
     data = staged_bytes(path) if staged else None
     if staged and data is None:
@@ -1944,6 +2025,9 @@ def check_svg(path: Path, palette: set[str], errors: list[str], warnings: list[s
         tag = el.tag.split("}")[-1]
         if tag in FORBIDDEN_TAGS:
             errors.append(f"{r}: <{tag}> {FORBIDDEN_TAGS[tag]}")
+        if not animated and (tag in ANIMATION_TAGS or (tag == "style" and CSS_ANIMATION_RE.search(el.text or ""))
+                             or CSS_ANIMATION_RE.search(el.get("style", ""))):
+            errors.append(f"{r}: <{tag}> 静态 SVG 不能含动画；动态标志请用 ./logo motion 单独管理")
         for attr, val in el.attrib.items():
             name = attr.split("}")[-1]
             if name.lower().startswith("on"):
@@ -1952,7 +2036,7 @@ def check_svg(path: Path, palette: set[str], errors: list[str], warnings: list[s
                 errors.append(f"{r}: <{tag} {name}> 禁止引用外部资源")
             elif name == "href" and not val.startswith("#"):
                 errors.append(f"{r}: 禁止外部引用 {val}")
-            elif name in COLOR_ATTRS:
+            elif name in COLOR_ATTRS and not (tag in ANIMATION_TAGS and name == "fill"):  # 动画的 fill 是 freeze/remove
                 check_color_value(val, palette, f"{r} <{tag} {name}>", errors)
             elif name == "style":
                 for prop, v in STYLE_COLOR_RE.findall(val):
@@ -2147,6 +2231,12 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
                     errors.append(f"{rel(f)}: 覆盖文件没有对应的基础版式 {base}.svg")
                 if mode == "color" or mode not in modes:
                     errors.append(f"{rel(f)}: 覆盖文件的配色 {mode} 不在 [color_modes] modes 中（color 不可覆盖）")
+        if present(ldir / "slogan.svg"):
+            read = (lambda f: decode_utf8(staged_bytes(f) or b"", f)) if staged else \
+                (lambda f: read_utf8(f) if f.exists() else "")
+            new = (ldir / "slogan.svg").relative_to(PROJECTS).as_posix() not in committed
+            for msg in slogan_problems(read_release_slogan(rd, read), read(ldir / "slogan.svg"), rel(ldir / "slogan.svg")):
+                (errors if staged and new else warnings).append(msg)  # 新组合版提交时必须与登记的标语一致
         hint = f"不是系统认识的版式（{LAYOUT_NAMES_HINT}），生成时会被忽略"
         if unknown["frozen"] and rd.name == cur_rel:  # 已冻结无法删除；只对当前发布提醒
             warnings.append(f"{rel(ldir)}: {', '.join(unknown['frozen'])} {hint}；"
@@ -2186,6 +2276,8 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
     covers.check_covers(p, errors, warnings, staged)
     import icons  # 延迟导入：icons.py 依赖本模块
     icons.check_icons(p, errors, warnings, staged)
+    import motions  # 延迟导入：motions.py 依赖本模块
+    motions.check_motions(p, errors, warnings, staged)
     import importer  # 延迟导入：importer.py 依赖本模块
     importer.terms_warnings(p, warnings)
 
@@ -2930,13 +3022,14 @@ def readme_legacy_anchors(cfg: dict, names: dict[str, str]) -> dict[str, list[st
 
 
 def notice_gaps() -> list[str]:
-    """使用声明逐项列出了授权图样（引用了 <品牌>/releases/rN）时，当前发布与选定的应用图标里没有被提到的设计成品。
+    """使用声明逐项列出了授权图样（引用了 <品牌>/releases/rN）时，当前发布、选定的应用图标与动态标志里没有被提到的设计成品。
     只是提醒：要不要纳入授权由许可人决定；只写“保留所有权利”之类的简单声明不做核对。"""
     cfg = readme_config()
     notice = (cfg or {}).get("notice", "")
     if not NOTICE_ASSET_RE.search(notice):
         return []
     import icons  # 延迟导入：icons.py 依赖本模块
+    import motions  # 延迟导入：motions.py 依赖本模块
 
     def mentioned(path: str) -> bool:  # 按完整路径比对：xia 不能被 yinxia 冒充，r1 不能被 r10 冒充
         return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(path)}(?![A-Za-z0-9_-])", notice) is not None
@@ -2952,6 +3045,9 @@ def notice_gaps() -> list[str]:
                 continue
             if sel and not mentioned(f"{p.slug}/icons/{idir.name}/{sel}"):
                 out.append(f"{p.slug} 应用图标 {idir.name}/{sel}")
+        for mdir, vdir in motions.selected_motions(p):
+            if not mentioned(f"{p.slug}/motions/{mdir.name}/{vdir.name}"):
+                out.append(f"{p.slug} 动态标志 {mdir.name}/{vdir.name}")
     return out
 
 
@@ -2985,6 +3081,26 @@ def readme_icons(p: Project, exists) -> tuple[list[str], list[str]]:
     heads = [label_ for label_, _, _ in shown]
     imgs = [f'<a href="{src}"><img src="{src}" alt="{alt}" height="64"></a>' for _, src, alt in shown]
     return [], ["| " + " | ".join(heads) + " |", "|" + " :---: |" * len(heads), "| " + " | ".join(imgs) + " |"]
+
+
+def readme_motions(p: Project, exists) -> tuple[list[str], list[str]]:
+    """首页播放的选定动态标志：品牌信息里列出名称（链接到 latest/ 固定地址，没有时链接版本文件），
+    列表下方放动画本身（GitHub 以图片引用 SVG 时会播放 SMIL 动画）。没有选定的动态标志时都为空。"""
+    import motions  # 延迟导入：motions.py 依赖本模块
+    shown = []
+    for mdir, vdir in motions.selected_motions(p, exists):
+        try:
+            title = motions.motion_cfg(mdir)["motion"].get("title", mdir.name)
+        except LogoError:
+            continue
+        latest = p.dir / "latest" / latest_name(p.slug, f"motion-{mdir.name}", "color")
+        src = (latest if exists(latest) else vdir / "motion.svg").relative_to(PROJECTS).as_posix()
+        name = readme_plain_text(title, f"{rel(mdir)} 名称")
+        shown.append((f"[{markdown_text(name)}]({src})", src, html.escape(name)))
+    if not shown:
+        return [], []
+    return (["- 动态标志：" + "、".join(label_ for label_, _, _ in shown)],
+            [" ".join(f'<a href="{src}"><img src="{src}" alt="{alt}" height="120"></a>' for _, src, alt in shown)])
 
 
 def build_readme() -> str | None:
@@ -3043,14 +3159,19 @@ def build_readme() -> str | None:
         m = series.membership(p)
         role = f"{series.ROLES.get(m.get('role'), '?')} · 系列：{series_label(m['id'])}" if m else "独立品牌"
         rdir = f"{p.slug}/releases/{rid}"
+        if (slogan := read_release_slogan(p.release_dir(rid), read)):
+            details.setdefault(p.slug, []).insert(0, "- 标语：" + " · ".join(markdown_text(v) for v in slogan.values()))
         lines += [f"- 角色：{role}", *details.get(p.slug, []),
                   f"- 当前发布：[{rid}]({rdir}/release.md) · [使用指南]({rdir}/guide.md)"]
         if exists(latest):
             lines.append(f"- 固定地址（始终指向当前发布）：[`{p.slug}/latest/`]({p.slug}/latest/)")
         item, block = readme_icons(p, exists)
-        lines += [*item, ""]
+        motion_item, motion_block = readme_motions(p, exists)
+        lines += [*item, *motion_item, ""]
         if block:
             lines += [*block, ""]
+        if motion_block:
+            lines += [*motion_block, ""]
         for fid in layout_font_ids(ldir, exists, read):
             used_fonts[fid] = None
     series_lines = []
@@ -3465,6 +3586,8 @@ def build_parser() -> argparse.ArgumentParser:
     covers.register(sub)
     import icons  # 延迟导入：icons.py 依赖本模块
     icons.register(sub)
+    import motions  # 延迟导入：motions.py 依赖本模块
+    motions.register(sub)
     import series  # 延迟导入：series.py 依赖本模块
     series.register(sub)
     import importer  # 延迟导入：importer.py 依赖本模块
@@ -3487,7 +3610,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 # 不需要已初始化设计仓库的命令：管理、检查、字体与转曲（输出到缓存）、收件箱查看，以及封面平台与通用交接 skill
 NO_REPO_COMMANDS = {"repo", "selftest", "setup", "check", "fonts", "outline", "inbox"}
-NO_REPO_SUBCOMMANDS = {("cover", "platforms"), ("handoff", "skill")}
+NO_REPO_SUBCOMMANDS = {("cover", "platforms"), ("handoff", "skill"), ("motion", "rules")}
 
 
 def needs_design_repo(args) -> bool:

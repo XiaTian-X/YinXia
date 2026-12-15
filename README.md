@@ -216,6 +216,7 @@ YinXia/                           # 系统仓库
 │       ├── releases/             # 定稿版式、发布说明、使用指南
 │       ├── covers/               # 按需创建：封面稿及已登记素材
 │       ├── icons/                # 按需创建：由标志派生的应用图标与头像（./logo icon）
+│       ├── motions/              # 按需创建：由标志派生的动态标志（./logo motion）
 │       ├── latest/               # 按需创建：当前发布的固定地址副本（./logo latest，需提交）
 │       └── dist/                 # 按需生成的交付物，不提交
 ├── repositories/                 # 按需创建，整个目录被系统 Git 忽略
@@ -360,8 +361,8 @@ flowchart LR
 
 提交前须完成以下内容。
 
-- `layouts/primary.svg`：必需主版，由选定版本起稿。按需增加 `icon.svg`、`horizontal.svg`、`wordmark-cn.svg`、`wordmark-en.svg`、`wordmark-pinyin.svg`；单色、反白可用 `<版式>.mono.svg`、`<版式>.reversed.svg` 覆盖。App 图标、网站图标与头像不放在发布里，需要专门设计时用 `./logo icon`（见扩展工作流）。
-- `release.md`：填写发布说明，并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。
+- `layouts/primary.svg`：必需主版，由选定版本起稿。按需增加 `icon.svg`、`horizontal.svg`、`wordmark-cn.svg`、`wordmark-en.svg`、`wordmark-pinyin.svg`，以及标志与标语的组合版 `slogan.svg`；单色、反白可用 `<版式>.mono.svg`、`<版式>.reversed.svg` 覆盖。App 图标、网站图标与头像不放在发布里，需要专门设计时用 `./logo icon`（见扩展工作流）。
+- `release.md`：填写发布说明和标语（中文、英文、拼音，没有写“无”），并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。标语随发布冻结，改标语要出新发布；有 `slogan.svg` 时检查会核对组合版里的文字与登记的标语一致。
 - `guide.md`：填完标志结构、名称写法、最小尺寸、安全留白、错误用法与商标检索情况，它会随交付物一起导出；所用字体及授权在导出时自动附上。
 
 需要固定地址时，**先核对外部引用**。刷新会覆盖当前副本，删除已不再提供的 `*-latest.svg`。若有入口将失效，先安排迁移。运行 `./logo latest demo` 可将标志各版式和配色写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，选定的应用图标写入 `demo-icon-<编号-名称>-latest.svg`。启用 `latest/` 后，每次发布或变更选定图标都要刷新并一起提交。
@@ -382,7 +383,7 @@ flowchart LR
 ./logo export demo ios avatar
 ```
 
-交付物位于 `projects/demo/dist/r1/`，包含目标文件、`guide.md` 和 `manifest.json`，不提交 Git。导出的 `guide.md` 末尾会自动附上色板（HEX 与 RGB）和标志所用字体及授权。
+交付物位于 `projects/demo/dist/r1/`，包含目标文件、`guide.md` 和 `manifest.json`，不提交 Git。导出的 `guide.md` 末尾会自动附上色板（HEX 与 RGB）、标语和标志所用字体及授权；有标语时，设计仓库首页和交接说明书也会显示。
 
 | 导出目标 | 主要产物 |
 |---|---|
@@ -391,6 +392,7 @@ flowchart LR
 | `ios` | 不透明 App 图标 |
 | `android` | 多密度图标、Play 图标、自适应背景/前景/单色层 |
 | `avatar` | 多尺寸社交头像，图形留在圆形安全区内，适配圆形裁切 |
+| `motion` | 选定的动态标志：可在网页中播放的 SVG 母版与 GIF（帧率、尺寸见配置的 `[motion]`） |
 
 各用途优先采用 `./logo icon` 选定的图标。未选定时，App 图标和头像分别查找本次导出的发布中已有的 `app-icon.svg` 和 `avatar.svg`。只查这一版，缺少对应文件时自动排版并提醒，图形优先取 `icon.svg`，缺省时用 `primary.svg`。自动生成的网站图标使用透明底彩色图形，App 图标与头像按项目底色和配色配置排版。具体尺寸与规则见 [Logo 导出配置](config/logo-targets.toml)。
 
@@ -435,6 +437,7 @@ git -C projects diff --cached --no-ext-diff --no-textconv
 | 封面与家族封面 | `./logo cover platforms` 查看 [平台规格](config/cover-platforms.toml)；先立项与登记素材，再设计、预览、导出。Logo 只能引用发布版并移动缩放。详见 [封面工作流](.agents/skills/cover-workflow/SKILL.md) |
 | 母品牌与封面同步 | 子品牌跟进会更新依据的母品牌发布，并可改动色板。先与用户确认再用 `./logo series sync`。封面同步会改写各画幅（含预备稿）的 Logo 和封面配置，用 `./logo cover sync-logo` 后重新预览 |
 | 应用图标与头像 | `./logo icon`；App 图标、网站图标、社交头像从标志派生、单独设计迭代，记录依据的标志发布，选定须引用决策，标志改版后记录是否跟进。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.5 节 |
+| 动态标志 | `./logo motion`；开场或循环动画由标志派生、单独设计迭代，`motion.md` 记录动效含义。母版只用 `./logo motion rules` 列出的 SMIL 子集，预览输出关键帧与 GIF，选定须引用决策，标志改版后记录是否跟进。系列在 `series.md` 的“动效语言”约定共同的动作与节奏，可用 `./logo series compare … --with <项目>=motion:001` 逐帧对比。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.6 节 |
 | 单张渲染 | 会覆盖 `dist/render/<发布号>/` 中的同名文件。示例 `./logo render demo primary --mode mono --size 800` |
 
 查看完整参数：
@@ -445,6 +448,7 @@ git -C projects diff --cached --no-ext-diff --no-textconv
 ./logo series --help
 ./logo cover --help
 ./logo icon --help
+./logo motion --help
 ./logo handoff --help
 ```
 
