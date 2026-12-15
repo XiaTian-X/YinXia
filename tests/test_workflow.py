@@ -49,6 +49,90 @@ def pixel(png: Path, x: str, y: str) -> str:
                           capture_output=True, text=True, check=True).stdout.strip().upper()
 
 
+# 标志与标语组合版：Inter 转曲的英文标语（outline 注释记录原文，检查据此核对登记的标语）
+SLOGAN_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+              '<!-- outline: font=inter size=10 text="{text}" -->'
+              f'<path fill="{PRIMARY}" d="M10 90 50 10 90 90Z"/><path fill="{PRIMARY}" d="M110 40h80v20h-80z"/></svg>\n')
+
+
+@unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+class SloganTest(unittest.TestCase):
+    """标语随发布冻结：release.md 登记，slogan.svg 组合版须与之一致，指南、首页与交接说明书带上标语。"""
+
+    def setUp(self):
+        self.ws = Workspace()
+        self.addCleanup(self.ws.cleanup)
+        ws = self.ws
+        self.p = ws.new_project()
+        toml = self.p / "project.toml"
+        toml.write_text(toml.read_text(encoding="utf-8").replace("[fonts]\nused = []", '[fonts]\nused = ["inter"]'),
+                        encoding="utf-8")
+        ws.new_version()
+        self.assertEqual(ws.commit("projects", "[demo] A-v001").returncode, 0)
+        ws.logo("decision", "demo", "finalize-a-v001", "--title", "定稿")
+        fill_doc(next((self.p / "decisions").glob("*.md")))
+        ws.logo("release", "demo", "--from", "A-v001")
+        self.r1 = self.p / "releases" / "r1"
+        (self.r1 / "layouts" / "primary.svg").write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
+        md = self.r1 / "release.md"
+        text = md.read_text(encoding="utf-8")
+        for key, value in (("中文", "日日精进"), ("英文", "Better every day"), ("拼音", "无")):
+            text = "\n".join(f"- **{key}**：{value}" if line.startswith(f"- **{key}**：（") else line
+                             for line in text.splitlines()) + "\n"
+        md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
+        fill_doc(md)
+        fill_doc(self.r1 / "guide.md")
+
+    def commit(self, msg: str):
+        self.ws.logo("index")
+        return self.ws.commit("projects", msg)
+
+    def test_slogan_layout_flows_to_exports_and_readme(self):
+        ws = self.ws
+        (self.r1 / "layouts" / "slogan.svg").write_text(SLOGAN_SVG.format(text="Better every day"), encoding="utf-8")
+        self.assertNotIn("标语", ws.logo("check").stdout)  # 英文标语与转曲文字一致
+        r = self.commit("[demo] release r1")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("export", "demo", "svg")
+        dist = self.p / "dist" / "r1"
+        self.assertTrue((dist / "svg" / "demo-slogan-color.svg").exists())
+        guide = (dist / "guide.md").read_text(encoding="utf-8")
+        self.assertIn("## 附录：标语（自动生成）", guide)
+        self.assertIn("- 中文：日日精进", guide)
+        self.assertNotIn("- 拼音：", guide)  # 写“无”的项不列
+        ws.logo("latest", "demo")
+        self.assertTrue((self.p / "latest" / "demo-slogan-latest.svg").exists())
+        meta = ws.projects / "repository.toml"
+        old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
+        meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
+        ws.logo("index")
+        self.assertIn("- 标语：日日精进 · Better every day", (ws.projects / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("标语（当前发布 r1）：中文 日日精进 / 英文 Better every day", ws.logo("handoff", "brief", "demo").stdout)
+        out = ws.logo("release", "demo", "--from", "r1").stdout  # 新发布带上上一版的标语，提交前可改
+        self.assertIn("已创建发布：r2", out)
+        r2 = (self.p / "releases" / "r2" / "release.md").read_text(encoding="utf-8")
+        self.assertIn("- **中文**：日日精进", r2)
+        self.assertIn("- **拼音**：（", r2)  # 上一版写“无”的项保留提示，重新确认
+        self.assertTrue((self.p / "releases" / "r2" / "layouts" / "slogan.svg").exists())
+
+    def test_slogan_layout_must_match_registered_text(self):
+        ws = self.ws
+        slogan = self.r1 / "layouts" / "slogan.svg"
+        slogan.write_text(SLOGAN_SVG.format(text="Something else"), encoding="utf-8")
+        self.assertIn("对不上", ws.logo("check").stdout)
+        slogan.write_text(SLOGAN_SVG.format(text="日 日 精 进"), encoding="utf-8")  # 空格不影响比对
+        self.assertNotIn("对不上", ws.logo("check").stdout)
+        two_lines = '<!-- outline: font=x text="日日精进" --><!-- outline: font=x text="久久为功" -->'
+        self.assertEqual(logo.slogan_problems({"中文": "日日精进，久久为功"}, two_lines, "x"), [])  # 分行转曲没有标点
+        self.assertEqual(logo.slogan_problems({"拼音": "Rì rì jīng jìn"}, '<!-- outline: text="Ri4ri4jing1jin4" -->', "x"), [])
+        md = self.r1 / "release.md"
+        md.write_text(md.read_text(encoding="utf-8").replace("- **中文**：日日精进", "- **中文**：无")
+                      .replace("- **英文**：Better every day", "- **英文**：无"), encoding="utf-8")
+        r = self.commit("[demo] release r1")
+        self.assertNotEqual(r.returncode, 0)  # 新的标语组合版没有登记标语：提交被拦
+        self.assertIn("没有登记标语", "\n".join(ws.blocked(r)))
+
+
 class LatestTest(unittest.TestCase):
     """latest/：当前发布的固定地址副本，由 ./logo latest 生成，提交时必须与当前发布一致。"""
 
