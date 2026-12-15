@@ -24,6 +24,16 @@ def frame(text: str, t: float | None):
     return motions.parse_svg(motions.frame_svg(text, t))
 
 
+# 描边生长：长 80 的线段，pathLength=1 后虚线与偏移都按 0–1 写
+DRAW = svg(f'<path fill="none" stroke="{PRIMARY}" stroke-width="6" d="M10 50 H90" pathLength="1" stroke-dasharray="1 1">'
+           '<animate attributeName="stroke-dashoffset" values="1;0" dur="1s" fill="freeze"/></path>')
+# 遮罩逐笔露出已转曲的填充图形：遮罩里用纯白描边，画面上只有色板色
+REVEAL = svg('<defs><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">'
+             '<path d="M10 50 H90" fill="none" stroke="#FFFFFF" stroke-width="40" pathLength="1" stroke-dasharray="1 1">'
+             '<animate attributeName="stroke-dashoffset" values="1;0" dur="1s" fill="freeze"/></path></mask></defs>'
+             f'<g mask="url(#m)"><path fill="{PRIMARY}" d="M10 90 50 10 90 90Z"/></g>')
+
+
 class SmilSubsetTest(unittest.TestCase):
     """系统自己取样动画：只接受能准确取样的 SMIL 子集，静态画面与各时刻的取值按 SMIL 规则计算。"""
 
@@ -59,6 +69,41 @@ class SmilSubsetTest(unittest.TestCase):
         self.assertEqual(motions.start_jumps(waited), [])  # 从 0s 开始、用 keyTimes 等待：不闪
         self.assertEqual(motions.start_jumps(late.replace('values="0;1"', 'values="1;0.5;1"')), [])
 
+    def test_stroke_draw_on_resolves_path_length(self):
+        self.assertEqual(motions.smil_problems(DRAW), [])
+        el = lambda t: frame(DRAW, t)[0]  # noqa: E731
+        # resvg 不支持 pathLength：取样时按实际长度换算，与浏览器一致
+        self.assertEqual((el(0.5).get("stroke-dasharray"), el(0.5).get("stroke-dashoffset")), ("80 80", "40"))
+        self.assertIsNone(el(0.5).get("pathLength"))
+        self.assertEqual(el(1).get("stroke-dashoffset"), "0")  # 画完：偏移为 0，不能写成空值
+        self.assertEqual((el(None).get("stroke-dasharray"), el(None).get("stroke-dashoffset")), ("80 80", None))
+        styled = DRAW.replace(' stroke-dasharray="1 1"', ' style="stroke-dasharray: 1 1; opacity: 1"')
+        self.assertEqual((el(None).get("stroke-dasharray"), frame(styled, None)[0].get("style")), ("80 80", "opacity: 1"))
+        inherited = svg(f'<g stroke-dasharray="0.5 0.5"><path fill="none" stroke="{PRIMARY}" d="M0 0 H30 V40" '
+                        'pathLength="1"><animate attributeName="stroke-dashoffset" values="1;0" dur="1s"/></path></g>')
+        self.assertEqual(frame(inherited, None)[0][0].get("stroke-dasharray"), "35 35")  # 继承的虚线同样换算
+        dash = DRAW.replace('attributeName="stroke-dashoffset" values="1;0"',
+                            'attributeName="stroke-dasharray" values="0 1;1 0"')
+        self.assertEqual(frame(dash, 0)[0].get("stroke-dasharray"), "0 80")  # 虚线由 0 增长到全长
+        self.assertEqual(frame(dash, 0.25)[0].get("stroke-dasharray"), "20 60")
+        # 起点与元素本身的取值不同，又推迟开始：画面会闪
+        late = DRAW.replace('dur="1s"', 'dur="1s" begin="0.3s"')
+        self.assertIn("画面会闪一下", "\n".join(motions.start_jumps(late)))
+        self.assertEqual(motions.start_jumps(DRAW), [])
+
+    def test_mask_reveal_may_use_black_and_white_only_inside_mask(self):
+        self.assertEqual(motions.smil_problems(REVEAL, {PRIMARY}), [])
+        self.assertEqual(frame(REVEAL, 0.5)[0][0][0].get("stroke-dasharray"), "80 80")
+        leaks = {
+            "rect": REVEAL.replace("</defs>", '</defs><rect width="9" height="9" fill="#FFFFFF"/>'),
+            "style": REVEAL.replace("<defs>", "<defs><style>path { stroke: #000000 }</style>"),
+            "stop": REVEAL.replace("<defs>", '<defs><linearGradient id="g"><stop stop-color="#ffffff"/></linearGradient>'),
+        }
+        for tag, text in leaks.items():
+            with self.subTest(tag):
+                self.assertIn(f"<{tag}> 用了色板外的", "\n".join(motions.smil_problems(text, {PRIMARY})))
+        self.assertEqual(motions.smil_problems(leaks["rect"], {PRIMARY, "#FFFFFF"}), [])  # 白色本在色板里
+
     def test_rejects_what_cannot_be_sampled(self):
         cases = {
             "CSS 动画": svg('<style>@keyframes a { to { opacity: 0 } }</style><path d="M0 0h1v1z"/>'),
@@ -73,6 +118,12 @@ class SmilSubsetTest(unittest.TestCase):
             "没有动画": TRIANGLE.format(c=PRIMARY),
             "keySplines": FADE.replace('dur="1s"', 'dur="1s" calcMode="spline"'),
             "不能直接放在根元素下": svg('<animate attributeName="opacity" values="0;1" dur="1s"/>'),
+            "数字个数须相同": DRAW.replace('attributeName="stroke-dashoffset" values="1;0"',
+                                     'attributeName="stroke-dasharray" values="0 1;1 0 1"'),
+            "stroke-dashoffset 的值须为一个数字": DRAW.replace('values="1;0"', 'values="1 1;0"'),
+            "pathLength 只能用在": svg(f'<ellipse rx="9" ry="4" stroke="{PRIMARY}" pathLength="1" stroke-dasharray="1 1">'
+                                    '<animate attributeName="stroke-dashoffset" values="1;0" dur="1s"/></ellipse>'),
+            "pathLength 须为正数": DRAW.replace('pathLength="1"', 'pathLength="0"'),
         }
         for expect, text in cases.items():
             with self.subTest(expect):
@@ -174,6 +225,15 @@ class MotionWorkflowTest(unittest.TestCase):
         (vdir / "motion.svg").write_text(FADE.replace("<animate ", '<animate begin="click" '), encoding="utf-8")
         r = ws.logo("check", ok=False)
         self.assertIn("begin 不支持事件", r.stdout + r.stderr)
+        # 遮罩里的纯白不算色板外颜色，画面上的纯白要报错
+        (vdir / "motion.svg").write_text(REVEAL, encoding="utf-8")
+        self.assertNotIn("✗", ws.logo("check").stdout)
+        out = ws.logo("motion", "preview", "demo", "001").stdout
+        self.assertIn("关键帧：", out)
+        (vdir / "motion.svg").write_text(REVEAL.replace("</defs>", '</defs><rect width="9" height="9" fill="#FFFFFF"/>'),
+                                         encoding="utf-8")
+        r = ws.logo("check", ok=False)
+        self.assertIn("纯黑白只能直接写在 <mask> 遮罩里的元素上", r.stdout + r.stderr)
         layout = self.p / "releases" / "r1" / "layouts" / "icon.svg"
         layout.write_text(FADE, encoding="utf-8")  # 发布版式是静态标志，不能藏动画
         r = ws.logo("check", ok=False)
