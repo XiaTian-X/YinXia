@@ -33,7 +33,8 @@ UNSUPPORTED_TAGS = {
     "discard": "不支持 <discard>",
     "mpath": "不支持沿路径运动",
 }
-ANIMATE_ATTRS = ("opacity", "fill-opacity", "stroke-opacity", "d")
+ANIMATE_ATTRS = ("opacity", "fill-opacity", "stroke-opacity", "d", "stroke-dashoffset", "stroke-dasharray")
+MASK_COLORS = {"#000000", "#FFFFFF"}  # 遮罩按亮度起作用：<mask> 内可用纯黑白，不进画面
 TRANSFORM_TYPES = {"translate": (0.0, 0.0), "scale": (1.0, None), "rotate": (0.0, 0.0, 0.0)}  # 补齐省略的分量
 CALC_MODES = ("linear", "spline", "discrete")
 ALLOWED_ATTRS = {"attributeName", "attributeType", "type", "values", "from", "to", "keyTimes", "keySplines",
@@ -45,13 +46,16 @@ NUM_RE = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
 PATH_TOKEN_RE = re.compile(r"[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
 EPS = 1e-9
 SMIL_RULES = (
-    "只用 <animate>（attributeName 为 opacity / fill-opacity / stroke-opacity，或形状变形 d）"
+    "只用 <animate>（attributeName 为 opacity / fill-opacity / stroke-opacity、形状变形 d，"
+    "或描边生长 stroke-dasharray / stroke-dashoffset）"
     "与 <animateTransform>（type 为 translate / scale / rotate）；动画元素放在要动的元素内部，不用 href 指向别处",
     "用 values（或 from + to）、keyTimes、calcMode（linear / spline / discrete）与 keySplines 控制节奏；"
     "dur 必填，begin 只写时间偏移（如 0.3s），repeatCount 写次数或 indefinite，结束后保持写 fill=\"freeze\"",
     "不用 CSS 动画（@keyframes / animation / transition）、<set>、<animateMotion>、颜色动画与脚本；"
     "形状变形的各个 d 须命令相同、数字个数相同",
     "元素本身的属性写成完整标志的样子（如 opacity 不写或为 1），动画从 values 的第一个值开始：不播放动画的环境显示的就是完整标志",
+    "描边生长：线条路径直接动 stroke-dashoffset；已转曲的填充文字放在 <mask> 里，用沿笔顺的描边路径做遮罩逐笔露出，"
+    "遮罩内可用纯黑白（不进画面），画面上的颜色仍只用色板；路径写 pathLength=\"1\" 便于用 0–1 表示长度",
     "要错开出场时，不用 begin 推迟（开始前会先显示完整元素再跳变），而是都从 0s 开始，用 keyTimes 留出等待段，"
     "如 values=\"0;0;1\" keyTimes=\"0;0.3;1\"",
 )
@@ -119,6 +123,16 @@ def parse_values(a: Anim, raw: list[str], where: str, problems: list[str]) -> No
                 return
             full = nums + [nums[0] if d is None else d for d in pad[len(nums):]]
             a.values.append(full)
+        elif a.attr == "stroke-dasharray":
+            if not nums or any(x < 0 for x in nums):
+                problems.append(f"{where}: stroke-dasharray 的值须为一个或多个非负数字，收到 “{item}”")
+                return
+            a.values.append(nums)
+        elif a.attr == "stroke-dashoffset":
+            if len(nums) != 1:
+                problems.append(f"{where}: stroke-dashoffset 的值须为一个数字，收到 “{item}”")
+                return
+            a.values.append(nums)
         else:
             if len(nums) != 1 or not 0 <= nums[0] <= 1:
                 problems.append(f"{where}: {a.attr} 的值须为 0–1 之间的一个数字，收到 “{item}”")
@@ -126,6 +140,8 @@ def parse_values(a: Anim, raw: list[str], where: str, problems: list[str]) -> No
             a.values.append(nums)
     if a.attr == "d" and len({v[0] for v in a.values}) > 1:
         problems.append(f"{where}: 形状变形的各个 d 命令或数字个数不一致，无法逐点插值")
+    if a.attr == "stroke-dasharray" and len({len(v) for v in a.values}) > 1:
+        problems.append(f"{where}: stroke-dasharray 的各个值数字个数须相同，才能逐个插值")
 
 
 def parse_animations(root: ET.Element) -> tuple[list[Anim], list[str]]:
@@ -267,11 +283,15 @@ def start_jumps(text: str) -> list[str]:
             ident = IDENTITY[a.ttype]
             moved = any(abs(x - y) > 1e-6 for x, y in zip(first, ident))
             jump = moved if a.additive == "sum" else (moved or bool(a.parent.get("transform")))
+        elif a.attr == "stroke-dasharray":
+            base = [float(x) for x in NUM_RE.findall(a.parent.get(a.attr, ""))]
+            jump = len(base) != len(first) or any(abs(x - y) > 1e-6 for x, y in zip(base, first))
         else:
+            default = "0" if a.attr == "stroke-dashoffset" else "1"
             try:
-                base = float(a.parent.get(a.attr, "1"))
+                base = float(a.parent.get(a.attr, default))
             except ValueError:
-                base = 1.0
+                base = float(default)
             jump = abs(base - first[0]) > 1e-6
         if jump:
             out.append(f"{describe(a)} 从 {a.begin:g}s 开始：之前显示元素本身的样子，开始时跳到第一个值，画面会闪一下；"
@@ -293,13 +313,38 @@ def motion_config() -> dict:
             "preview_frames": int(cfg.get("preview_frames", 8))}
 
 
-def smil_problems(text: str) -> list[str]:
-    """动态母版是否只用了系统能取样的 SMIL 子集、时长是否在上限内。"""
+def mask_color_problems(root: ET.Element, palette: set[str]) -> list[str]:
+    """纯黑白不在色板时只能用在 <mask> 里（遮罩按亮度起作用，不进画面），画面上的颜色仍须来自色板。"""
+    extra = MASK_COLORS - {c.upper() for c in palette}
+    out: list[str] = []
+
+    def walk(el: ET.Element, in_mask: bool) -> None:
+        tag = local(el.tag)
+        in_mask = in_mask or tag == "mask"
+        if not in_mask:
+            values = [v for k, v in el.attrib.items() if k.split("}")[-1] in logo.COLOR_ATTRS]
+            values += [v for _, v in logo.STYLE_COLOR_RE.findall(el.get("style", ""))]
+            if tag == "style":
+                values += [v for _, v in logo.STYLE_COLOR_RE.findall(el.text or "")]
+            for v in values:
+                if v.strip().upper() in extra:
+                    out.append(f"<{tag}> 用了色板外的 {v.strip().upper()}：纯黑白只能直接写在 <mask> 遮罩里的元素上")
+        for child in el:
+            walk(child, in_mask)
+    walk(root, False)
+    return list(dict.fromkeys(out))
+
+
+def smil_problems(text: str, palette: set[str] | None = None) -> list[str]:
+    """动态母版是否只用了系统能取样的 SMIL 子集、时长是否在上限内；给 palette 时另查遮罩外的纯黑白。"""
     try:
         root = parse_svg(text)
     except ET.ParseError:
         return []  # XML 错误由 check_svg 报告
     anims, problems = parse_animations(root)
+    problems += path_length_problems(root)
+    if palette is not None:
+        problems += mask_color_problems(root, palette)
     if not anims and not problems:
         problems.append("没有动画：动态标志至少需要一个 <animate> 或 <animateTransform>")
     end, _ = timeline(anims)
@@ -368,6 +413,8 @@ def format_value(a: Anim, v) -> str:
         return " ".join(tok if tok else num(next(it)) for tok in shape)
     if a.kind == "transform":
         return f"{a.ttype}({' '.join(num(x) for x in v)})"
+    if a.attr == "stroke-dasharray":
+        return " ".join(num(x) for x in v)
     return num(v[0])
 
 
@@ -388,10 +435,100 @@ def remove_anims(root: ET.Element, anims: list[Anim]) -> None:
             a.parent.remove(a.el)
 
 
+DASH_PROPS = ("stroke-dasharray", "stroke-dashoffset")
+
+
+def shape_length(el: ET.Element) -> float | None:
+    """图形的实际长度（用户坐标）；不支持的图形返回 None。"""
+    tag = local(el.tag)
+
+    def f(name: str, default: float = 0.0) -> float:
+        try:
+            return float(el.get(name, default))
+        except ValueError:
+            return float("nan")
+
+    if tag == "path":
+        from fontTools.pens.perimeterPen import PerimeterPen
+        from fontTools.svgLib.path import parse_path
+        pen = PerimeterPen()
+        try:
+            parse_path(el.get("d", ""), pen)
+        except Exception:
+            return None
+        return pen.value
+    if tag == "line":
+        return math.hypot(f("x2") - f("x1"), f("y2") - f("y1"))
+    if tag in ("polyline", "polygon"):
+        nums = [float(x) for x in NUM_RE.findall(el.get("points", ""))]
+        pts = list(zip(nums[0::2], nums[1::2]))
+        if tag == "polygon" and pts:
+            pts.append(pts[0])
+        return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+    if tag == "circle":
+        return 2 * math.pi * f("r")
+    if tag == "rect" and not el.get("rx") and not el.get("ry"):
+        return 2 * (f("width") + f("height"))
+    return None
+
+
+def path_length_problems(root: ET.Element) -> list[str]:
+    out: list[str] = []
+    for el in root.iter():
+        if el.get("pathLength") is None:
+            continue
+        where = f"<{local(el.tag)}{' id=' + repr(el.get('id')) if el.get('id') else ''}>"
+        try:
+            declared = float(el.get("pathLength", ""))
+        except ValueError:
+            declared = 0.0
+        length = shape_length(el)
+        if not declared > 0:
+            out.append(f"{where}: pathLength 须为正数")
+        elif length is None or not length > 0:
+            out.append(f"{where}: pathLength 只能用在 path / line / polyline / polygon / circle / 无圆角 rect 上，且图形长度须大于 0")
+    return out
+
+
+def short_num(x: float) -> str:
+    s = f"{x:.4f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
+def resolve_path_lengths(root: ET.Element) -> None:
+    """resvg 不支持 pathLength：按“实际长度 ÷ pathLength”换算描边虚线与偏移，再去掉 pathLength，与浏览器效果一致。"""
+
+    def own(el: ET.Element, prop: str) -> str | None:
+        for decl in (el.get("style") or "").split(";"):
+            if ":" in decl and decl.split(":")[0].strip() == prop:
+                return decl.split(":", 1)[1].strip()
+        return el.get(prop)
+
+    def walk(el: ET.Element, inherited: dict[str, str]) -> None:
+        current = dict(inherited)
+        for prop in DASH_PROPS:
+            if (v := own(el, prop)) is not None:
+                current[prop] = v
+        if el.get("pathLength") is not None:
+            length, declared = shape_length(el), float(el.get("pathLength"))
+            k = length / declared
+            for prop in DASH_PROPS:
+                v = current.get(prop)
+                if v is None or v.strip() in ("none", "inherit"):
+                    continue
+                strip_style(el, prop)
+                el.set(prop, " ".join(short_num(float(x) * k) for x in NUM_RE.findall(v)))
+            del el.attrib["pathLength"]
+        for child in el:
+            walk(child, current)
+    walk(root, {})
+
+
 def frame_svg(text: str, t: float | None) -> str:
     """时刻 t 的静态 SVG；t 为 None 时去掉全部动画，即不播放动画的环境显示的“静态画面”。"""
     root = parse_svg(text)
     anims, problems = parse_animations(root)
+    problems += path_length_problems(root)
     if problems:
         raise logo.LogoError("动画不在支持的 SMIL 子集内：\n  " + "\n  ".join(problems))
     if t is not None:
@@ -415,6 +552,7 @@ def frame_svg(text: str, t: float | None) -> str:
             base = [] if el in replaced or not el.get("transform") else [el.get("transform")]
             el.set("transform", " ".join(base + vals))
     remove_anims(root, anims)
+    resolve_path_lengths(root)
     return ET.tostring(root, encoding="unicode") + "\n"
 
 
@@ -581,7 +719,13 @@ def series_note(p: "logo.Project") -> list[str]:
 
 
 def motion_palette(p: "logo.Project") -> set[str]:
+    """画面上允许的颜色：项目色板。"""
     return set(p.palette.values())
+
+
+def svg_palette(p: "logo.Project") -> set[str]:
+    """交给 check_svg 的颜色：色板与纯黑白；黑白的位置另由 mask_color_problems 限制。"""
+    return motion_palette(p) | MASK_COLORS
 
 
 # ---------------------------------------------------------------------------
@@ -623,8 +767,8 @@ def validate_selected(p: "logo.Project", targets: list[str]) -> None:
     errors: list[str] = []
     for _, vdir in selected_motions(p):
         svg = vdir / "motion.svg"
-        logo.check_svg(svg, motion_palette(p), errors, [], animated=True)
-        errors += [f"{logo.rel(svg)}: {m}" for m in smil_problems(logo.read_utf8(svg))]
+        logo.check_svg(svg, svg_palette(p), errors, [], animated=True)
+        errors += [f"{logo.rel(svg)}: {m}" for m in smil_problems(logo.read_utf8(svg), motion_palette(p))]
     if errors:
         raise logo.LogoError("选定的动态标志未通过检查：\n  " + "\n  ".join(dict.fromkeys(errors)))
 
@@ -686,14 +830,14 @@ def check_motions(p: "logo.Project", errors: list[str], warnings: list[str], sta
                     errors.append(f"{logo.rel(vdir)}: 缺少 {need}" + ("（未暂存）" if staged else ""))
             svg = vdir / "motion.svg"
             if logo.present(svg, staged):
-                logo.check_svg(svg, palette, errors, warnings, staged, animated=True)
+                logo.check_svg(svg, svg_palette(p), errors, warnings, staged, animated=True)
                 data = logo.staged_bytes(svg) if staged else svg.read_bytes()
                 try:
                     text = logo.decode_utf8(data or b"", svg)
                 except logo.LogoError as e:
                     errors.append(str(e))
                     continue
-                errors.extend(f"{logo.rel(svg)}: {m}" for m in smil_problems(text))
+                errors.extend(f"{logo.rel(svg)}: {m}" for m in smil_problems(text, palette))
                 if not staged:
                     warnings.extend(f"{logo.rel(svg)}: {m}" for m in start_jumps(text))
         sel = st.get("selected", "")
@@ -902,7 +1046,8 @@ def cmd_preview(a) -> None:
     svg = vdir / "motion.svg"
     text = logo.read_utf8(svg)
     errors: list[str] = []
-    logo.check_svg(svg, motion_palette(p), errors, [], animated=True)
+    logo.check_svg(svg, svg_palette(p), errors, [], animated=True)
+    errors += smil_problems(text, motion_palette(p))
     if errors:
         raise logo.LogoError("母版未通过检查：\n  " + "\n  ".join(errors))
     base = logo.CACHE / p.slug / "motions" / f"{mdir.name}-{vdir.name}"
@@ -949,7 +1094,7 @@ def cmd_select(a) -> None:
     vdir = version_dir(mdir, a.version)
     if not (vdir / "motion.svg").exists():
         raise logo.LogoError(f"{logo.rel(vdir)} 缺少 motion.svg")
-    if (problems := smil_problems(logo.read_utf8(vdir / "motion.svg"))):
+    if (problems := smil_problems(logo.read_utf8(vdir / "motion.svg"), motion_palette(p))):
         raise logo.LogoError("母版不在支持的 SMIL 子集内：\n  " + "\n  ".join(problems))
     hits = sorted((p.dir / "decisions").glob(f"{a.decision}-*.md")) if re.fullmatch(r"\d{3}", a.decision) else []
     if len(hits) != 1:

@@ -437,7 +437,7 @@ git -C projects diff --cached --no-ext-diff --no-textconv
 | 封面与家族封面 | `./logo cover platforms` 查看 [平台规格](config/cover-platforms.toml)；先立项与登记素材，再设计、预览、导出。Logo 只能引用发布版并移动缩放。详见 [封面工作流](.agents/skills/cover-workflow/SKILL.md) |
 | 母品牌与封面同步 | 子品牌跟进会更新依据的母品牌发布，并可改动色板。先与用户确认再用 `./logo series sync`。封面同步会改写各画幅（含预备稿）的 Logo 和封面配置，用 `./logo cover sync-logo` 后重新预览 |
 | 应用图标与头像 | `./logo icon`；App 图标、网站图标、社交头像从标志派生、单独设计迭代，记录依据的标志发布，选定须引用决策，标志改版后记录是否跟进。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.5 节 |
-| 动态标志 | `./logo motion`；开场或循环动画由标志派生、单独设计迭代，`motion.md` 记录动效含义。母版只用 `./logo motion rules` 列出的 SMIL 子集，预览输出关键帧与 GIF，选定须引用决策，标志改版后记录是否跟进。系列在 `series.md` 的“动效语言”约定共同的动作与节奏，可用 `./logo series compare … --with <项目>=motion:001` 逐帧对比。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.6 节 |
+| 动态标志 | `./logo motion`；开场或循环动画由标志派生、单独设计迭代，`motion.md` 记录动效含义。母版只用 `./logo motion rules` 列出的 SMIL 子集（淡入、位移缩放旋转、形变、描边生长与遮罩逐笔露出），预览输出关键帧与 GIF，选定须引用决策，标志改版后记录是否跟进。系列在 `series.md` 的“动效语言”约定共同的动作与节奏，可用 `./logo series compare … --with <项目>=motion:001` 逐帧对比。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.6 节 |
 | 单张渲染 | 会覆盖 `dist/render/<发布号>/` 中的同名文件。示例 `./logo render demo primary --mode mono --size 800` |
 
 查看完整参数：
