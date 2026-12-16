@@ -55,6 +55,11 @@ SLOGAN_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
               f'<path fill="{PRIMARY}" d="M10 90 50 10 90 90Z"/><path fill="{PRIMARY}" d="M110 40h80v20h-80z"/></svg>\n')
 
 
+TAGLINE_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 40">'
+               '<!-- outline: font=inter size=10 text="{text}" -->'
+               f'<path fill="{PRIMARY}" d="M10 10h180v20h-180z"/></svg>\n')
+
+
 @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
 class SloganTest(unittest.TestCase):
     """标语随发布冻结：release.md 登记，slogan.svg 组合版须与之一致，指南、首页与交接说明书带上标语。"""
@@ -131,6 +136,46 @@ class SloganTest(unittest.TestCase):
         r = self.commit("[demo] release r1")
         self.assertNotEqual(r.returncode, 0)  # 新的标语组合版没有登记标语：提交被拦
         self.assertIn("没有登记标语", "\n".join(ws.blocked(r)))
+
+
+    def test_tagline_and_lockup_on_readme_and_reference_snippet(self):
+        ws = self.ws
+        layouts = self.r1 / "layouts"
+        tagline = layouts / "tagline.svg"
+        tagline.write_text(TAGLINE_SVG.format(text="Demo 日日精进"), encoding="utf-8")
+        self.assertIn("另有“demo”", ws.logo("check").stdout)  # 仅标语版式不放品牌名
+        tagline.write_text(TAGLINE_SVG.format(text="日日精进"), encoding="utf-8")
+        (layouts / "slogan.svg").write_text(SLOGAN_SVG.format(text="日日精进"), encoding="utf-8")
+        self.assertNotIn("标语", ws.logo("check").stdout)
+        out = ws.logo("latest", "demo").stdout
+        self.assertTrue((self.p / "latest" / "demo-tagline-latest.svg").exists())
+        # 引用片段：居中主版（深色模式换反白版），其下是仅标语版式；没有 GitHub 远程时用相对路径
+        self.assertIn("没有 GitHub 远程", out)
+        self.assertIn('<source media="(prefers-color-scheme: dark)" srcset="demo/latest/demo-primary-reversed-latest.svg">',
+                      out)
+        self.assertIn('<img src="demo/latest/demo-tagline-latest.svg" alt="日日精进" height="40">', out)
+        ws.git("projects", "remote", "add", "origin", "git@github.com:acme/demo-logo.git")
+        branch = ws.git("projects", "symbolic-ref", "--short", "HEAD").stdout.strip()
+        out = ws.logo("latest", "demo").stdout
+        self.assertIn(f'src="https://raw.githubusercontent.com/acme/demo-logo/{branch}/demo/latest/demo-primary-latest.svg"',
+                      out)
+        tagline.unlink()  # 没有仅标语版式时，片段用登记的标语文字
+        self.assertIn('<p align="center">日日精进<br>Better every day</p>', ws.logo("latest", "demo").stdout)
+        tagline.write_text(TAGLINE_SVG.format(text="日日精进"), encoding="utf-8")
+        ws.logo("latest", "demo")
+
+        meta = ws.projects / "repository.toml"
+        old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
+        meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
+        r = self.commit("[demo] release r1")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        hero = '<a href="demo/latest/demo-primary-latest.svg"><img src="demo/latest/demo-primary-latest.svg"'
+        line = '<a href="demo/latest/demo-tagline-latest.svg"><img src="demo/latest/demo-tagline-latest.svg" alt="日日精进" height="48"></a>'
+        self.assertLess(readme.index(hero), readme.index(line))  # 标语图紧跟头图
+        self.assertLess(readme.index(line), readme.index("- 标语：日日精进"))
+        self.assertIn("- 标语组合版：[标志与标语](demo/latest/demo-slogan-latest.svg)", readme)
+        self.assertIn('<img src="demo/latest/demo-slogan-latest.svg" alt="Demo 日日精进" height="120">', readme)
 
 
 class LatestTest(unittest.TestCase):

@@ -76,6 +76,18 @@ def _inputs(board_only: bool) -> dict[str, str | None]:
                 if not svg.is_file():
                     raise logo.LogoError(f"选定图标缺失：{logo.rel(svg)}")
                 files.append(svg)
+            import motions
+            for mdir in motions.project_motions(p):  # 选定的动态标志在首页播放，也可用作头图
+                files.append(mdir / "motion.toml")
+                selected = motions.motion_cfg(mdir)["state"].get("selected", "")
+                if selected == "":
+                    continue
+                if not isinstance(selected, str) or not motions.VERSION_RE.fullmatch(selected):
+                    raise logo.LogoError(f"{logo.rel(mdir)} 的选定版本无效")
+                svg = mdir / selected / "motion.svg"
+                if not svg.is_file():
+                    raise logo.LogoError(f"选定的动态标志缺失：{logo.rel(svg)}")
+                files.append(svg)
     for f in files:
         result[f.relative_to(repo).as_posix()] = _digest(_read(f))
     return result

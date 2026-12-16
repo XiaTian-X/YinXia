@@ -215,11 +215,13 @@ RELEASE_LAYOUT_CHECKLIST = "\n".join((
     "- [ ] `icon.svg`（可选：纯图形版，用于小尺寸与图标类目标；缺省时用 primary）",
     "- [ ] `horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（可选：带文字的组合版）",
     "- [ ] `slogan.svg`（可选：标志与标语的组合版，标语须在下方“标语”一节登记）",
+    "- [ ] `tagline.svg`（可选：只有标语、不含标志的排版，用登记的字体转曲，标语须在下方“标语”一节登记）",
     "- App 图标、网站图标与头像不放在发布里：用 ./logo icon 单独设计（没有时导出按标志自动排版）",
 ))
 
 # Logo 资产：标志版式（svg 目标与单色结构检查的对象）与按需生成的目标
-LOGO_LAYOUTS = ("primary", "icon", "horizontal", "wordmark-cn", "wordmark-en", "wordmark-pinyin", "slogan")
+LOGO_LAYOUTS = ("primary", "icon", "horizontal", "wordmark-cn", "wordmark-en", "wordmark-pinyin", "slogan", "tagline")
+SLOGAN_LAYOUTS = {"slogan": "标语组合版", "tagline": "仅标语版式"}  # 须与 release.md 登记的标语一致
 MANUAL_LAYOUTS = ("app-icon", "avatar")  # 旧发布中的手工覆盖：已冻结的照常使用，新发布改用 ./logo icon
 LAYOUT_NAMES_HINT = "可用：" + "、".join(LOGO_LAYOUTS) + " 及 <标志版式>.<配色>.svg"
 TARGET_NAMES = ("svg", "favicon", "ios", "android", "avatar", "motion")
@@ -1862,6 +1864,52 @@ def cmd_latest(a) -> None:
     print(f"latest/ 已对齐 {rid}（← {root_version}）：共 {len(files)} 个文件，更新 {len(changed)} 个"
           + (f"，删除 {', '.join(removed)}" if removed else "") + f" → {rel(d)}")
     print("请与发布一起提交；外部可引用 " + f"{p.slug}/latest/{latest_name(p.slug, 'primary', 'color')}")
+    base, note = latest_url_base()
+    print(f"\n在其他项目的 README 中引用（复制即用；{note}）：\n```html")
+    print("\n".join(latest_snippet(p, p.release_dir(rid), set(files), base)))
+    print("```")
+
+
+GITHUB_ORIGIN_RE = re.compile(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                              r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+
+
+def latest_url_base() -> tuple[str, str]:
+    """引用片段的地址前缀：设计仓库是 GitHub 远程时用当前分支的 raw 地址，否则用仓库内相对路径。"""
+    origin = git("remote", "get-url", "origin", check=False, repo="projects")
+    branch = git("symbolic-ref", "--short", "HEAD", check=False, repo="projects")
+    m = GITHUB_ORIGIN_RE.match(origin.stdout.decode().strip()) if origin.returncode == 0 else None
+    if m and branch.returncode == 0:
+        name = branch.stdout.decode().strip()
+        return (f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{name}/",
+                f"地址指向 {m.group(1)}/{m.group(2)} 的 {name} 分支，推送 latest/ 后生效")
+    return "", "设计仓库没有 GitHub 远程或不在分支上，片段用仓库内相对路径，引用前换成读者能访问的地址"
+
+
+def latest_snippet(p: Project, rdir: Path, files: set[str], base: str) -> list[str]:
+    """“标志 + 标语”的 HTML 片段：居中的主版（有反白版时深色模式自动切换），其下是仅标语版式，
+    没有时用登记的标语文字；没有标语时只有标志。"""
+    try:
+        cfg = readme_config() or {}
+    except LogoError:
+        cfg = {}
+    names = cfg.get("names", {}) if isinstance(cfg.get("names", {}), dict) else {}
+    name = readme_label(p.cfg.get("project", {}).get("name", p.slug), str(names.get(p.slug, "")))
+    slogan = read_release_slogan(rdir)
+
+    def picture(layout: str, alt: str, height: int) -> list[str]:
+        url = lambda mode: f"{base}{p.slug}/latest/{latest_name(p.slug, layout, mode)}"  # noqa: E731
+        img = f'<img src="{url("color")}" alt="{html.escape(alt)}" height="{height}">'
+        if latest_name(p.slug, layout, "reversed") not in files:
+            return [f"  {img}"]
+        return ["  <picture>", f'    <source media="(prefers-color-scheme: dark)" srcset="{url("reversed")}">',
+                f"    {img}", "  </picture>"]
+    out = ['<p align="center">', *picture("primary", name, 120), "</p>"]
+    if latest_name(p.slug, "tagline", "color") in files:
+        out += ['<p align="center">', *picture("tagline", next(iter(slogan.values()), "标语"), 40), "</p>"]
+    elif slogan:
+        out += ['<p align="center">' + "<br>".join(html.escape(v) for v in slogan.values()) + "</p>"]
+    return out
 
 
 def cmd_render(a) -> None:
@@ -1921,15 +1969,23 @@ def slogan_key(text: str) -> str:
     return "".join(c for c in text if unicodedata.category(c)[0] not in "MPZC" and not c.isdigit()).casefold()
 
 
-def slogan_problems(slogan: dict[str, str], svg_text: str, where: str) -> list[str]:
-    """组合版式 slogan.svg 与登记标语的一致性：没有登记，或转曲文字里找不到任何一种登记的标语。"""
+def slogan_problems(slogan: dict[str, str], svg_text: str, where: str, layout: str = "slogan") -> list[str]:
+    """标语版式与登记标语的一致性：没有登记，或转曲文字里找不到任何一种登记的标语；
+    仅标语版式 tagline.svg 还不能有登记标语以外的文字（标志与品牌名请用 slogan.svg）。"""
+    kind = SLOGAN_LAYOUTS[layout]
     if not slogan:
-        return [f"{where}: 有标语组合版，但 release.md 的“标语”一节没有登记标语"]
+        return [f"{where}: 有{kind}，但 release.md 的“标语”一节没有登记标语"]
     outlined = slogan_key("".join(OUTLINE_TEXT_RE.findall(svg_text)))
     if not outlined:
         return [f"{where}: 没有转曲记录，无法核对标语；文字请用 ./logo outline 转曲"]
     if not any(slogan_key(v) in outlined for v in slogan.values()):
         return [f"{where}: 转曲的文字与登记的标语（{' / '.join(slogan.values())}）对不上"]
+    if layout == "tagline":
+        rest = outlined
+        for key in sorted({slogan_key(v) for v in slogan.values()}, key=len, reverse=True):
+            rest = rest.replace(key, "")
+        if rest:
+            return [f"{where}: 仅标语版式只放登记的标语，转曲文字中另有“{rest}”；标志或品牌名请放在 slogan.svg"]
     return []
 
 
@@ -2231,12 +2287,15 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
                     errors.append(f"{rel(f)}: 覆盖文件没有对应的基础版式 {base}.svg")
                 if mode == "color" or mode not in modes:
                     errors.append(f"{rel(f)}: 覆盖文件的配色 {mode} 不在 [color_modes] modes 中（color 不可覆盖）")
-        if present(ldir / "slogan.svg"):
+        for layout in SLOGAN_LAYOUTS:
+            svg = ldir / f"{layout}.svg"
+            if not present(svg):
+                continue
             read = (lambda f: decode_utf8(staged_bytes(f) or b"", f)) if staged else \
                 (lambda f: read_utf8(f) if f.exists() else "")
-            new = (ldir / "slogan.svg").relative_to(PROJECTS).as_posix() not in committed
-            for msg in slogan_problems(read_release_slogan(rd, read), read(ldir / "slogan.svg"), rel(ldir / "slogan.svg")):
-                (errors if staged and new else warnings).append(msg)  # 新组合版提交时必须与登记的标语一致
+            new = svg.relative_to(PROJECTS).as_posix() not in committed
+            for msg in slogan_problems(read_release_slogan(rd, read), read(svg), rel(svg), layout):
+                (errors if staged and new else warnings).append(msg)  # 新标语版式提交时必须与登记的标语一致
         hint = f"不是系统认识的版式（{LAYOUT_NAMES_HINT}），生成时会被忽略"
         if unknown["frozen"] and rd.name == cur_rel:  # 已冻结无法删除；只对当前发布提醒
             warnings.append(f"{rel(ldir)}: {', '.join(unknown['frozen'])} {hint}；"
@@ -3083,9 +3142,61 @@ def readme_icons(p: Project, exists) -> tuple[list[str], list[str]]:
     return [], ["| " + " | ".join(heads) + " |", "|" + " :---: |" * len(heads), "| " + " | ".join(imgs) + " |"]
 
 
-def readme_motions(p: Project, exists) -> tuple[list[str], list[str]]:
+def motion_src(p: Project, mdir: Path, vdir: Path, exists) -> str:
+    """首页引用动态标志的地址：latest/ 固定地址，没有时用版本文件。"""
+    latest = p.dir / "latest" / latest_name(p.slug, f"motion-{mdir.name}", "color")
+    return (latest if exists(latest) else vdir / "motion.svg").relative_to(PROJECTS).as_posix()
+
+
+def readme_hero(cfg: dict, slugs: set[str]) -> dict[str, str]:
+    """[readme.hero]：按项目短名指定头图改用哪个选定的动态标志（motion:NNN），未指定的仍用静态主版。"""
+    table = cfg.get("hero", {})
+    if not isinstance(table, dict):
+        raise LogoError("repository.toml [readme.hero] 需要以项目短名为键的表")
+    out = {}
+    for slug, value in table.items():
+        field = f"repository.toml [readme.hero] {slug}"
+        if slug not in slugs:
+            raise LogoError(f"{field} 不是本仓库的项目短名")
+        m = re.fullmatch(r"motion:(\d{3})", value) if isinstance(value, str) else None
+        if not m:
+            raise LogoError(f"{field} 须写成 \"motion:<编号>\"，如 \"motion:001\"")
+        out[slug] = m.group(1)
+    return out
+
+
+def hero_motion(p: Project, number: str, exists) -> tuple[Path, Path]:
+    import motions  # 延迟导入：motions.py 依赖本模块
+    for mdir, vdir in motions.selected_motions(p, exists):
+        if mdir.name[:3] == number:
+            return mdir, vdir
+    raise LogoError(f"repository.toml [readme.hero] {p.slug} 指定的动态标志 motion:{number} 不存在或尚未选定"
+                    f"（{cli_prefix()} motion list {p.slug} 查看）")
+
+
+def readme_hero_warnings() -> list[str]:
+    """[readme.hero] 指定的动态标志，其静态画面与当前主版不一致时提醒（渲染比对，只在工作区检查时运行）。"""
+    cfg = readme_config()
+    if cfg is None:
+        return []
+    import motions  # 延迟导入：motions.py 依赖本模块
+    out = []
+    projects = {p.slug: p for p in all_projects()}
+    for slug, number in readme_hero(cfg, set(projects)).items():
+        p = projects[slug]
+        rid = p.cfg.get("state", {}).get("current_release")
+        if not rid:
+            continue
+        _, vdir = hero_motion(p, number, lambda f: f.exists())
+        if (w := motions.hero_warning(p, vdir, p.release_dir(rid) / "layouts")):
+            out.append(w)
+    return out
+
+
+def readme_motions(p: Project, exists, hero: Path | None = None) -> tuple[list[str], list[str]]:
     """首页播放的选定动态标志：品牌信息里列出名称（链接到 latest/ 固定地址，没有时链接版本文件），
-    列表下方放动画本身（GitHub 以图片引用 SVG 时会播放 SMIL 动画）。没有选定的动态标志时都为空。"""
+    列表下方放动画本身（GitHub 以图片引用 SVG 时会播放 SMIL 动画）；已用作头图的不在下方重复。
+    没有选定的动态标志时都为空。"""
     import motions  # 延迟导入：motions.py 依赖本模块
     shown = []
     for mdir, vdir in motions.selected_motions(p, exists):
@@ -3093,14 +3204,30 @@ def readme_motions(p: Project, exists) -> tuple[list[str], list[str]]:
             title = motions.motion_cfg(mdir)["motion"].get("title", mdir.name)
         except LogoError:
             continue
-        latest = p.dir / "latest" / latest_name(p.slug, f"motion-{mdir.name}", "color")
-        src = (latest if exists(latest) else vdir / "motion.svg").relative_to(PROJECTS).as_posix()
+        src = motion_src(p, mdir, vdir, exists)
         name = readme_plain_text(title, f"{rel(mdir)} 名称")
-        shown.append((f"[{markdown_text(name)}]({src})", src, html.escape(name)))
+        shown.append((f"[{markdown_text(name)}]({src})" + ("（头图）" if mdir == hero else ""), src,
+                      html.escape(name), mdir == hero))
     if not shown:
         return [], []
-    return (["- 动态标志：" + "、".join(label_ for label_, _, _ in shown)],
-            [" ".join(f'<a href="{src}"><img src="{src}" alt="{alt}" height="120"></a>' for _, src, alt in shown)])
+    below = [f'<a href="{src}"><img src="{src}" alt="{alt}" height="120"></a>' for _, src, alt, top in shown if not top]
+    return (["- 动态标志：" + "、".join(item[0] for item in shown)], [" ".join(below)] if below else [])
+
+
+def readme_label(name: str, extra: str, suffix: str = "") -> str:
+    """首页显示名：原名后追加 [readme.names] / [readme.series] 的补充文字；与原名相同（NFC 比较）时不重复。"""
+    name, extra = display_line(name), extra.strip()
+    if extra and unicodedata.normalize("NFC", name) != unicodedata.normalize("NFC", extra):
+        return f"{name} {extra}"
+    return name + suffix
+
+
+def layout_src(p: Project, ldir: Path, layout: str, exists) -> str | None:
+    """首页引用发布版式的地址：latest/ 固定地址，没有时用发布中的文件；发布里没有该版式时为 None。"""
+    if not exists(ldir / f"{layout}.svg"):
+        return None
+    latest = p.dir / "latest" / latest_name(p.slug, layout, "color")
+    return (latest if exists(latest) else ldir / f"{layout}.svg").relative_to(PROJECTS).as_posix()
 
 
 def build_readme() -> str | None:
@@ -3114,12 +3241,7 @@ def build_readme() -> str | None:
     read = (lambda f: decode_utf8(staged_bytes(f) or b"", f)) if STAGED_CHECK else read_utf8
     groups = series.all_series()
 
-    def label(name: str, extra: str, suffix: str = "") -> str:
-        # names / series 均为补充文字。只为比较做 NFC 归一化，保留所选文字的原始拼写。
-        name, extra = display_line(name), extra.strip()
-        if extra and unicodedata.normalize("NFC", name) != unicodedata.normalize("NFC", extra):
-            return f"{name} {extra}"
-        return name + suffix
+    label = readme_label  # names / series 均为补充文字。只为比较做 NFC 归一化，保留所选文字的原始拼写。
 
     def series_label(sid: str) -> str:
         name = groups.get(sid, {}).get("name", sid)
@@ -3135,6 +3257,7 @@ def build_readme() -> str | None:
     names = {p.slug: label(p.cfg.get("project", {}).get("name", p.slug), cfg.get("names", {}).get(p.slug, ""))
              for p in projects}
     prompts, details = readme_brand_details(cfg, set(names))
+    heroes = readme_hero(cfg, set(names))
     legacy_anchors = readme_legacy_anchors(cfg, names)
     if projects:
         lines += ["## 品牌", ""]
@@ -3147,31 +3270,43 @@ def build_readme() -> str | None:
         if p.slug in prompts and (rid or cfg.get("links", {}).get(p.slug)):
             lines += [f"> {prompts[p.slug]} [使用声明](#{NOTICE_ANCHOR})", ""]
         if not rid:
+            if p.slug in heroes:
+                raise LogoError(f"repository.toml [readme.hero] {p.slug} 尚未发布，不能指定头图")
             lines += ["尚未发布。", ""]
             if details.get(p.slug):
                 lines += [*details[p.slug], ""]
             continue
         ldir = p.release_dir(rid) / "layouts"
         latest = p.dir / "latest" / latest_name(p.slug, "primary", "color")
-        img = latest if exists(latest) else ldir / "primary.svg"
-        src = img.relative_to(PROJECTS).as_posix()
+        # 头图默认是静态主版；[readme.hero] 可改用选定的动态标志（不播放动画时显示的就是完整标志）
+        hero = hero_motion(p, heroes[p.slug], exists) if p.slug in heroes else None
+        src = motion_src(p, *hero, exists) if hero else (
+            layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix())
         lines += [f'<a href="{src}"><img src="{src}" alt="{html.escape(names[p.slug])}" height="200"></a>', ""]
+        slogan = read_release_slogan(p.release_dir(rid), read)
+        if (tagline := layout_src(p, ldir, "tagline", exists)):
+            alt = html.escape(next(iter(slogan.values()), "标语"))
+            lines += [f'<a href="{tagline}"><img src="{tagline}" alt="{alt}" height="48"></a>', ""]
         m = series.membership(p)
         role = f"{series.ROLES.get(m.get('role'), '?')} · 系列：{series_label(m['id'])}" if m else "独立品牌"
         rdir = f"{p.slug}/releases/{rid}"
-        if (slogan := read_release_slogan(p.release_dir(rid), read)):
+        if slogan:
             details.setdefault(p.slug, []).insert(0, "- 标语：" + " · ".join(markdown_text(v) for v in slogan.values()))
         lines += [f"- 角色：{role}", *details.get(p.slug, []),
                   f"- 当前发布：[{rid}]({rdir}/release.md) · [使用指南]({rdir}/guide.md)"]
         if exists(latest):
             lines.append(f"- 固定地址（始终指向当前发布）：[`{p.slug}/latest/`]({p.slug}/latest/)")
+        lockup_item, lockup_block = [], []
+        if (lockup := layout_src(p, ldir, "slogan", exists)):
+            alt = html.escape(" ".join([names[p.slug], *list(slogan.values())[:1]]))
+            lockup_item = [f"- 标语组合版：[标志与标语]({lockup})"]
+            lockup_block = [f'<a href="{lockup}"><img src="{lockup}" alt="{alt}" height="120"></a>']
         item, block = readme_icons(p, exists)
-        motion_item, motion_block = readme_motions(p, exists)
-        lines += [*item, *motion_item, ""]
-        if block:
-            lines += [*block, ""]
-        if motion_block:
-            lines += [*motion_block, ""]
+        motion_item, motion_block = readme_motions(p, exists, hero[0] if hero else None)
+        lines += [*lockup_item, *item, *motion_item, ""]
+        for b in (lockup_block, block, motion_block):
+            if b:
+                lines += [*b, ""]
         for fid in layout_font_ids(ldir, exists, read):
             used_fonts[fid] = None
     series_lines = []
@@ -3268,6 +3403,11 @@ def cmd_check(a) -> None:
                             f"{rel(README_MD)} 不是最新，请运行 {cli_prefix()} index --preview 核对后再生成")
                 except LogoError as e:
                     perr.append(f"{rel(README_MD)} 无法生成：{e}")
+                if not staged:
+                    try:
+                        warnings.extend(readme_hero_warnings())
+                    except LogoError:
+                        pass  # 配置错误已在上面报告
                 try:
                     if (gaps := notice_gaps()):
                         warnings.append(f"{rel(PROJECTS / 'repository.toml')} 的使用声明逐项列出了授权图样，但没有提到："

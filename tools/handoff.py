@@ -38,7 +38,7 @@ SVG_RULES = [
     "不要内嵌位图（<image>、data: 图片），不要 <script>、<foreignObject>、onload 等事件属性，不要任何外部链接或 @import",
     "不要 <!DOCTYPE> / <!ENTITY> 声明；不要编辑器元数据；尽量用简单的 <path> / <rect> / <circle>",
     "每个版式一份 SVG：primary（主版，必需），可选 icon（纯图形，用于小尺寸与方形场景）、horizontal（横版）、"
-    "wordmark-cn / wordmark-en / wordmark-pinyin（中文 / 英文 / 拼音字标）、slogan（标志与标语组合）",
+    "wordmark-cn / wordmark-en / wordmark-pinyin（中文 / 英文 / 拼音字标）、slogan（标志与标语组合）、tagline（仅标语，不含标志）",
 ]
 # 设计质量：与 logo-workflow 的 design-method 自查清单一致，给外部工具的精简版
 DESIGN_RULES = [
