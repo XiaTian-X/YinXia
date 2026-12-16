@@ -99,6 +99,25 @@ class IndexGuardTest(unittest.TestCase):
         ws.logo("index")
         self.assertIn("新标题", self.home.read_text())
 
+    def test_reboot_keeps_trust_but_replaced_repository_does_not(self):
+        """重启后磁盘设备号会变，路径与 .git 的 inode 不变：仍能核实上次生成结果；换成另一个仓库则不能。"""
+        import json
+        cache = json.loads(self.cache.read_text())
+        path, *_, ino = cache["repository"]
+        retitle = lambda t: self.meta.write_text(re.sub('title=".*"', f'title="{t}"', self.meta.read_text()))  # noqa: E731
+        # 旧版缓存记有设备号：只改设备号，模拟重启后重新挂载
+        self.cache.write_text(json.dumps({**cache, "repository": [path, 987654321, ino]}))
+        retitle("重启后")
+        self.ws.logo("index")
+        self.assertIn("# 重启后", self.home.read_text())
+        self.assertNotIn(987654321, json.loads(self.cache.read_text())["repository"])  # 不再记录设备号
+        # 同一路径换了仓库（.git 的 inode 不同）：不能沿用缓存，未提交的生成结果须确认
+        cache = json.loads(self.cache.read_text())
+        self.cache.write_text(json.dumps({**cache, "repository": [path, ino + 1]}))
+        retitle("换仓后")
+        self.assertIn("无法核实上次生成结果", self.ws.logo("index", ok=False).stderr)
+        self.assertIn("# 重启后", self.home.read_text())
+
     def test_rollback_and_concurrent_edits(self):
         self.ws.logo("new", "newbrand")
         before = self.snapshot()

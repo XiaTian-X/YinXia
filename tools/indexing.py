@@ -129,11 +129,16 @@ def _plan(board_only: bool) -> Plan:
     head, committed, tracked = _history(paths)
     # CACHE 由 repositories.bind 按设计仓库隔离。保留最近一次生成及已核实
     # 的 HEAD 摘要，允许暂存前多次生成，也允许 Git 恢复到已知的旧结果。
+    # 仓库身份只认路径与 .git 的 inode：同一路径换了仓库（重新克隆、替换）inode 会变。
+    # 不记磁盘设备号 st_dev，它在系统重启、重新挂载后可能变化，会让已核实的记录失效。
     marker = (logo.PROJECTS / ".git").stat()
-    identity = [str(logo.PROJECTS), marker.st_dev, marker.st_ino]
+    identity = [str(logo.PROJECTS), marker.st_ino]
     cache = logo.load_cache(logo.CACHE / "index-outputs.json")
-    if cache.get("repository") != identity:
-        cache = {"repository": identity}
+    stored = cache.get("repository")
+    # 兼容旧记录 [路径, 设备号, inode]：路径与 inode 相同即为同一仓库，写回时改为新格式。
+    if not (isinstance(stored, list) and len(stored) in (2, 3) and [stored[0], stored[-1]] == identity):
+        cache = {}
+    cache["repository"] = identity
     receipt = cache.copy()
     conflicts = []
     for path, new in after.items():
