@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -178,6 +179,159 @@ class SloganTest(unittest.TestCase):
         self.assertIn('<img src="demo/latest/demo-slogan-latest.svg" alt="Demo 日日精进" height="120">', readme)
 
 
+@unittest.skipUnless(HAS_RENDER and any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 resvg、magick 与 Inter")
+class TaglineTest(unittest.TestCase):
+    """标语图两种来源：发布版式 tagline.svg 随发布冻结；独立标语图 ./logo tagline 单独迭代、选定后优先生效。"""
+
+    def setUp(self):
+        self.ws = Workspace(with_fonts=True)
+        self.addCleanup(self.ws.cleanup)
+        ws = self.ws
+        self.p = ws.new_project()
+        toml = self.p / "project.toml"
+        toml.write_text(toml.read_text(encoding="utf-8").replace("[fonts]\nused = []", '[fonts]\nused = ["inter"]'),
+                        encoding="utf-8")
+        ws.new_version()
+        self.assertEqual(ws.commit("projects", "[demo] A-v001").returncode, 0)
+        ws.logo("decision", "demo", "finalize-a-v001", "--title", "定稿")
+        fill_doc(next((self.p / "decisions").glob("*.md")))
+        ws.logo("release", "demo", "--from", "A-v001")
+        self.r1 = self.p / "releases" / "r1"
+        (self.r1 / "layouts" / "primary.svg").write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
+        (self.r1 / "layouts" / "tagline.svg").write_text(TAGLINE_SVG.format(text="日日精进"), encoding="utf-8")
+        md = self.r1 / "release.md"
+        text = md.read_text(encoding="utf-8")
+        for key, value in (("中文", "日日精进"), ("英文", "Better every day"), ("拼音", "无")):
+            text = "\n".join(f"- **{key}**：{value}" if line.startswith(f"- **{key}**：（") else line
+                             for line in text.splitlines()) + "\n"
+        md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
+        fill_doc(md)
+        fill_doc(self.r1 / "guide.md")
+        meta = ws.projects / "repository.toml"
+        old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
+        meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
+        ws.logo("latest", "demo")
+        r = self.commit("[demo] release r1")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("decision", "demo", "tagline", "--title", "标语图")
+        fill_doc(next((self.p / "decisions").glob("002-*.md")))
+
+    def commit(self, msg: str):
+        self.ws.logo("index")
+        return self.ws.commit("projects", msg)
+
+    def new_tagline(self, name: str) -> Path:
+        out = self.ws.logo("tagline", "new", "demo", name, "--title", name).stdout
+        self.assertNotIn("旧模板", out)  # 设计仓库 .gitignore 已放行 taglines/
+        tdir = next((self.p / "taglines").glob(f"*-{name}"))
+        fill_doc(tdir / "tagline.md")
+        return tdir
+
+    def test_independent_tagline_takes_precedence_and_can_switch_back(self):
+        ws, p = self.ws, self.p
+        latest = p / "latest" / "demo-tagline-latest.svg"
+        release_layout = (self.r1 / "layouts" / "tagline.svg").read_bytes()
+        self.assertEqual(latest.read_bytes(), release_layout)  # 只有发布版式时用它
+        self.assertIn("当前生效（r1）：发布版式 r1/tagline.svg", ws.logo("tagline", "list", "demo").stdout)
+        tdir = self.new_tagline("oneline")
+        out = ws.logo("tagline", "version", "demo", "001").stdout  # 首版按登记的标语转曲起稿
+        self.assertIn("已跳过：中文：日日精进", out)  # Inter 没有汉字：这一行跳过并提示
+        v1 = tdir / "v001" / "tagline.svg"
+        self.assertIn('text="Better every day"', v1.read_text(encoding="utf-8"))
+        fill_doc(tdir / "v001" / "notes.md")
+        self.assertIn("尚未选定", ws.logo("check").stdout)
+        self.assertIn("决策记录不存在", ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "009", ok=False).stderr)
+        token = ws.logo("index", "--preview").stdout.split("预览摘要：")[1].split()[0]
+        out = ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "002").stdout
+        # 首页文字不变（仍引用 latest/）时，换选定的标语图也要让预览摘要失效
+        self.assertNotEqual(token, ws.logo("index", "--preview").stdout.split("预览摘要：")[1].split()[0])
+        self.assertIn("当前生效（r1）：独立标语图 001-oneline/v001", out)
+        self.assertIn("demo-tagline-latest.svg", ws.logo("check", ok=False).stdout)  # latest/ 还是发布版式
+        ws.logo("latest", "demo")
+        self.assertEqual(latest.read_bytes(), v1.read_bytes())
+        self.assertTrue((p / "latest" / "demo-tagline-reversed-latest.svg").exists())
+        snippet = ws.logo("latest", "demo").stdout
+        self.assertIn('<img src="demo/latest/demo-tagline-latest.svg" alt="日日精进" height="40">', snippet)
+        r = self.commit("[demo] tagline 001-oneline/v001")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        tracked = ws.git("projects", "ls-files", "demo/taglines").stdout.split()
+        self.assertEqual(tracked, [f"demo/taglines/001-oneline/{n}" for n in
+                                   ("tagline.md", "tagline.toml", "v001/notes.md", "v001/tagline.svg")])
+        self.assertIn('<img src="demo/latest/demo-tagline-latest.svg" alt="日日精进" height="48">',
+                      (ws.projects / "README.md").read_text(encoding="utf-8"))
+        ws.logo("export", "demo", "svg")
+        dist = p / "dist" / "r1"
+        self.assertEqual((dist / "svg" / "demo-tagline-color.svg").read_bytes(), v1.read_bytes())
+        manifest = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["targets"]["svg"]["sources"],
+                         {"tagline": {"tagline": "001-oneline", "version": "v001", "release": "r1"}})
+        ws.logo("render", "demo", "tagline", "--mode", "mono", "--format", "svg")
+        self.assertTrue((p / "dist" / "render" / "r1" / "demo-tagline-mono.svg").exists())
+
+        # 新版本文字不对：check 提醒，选定被拒，提交被拦
+        ws.logo("tagline", "version", "demo", "001")
+        v2 = tdir / "v002" / "tagline.svg"
+        v2.write_text(TAGLINE_SVG.format(text="Something else"), encoding="utf-8")
+        fill_doc(tdir / "v002" / "notes.md")
+        self.assertIn("对不上", ws.logo("check").stdout)
+        self.assertIn("不能选定", ws.logo("tagline", "select", "demo", "001", "v002", "--decision", "002", ok=False).stderr)
+        r = self.commit("[demo] tagline v002")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("对不上", "\n".join(ws.blocked(r)))
+        ws.git("projects", "reset", "-q")
+        shutil.rmtree(tdir / "v002")
+
+        # 另一个标语图选定后，原来的自动取消并留下记录
+        other = self.new_tagline("stacked")
+        ws.logo("tagline", "version", "demo", "002")
+        fill_doc(other / "v001" / "notes.md")
+        ws.logo("tagline", "select", "demo", "002", "v001", "--decision", "002")
+        self.assertIn("取消选定 v001，改用 002-stacked/v001", (tdir / "tagline.md").read_text(encoding="utf-8"))
+        self.assertEqual(tomllib.loads((tdir / "tagline.toml").read_text(encoding="utf-8"))["state"]["selected"], "")
+        # 改回发布版式
+        out = ws.logo("tagline", "select", "demo", "--release", "--decision", "002").stdout
+        self.assertIn("已取消独立标语图 002-stacked/v001", out)
+        self.assertIn("当前生效（r1）：发布版式 r1/tagline.svg", out)
+        ws.logo("latest", "demo")
+        self.assertEqual(latest.read_bytes(), release_layout)
+        self.assertIn("现在没有选定", ws.logo("tagline", "select", "demo", "--release", "--decision", "002", ok=False).stderr)
+        self.assertIn("现在有 001-oneline/v001、002-stacked/v001", self.both_selected(tdir, other))
+
+    def both_selected(self, a: Path, b: Path) -> str:
+        """手改出两个选定（命令不会这样做）时，check 报错。"""
+        for d in (a, b):
+            f = d / "tagline.toml"
+            f.write_text(f.read_text(encoding="utf-8").replace('selected = ""', 'selected = "v001"'), encoding="utf-8")
+        return self.ws.logo("check", ok=False).stdout
+
+    def test_changed_slogan_falls_back_until_followed(self):
+        ws, p = self.ws, self.p
+        tdir = self.new_tagline("oneline")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(tdir / "v001" / "notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "002")
+        ws.logo("release", "demo", "--from", "r1")  # r2 换英文标语
+        md = p / "releases" / "r2" / "release.md"
+        md.write_text(md.read_text(encoding="utf-8").replace("- **英文**：Better every day", "- **英文**：Keep going"),
+                      encoding="utf-8")
+        out = ws.logo("tagline", "list", "demo").stdout
+        self.assertIn("当前生效（r2）：发布版式 r2/tagline.svg", out)  # 旧文字与 r2 不一致：不生效
+        check = ws.logo("check").stdout
+        self.assertIn("与当前发布 r2 登记的标语不一致，暂不生效（改用发布里的 tagline.svg）", check)
+        self.assertIn("当前发布 r2 的标语已改", check)
+        self.assertIn("标语图 001-oneline：当前发布 r2 的标语已改", ws.logo("status", "demo").stdout)
+        ws.logo("tagline", "follow", "demo", "001", "--result", "follow", "--note", "跟进新标语")
+        self.assertIn("001 --draft 出版本并选定，或 ./logo tagline select demo --release", ws.logo("check").stdout)
+        out = ws.logo("tagline", "version", "demo", "001", "--draft").stdout
+        self.assertNotIn("不一致", out)
+        self.assertIn('text="Keep going"', (tdir / "v002" / "tagline.svg").read_text(encoding="utf-8"))
+        ws.logo("tagline", "select", "demo", "001", "v002", "--decision", "002")
+        cfg = (tdir / "tagline.toml").read_text(encoding="utf-8")
+        self.assertIn('pending = ""', cfg)
+        self.assertIn("当前生效（r2）：独立标语图 001-oneline/v002", ws.logo("tagline", "list", "demo").stdout)
+        self.assertIn("标语 r1 → r2：跟进", (tdir / "tagline.md").read_text(encoding="utf-8"))
+
+
 class LatestTest(unittest.TestCase):
     """latest/：当前发布的固定地址副本，由 ./logo latest 生成，提交时必须与当前发布一致。"""
 
@@ -213,7 +367,7 @@ class LatestTest(unittest.TestCase):
         ws.logo("index")
         r = ws.commit("projects", "[demo] release r2")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("与当前发布 r2（含选定的应用图标）不一致", "\n".join(ws.blocked(r)))
+        self.assertIn("与当前发布 r2（含选定的应用图标、动态标志与标语图）不一致", "\n".join(ws.blocked(r)))
         ws.logo("latest", "demo")
         self.assertFalse((d / "demo-icon-latest.svg").exists())
         r = ws.commit("projects", "[demo] release r2")

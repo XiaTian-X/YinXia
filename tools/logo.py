@@ -93,6 +93,7 @@ FROZEN_PATTERNS = [
     re.compile(r"^_series/[^/]+/covers/[^/]+/assets/\d{3}-[^/]+\.(png|jpe?g|webp)$"),  # 家族封面素材同样
     re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/(icon|small)\.svg$"),  # 应用图标版本
     re.compile(r"^[^/]+/motions/[^/]+/v\d{3}/motion\.svg$"),  # 动态标志版本
+    re.compile(r"^[^/]+/taglines/[^/]+/v\d{3}/tagline\.svg$"),  # 独立标语图版本
 ]
 
 APPEND_ONLY_PATTERNS = [
@@ -110,6 +111,8 @@ APPEND_ONLY_PATTERNS = [
     re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/notes\.md$"),
     re.compile(r"^[^/]+/motions/[^/]+/motion\.md$"),
     re.compile(r"^[^/]+/motions/[^/]+/v\d{3}/notes\.md$"),
+    re.compile(r"^[^/]+/taglines/[^/]+/tagline\.md$"),
+    re.compile(r"^[^/]+/taglines/[^/]+/v\d{3}/notes\.md$"),
 ]
 
 # 系统仓库允许提交的文件（相对仓库根目录，精确到目录与文件类型）；与 .gitignore 的白名单保持一致
@@ -171,6 +174,8 @@ PROJECT_FILE_PATTERNS = [re.compile(p) for p in (
     r"icons/\d{3}-[a-z0-9-]+/v\d{3}/(icon\.svg|small\.svg|notes\.md)",
     r"motions/\d{3}-[a-z0-9-]+/motion\.(toml|md)",  # 动态标志，由 ./logo motion 管理
     r"motions/\d{3}-[a-z0-9-]+/v\d{3}/(motion\.svg|notes\.md)",
+    r"taglines/\d{3}-[a-z0-9-]+/tagline\.(toml|md)",  # 独立标语图，由 ./logo tagline 管理
+    r"taglines/\d{3}-[a-z0-9-]+/v\d{3}/(tagline\.svg|notes\.md)",
 )]
 
 # 项目文档与其模板（用于检测未填写的模板占位）
@@ -188,6 +193,8 @@ DOC_TEMPLATES = [
     (re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/notes\.md$"), "icon-notes.md"),
     (re.compile(r"^[^/]+/motions/[^/]+/motion\.md$"), "motion.md"),
     (re.compile(r"^[^/]+/motions/[^/]+/v\d{3}/notes\.md$"), "motion-notes.md"),
+    (re.compile(r"^[^/]+/taglines/[^/]+/tagline\.md$"), "tagline.md"),
+    (re.compile(r"^[^/]+/taglines/[^/]+/v\d{3}/notes\.md$"), "tagline-notes.md"),
     # 系列规则按架构使用不同模板，同一路径匹配多个模板时合并检测
     (re.compile(r"^_series/[^/]+/series\.md$"), "series-unified.md"),
     (re.compile(r"^_series/[^/]+/series\.md$"), "series-endorsed.md"),
@@ -493,6 +500,7 @@ class Project:
         files += sorted((self.dir / "covers").glob("*/*.svg"))  # 封面中的标题等文字同样计入
         files += sorted((self.dir / "icons").glob("*/v[0-9][0-9][0-9]/*.svg"))  # 应用图标同样计入
         files += sorted((self.dir / "motions").glob("*/v[0-9][0-9][0-9]/motion.svg"))  # 动态标志同样计入
+        files += sorted((self.dir / "taglines").glob("*/v[0-9][0-9][0-9]/tagline.svg"))  # 独立标语图同样计入
         found: dict[str, list[str]] = {}
         for f in files:
             if not f.exists():
@@ -609,12 +617,15 @@ def latest_files(p: "Project", ldir: Path, read=None) -> dict[str, bytes]:
     out = {}
     for name in LOGO_LAYOUTS:
         base = read(ldir / f"{name}.svg")
-        if base is None:
+        if base is None or name == "tagline":  # 标语图按生效来源另行生成（见下）
             continue
         for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
             override = read(ldir / f"{name}.{mode}.svg") if mode != "color" else None
             out[latest_name(p.slug, name, mode)] = override if override is not None else \
                 recolor_text(decode_utf8(base, ldir / f"{name}.svg"), p.mode_map(mode)).encode("utf-8")
+    import taglines  # 延迟导入：taglines.py 依赖本模块
+    if (hit := taglines.mode_texts(p, ldir, read)):  # 选定的独立标语图优先，否则用发布里的 tagline.svg
+        out.update({latest_name(p.slug, "tagline", mode): data for mode, data in hit[0].items()})
     import icons  # 延迟导入：icons.py 依赖本模块
     for idir in icons.project_icons(p):  # 选定的应用图标：<slug>-icon-<编号-名称>-latest.svg
         try:
@@ -1348,9 +1359,10 @@ def fmt_num(v: float) -> str:
     return "0" if s in ("-0", "") else s
 
 
-def cmd_outline(a) -> None:
-    if a.svg:
-        validate_svg_output(Path(a.svg), a.project)
+def outline_text(font_id: str, text: str, size: float, tracking: float = 0.0, features: dict | None = None,
+                 lang: str | None = None) -> tuple[str, str, tuple, float]:
+    """按登记字体把文字转成路径：返回 (outline 注释, 路径数据 d, 边界 (x0, y0, x1, y1), 前进宽度)。
+    基线在 y=0；字体须已下载、校验通过，非开源字体须通过授权复核。"""
     try:
         from fontTools.pens.boundsPen import BoundsPen
         from fontTools.pens.svgPathPen import SVGPathPen
@@ -1358,36 +1370,28 @@ def cmd_outline(a) -> None:
         from fontTools.ttLib import TTFont
     except ImportError:
         raise LogoError("缺少 fonttools，请先运行 ./logo setup")
-    entry = find_font(a.font)
+    entry = find_font(font_id)
     if entry.get("tier") != "open-source":  # 与 check 的授权准入一致：未通过复核的字体不能转曲
         problems = license_review_errors(entry)
         if problems:
-            raise LogoError(f"字体 {a.font} 不是开源字体，授权复核未通过，不能用于 Logo 转曲：{problems[0]}")
+            raise LogoError(f"字体 {font_id} 不是开源字体，授权复核未通过，不能用于 Logo 转曲：{problems[0]}")
     path = FONTS_DIR / entry["file"]
     if not path.exists():
-        raise LogoError(f"字体文件未下载：{rel(path)}，请运行 ./logo fonts fetch {a.font}")
+        raise LogoError(f"字体文件未下载：{rel(path)}，请运行 ./logo fonts fetch {font_id}")
     if sha256_file(path) != entry.get("sha256"):
         raise LogoError(f"字体校验值不匹配：{rel(path)}，文件可能被替换或修改")
-    if not HEX6_RE.match(a.fill.upper()):
-        raise LogoError("--fill 必须是 6 位十六进制颜色，且应在项目色板中")
-    if a.project:
-        p = Project(a.project)
-        if a.fill.upper() not in set(p.palette.values()):
-            raise LogoError(f"--fill {a.fill.upper()} 不在 {a.project} 的色板中")
-    else:
-        print("⚠ 未指定 --project，无法校验填充色是否在色板中", file=sys.stderr)
-    features = parse_features(a.features, a.no_kern)
-    if a.lang and not LANG_RE.match(a.lang):  # 会写进 SVG 注释，须是合法的语言标签
-        raise LogoError(f"--lang 须为语言标签（如 zh-Hans、zh-Hant、en），收到：{a.lang!r}")
+    features = features or {}
+    if lang and not LANG_RE.match(lang):  # 会写进 SVG 注释，须是合法的语言标签
+        raise LogoError(f"--lang 须为语言标签（如 zh-Hans、zh-Hant、en），收到：{lang!r}")
     font_number = entry.get("font_number", 0)
-    glyphs = shape_text(path, a.text, features, a.lang, font_number)
-    missing = sorted({a.text[cl] for gid, cl, *_ in glyphs if gid == 0}, key=a.text.index)
+    glyphs = shape_text(path, text, features, lang, font_number)
+    missing = sorted({text[cl] for gid, cl, *_ in glyphs if gid == 0}, key=text.index)
     if missing:  # HarfBuzz 用 .notdef（空框）代替字体里没有的字
-        raise LogoError(f"字体 {a.font} 不包含这些字符：{''.join(missing)}")
+        raise LogoError(f"字体 {font_id} 不包含这些字符：{''.join(missing)}")
     font = TTFont(path, fontNumber=font_number)
     gs = font.getGlyphSet()
     order = font.getGlyphOrder()
-    scale = a.size / font["head"].unitsPerEm
+    scale = size / font["head"].unitsPerEm
     pen = SVGPathPen(gs, ntos=fmt_num)
     bpen = BoundsPen(gs)
     x = 0.0
@@ -1397,15 +1401,31 @@ def cmd_outline(a) -> None:
         gs[order[gid]].draw(TransformPen(bpen, t))
         x += x_adv * scale
         if x_adv:  # 零宽字形（组合附加符号）后不加字间距，免得符号与字母分开
-            x += a.tracking
+            x += tracking
     d = pen.getCommands()
     bounds = bpen.bounds or (0, 0, 0, 0)
-    safe_text = a.text.replace("--", "‐‐")  # XML 注释中不允许出现 “--”
+    safe_text = text.replace("--", "‐‐")  # XML 注释中不允许出现 “--”
     feat_str = ",".join(f"{k}={int(v)}" for k, v in sorted(features.items()))
-    comment = (f"<!-- outline: font={a.font} size={a.size} tracking={a.tracking} "
-               f"shaper=harfbuzz-{harfbuzz_version()} features={feat_str} lang={a.lang or 'auto'} "
+    comment = (f"<!-- outline: font={font_id} size={size} tracking={tracking} "
+               f"shaper=harfbuzz-{harfbuzz_version()} features={feat_str} lang={lang or 'auto'} "
                f"text=\"{safe_text}\" "
                f"bbox={','.join(fmt_num(b) for b in bounds)} advance={fmt_num(x)} -->")
+    return comment, d, bounds, x
+
+
+def cmd_outline(a) -> None:
+    if a.svg:
+        validate_svg_output(Path(a.svg), a.project)
+    if not HEX6_RE.match(a.fill.upper()):
+        raise LogoError("--fill 必须是 6 位十六进制颜色，且应在项目色板中")
+    if a.project:
+        p = Project(a.project)
+        if a.fill.upper() not in set(p.palette.values()):
+            raise LogoError(f"--fill {a.fill.upper()} 不在 {a.project} 的色板中")
+    else:
+        print("⚠ 未指定 --project，无法校验填充色是否在色板中", file=sys.stderr)
+    features = parse_features(a.features, a.no_kern)
+    comment, d, bounds, _ = outline_text(a.font, a.text, a.size, a.tracking, features, a.lang)
     path_el = f'<path fill="{a.fill.upper()}" d="{d}"/>'
     if a.svg:
         pad = a.size * 0.1
@@ -1686,8 +1706,14 @@ def build_target(p: Project, ldir: Path, target: str, out: Path) -> None:
     slug = p.slug
     if target == "svg":
         for name in release_logo_layouts(ldir):
+            if name == "tagline":  # 标语图按生效来源生成（见下）
+                continue
             for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
                 (out / f"{slug}-{name}-{mode}.svg").write_text(layout_mode_text(p, ldir, name, mode), encoding="utf-8")
+        import taglines  # 延迟导入：taglines.py 依赖本模块
+        if (hit := taglines.mode_texts(p, ldir)):
+            for mode, data in hit[0].items():
+                (out / f"{slug}-tagline-{mode}.svg").write_bytes(data)
     elif target == "favicon":
         import icons  # 延迟导入：icons.py 依赖本模块
         fp = t["favicon"]
@@ -1772,6 +1798,9 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
         if target == "motion":
             import motions  # 延迟导入：motions.py 依赖本模块
             used = motions.export_sources(p)
+        elif target == "svg":
+            import taglines  # 延迟导入：taglines.py 依赖本模块
+            used = taglines.export_sources(p, rdir / "layouts")
         targets[target] = ({**origin, "sources": used} if used else origin) if target in built else retained if (
             isinstance(retained, dict) and current_files == previous_files) else dict.fromkeys(origin)
     manifest = {
@@ -1923,6 +1952,13 @@ def cmd_render(a) -> None:
         text = app_icon_text(p, ldir)
     elif name == "avatar":
         text = avatar_text(p, ldir)
+    elif name == "tagline":
+        import taglines  # 延迟导入：taglines.py 依赖本模块
+        hit = taglines.mode_texts(p, ldir)
+        if not hit or (a.mode or "color") not in hit[0]:
+            raise LogoError(f"{rid} 没有生效的标语图（./logo tagline list {p.slug} 查看）" if not hit else
+                            f"配色 {a.mode} 不在 [color_modes] modes 中")
+        text = hit[0][a.mode or "color"].decode("utf-8")
     elif (ldir / f"{name}.svg").exists() and name in LOGO_LAYOUTS:
         text = layout_mode_text(p, ldir, name, a.mode or "color")
     else:
@@ -2337,6 +2373,8 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
     icons.check_icons(p, errors, warnings, staged)
     import motions  # 延迟导入：motions.py 依赖本模块
     motions.check_motions(p, errors, warnings, staged)
+    import taglines  # 延迟导入：taglines.py 依赖本模块
+    taglines.check_taglines(p, errors, warnings, staged)
     import importer  # 延迟导入：importer.py 依赖本模块
     importer.terms_warnings(p, warnings)
 
@@ -2375,7 +2413,7 @@ def check_latest(p: "Project", cur_rel: str | None, errors: list[str], staged: b
         parts = ([f"缺少 {', '.join(missing)}"] if missing else []) + \
                 ([f"多余 {', '.join(extra)}"] if extra else []) + \
                 ([f"内容与发布不一致 {', '.join(stale)}"] if stale else [])
-        errors.append(f"{rel(d)}: 与当前发布 {cur_rel}（含选定的应用图标）不一致（{'；'.join(parts)}）；{fix}")
+        errors.append(f"{rel(d)}: 与当前发布 {cur_rel}（含选定的应用图标、动态标志与标语图）不一致（{'；'.join(parts)}）；{fix}")
 
 
 def license_review_path(entry: dict) -> Path:
@@ -3089,6 +3127,7 @@ def notice_gaps() -> list[str]:
         return []
     import icons  # 延迟导入：icons.py 依赖本模块
     import motions  # 延迟导入：motions.py 依赖本模块
+    import taglines  # 延迟导入：taglines.py 依赖本模块
 
     def mentioned(path: str) -> bool:  # 按完整路径比对：xia 不能被 yinxia 冒充，r1 不能被 r10 冒充
         return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(path)}(?![A-Za-z0-9_-])", notice) is not None
@@ -3107,6 +3146,9 @@ def notice_gaps() -> list[str]:
         for mdir, vdir in motions.selected_motions(p):
             if not mentioned(f"{p.slug}/motions/{mdir.name}/{vdir.name}"):
                 out.append(f"{p.slug} 动态标志 {mdir.name}/{vdir.name}")
+        for tdir, vdir in taglines.selected_taglines(p):
+            if not mentioned(f"{p.slug}/taglines/{tdir.name}/{vdir.name}"):
+                out.append(f"{p.slug} 标语图 {tdir.name}/{vdir.name}")
     return out
 
 
@@ -3284,7 +3326,9 @@ def build_readme() -> str | None:
             layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix())
         lines += [f'<a href="{src}"><img src="{src}" alt="{html.escape(names[p.slug])}" height="200"></a>', ""]
         slogan = read_release_slogan(p.release_dir(rid), read)
-        if (tagline := layout_src(p, ldir, "tagline", exists)):
+        import taglines  # 延迟导入：taglines.py 依赖本模块
+        raw = (lambda f: staged_bytes(f)) if STAGED_CHECK else (lambda f: f.read_bytes() if f.exists() else None)
+        if (tagline := taglines.file_src(p, ldir, exists, raw)):  # 选定的独立标语图优先，否则用发布里的 tagline.svg
             alt = html.escape(next(iter(slogan.values()), "标语"))
             lines += [f'<a href="{tagline}"><img src="{tagline}" alt="{alt}" height="48"></a>', ""]
         m = series.membership(p)
@@ -3728,6 +3772,8 @@ def build_parser() -> argparse.ArgumentParser:
     icons.register(sub)
     import motions  # 延迟导入：motions.py 依赖本模块
     motions.register(sub)
+    import taglines  # 延迟导入：taglines.py 依赖本模块
+    taglines.register(sub)
     import series  # 延迟导入：series.py 依赖本模块
     series.register(sub)
     import importer  # 延迟导入：importer.py 依赖本模块

@@ -10,7 +10,7 @@ import re
 import logo
 
 # 待办类别，按处理顺序排列
-KINDS = ("暂停", "访谈", "未提交", "设计", "系列", "交付", "图标", "动态", "封面", "收件箱")
+KINDS = ("暂停", "访谈", "未提交", "设计", "系列", "交付", "图标", "动态", "标语", "封面", "收件箱")
 
 
 def uncommitted(p: "logo.Project") -> list[str]:
@@ -93,6 +93,9 @@ def project_todo(p: "logo.Project") -> list[dict]:
         import motions  # 延迟导入：motions.py 依赖 logo
         if motions.stale_delivery(p):
             add("交付", f"dist/{cur}/motion 不是用当前选定的动态标志生成的", f"./logo export {p.slug} motion 重新生成后再交付")
+        import taglines  # 延迟导入：taglines.py 依赖 logo
+        if taglines.stale_delivery(p):
+            add("交付", f"dist/{cur}/svg 中的标语图不是当前生效的那份", f"./logo export {p.slug} svg 重新生成后再交付")
         terms: list[str] = []
         importer.terms_warnings(p, terms)
         for w in terms:
@@ -105,6 +108,10 @@ def project_todo(p: "logo.Project") -> list[dict]:
     import motions  # 延迟导入：motions.py 依赖 logo
     for text, command in motions.todos(p):
         add("动态", text, command)
+    # -- 标语图 --
+    import taglines  # 延迟导入：taglines.py 依赖 logo
+    for text, command in taglines.todos(p):
+        add("标语", text, command)
     # -- 封面 --
     for cdir in covers.project_covers(p):
         try:
