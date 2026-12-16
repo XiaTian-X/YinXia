@@ -9,7 +9,7 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
 > 先用 `./logo repo list` 确认目标设计仓库。`default` 在 `projects/`，其他仓库独立保存于 `repositories/<名称>/` 或登记路径；下文以 default 为例。操作其他仓库时统一使用 `./logo --repo <名称> …`，路径与 Git 提交位置替换为该仓库目录。`single` 每库一个独立品牌，系列须放在支持多品牌的 `workspace` 中。
 > 设计工作一律提交到对应的**设计仓库**；根目录的系统仓库只在修改系统本身时提交。
 > 任何中间产物（描摹、调试图、脚本）都放 `.cache/<slug>/`，不要放到根目录或项目目录。缓存内不允许符号链接；临时 Python 虚拟环境例外，放 `.cache/<名称>/` 或 `.cache/<slug>/<名称>/`（名称不与项目、系统缓存目录相同）。
-> 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌标志优先引用 latest/、系列、所用字体、使用声明）。
+> 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌标志优先引用 latest/、系列、所用字体、使用声明）。头图默认是静态主版，`[readme.hero]` 可按项目短名改用选定的动态标志（`"motion:<编号>"`），发布的 `tagline.svg` 显示在头图下方、`slogan.svg` 显示在品牌信息下方。
 > 可按项目短名在 `[readme.usage]` 填单行纯文本用途，在 `[readme.links]` 用数组按展示顺序列出主仓库、模板仓库或社交主页，每项填写单行 `label` 和完整的公开 HTTP/HTTPS 地址 `url`。
 > 首页的 `title` 是完整标题，`[readme.names]`、`[readme.series]` 只填追加的补充名。使用声明由许可人确认后维护在 `notice`，获取原件前必读的条件可按项目短名填入 `[readme.before_download]`，链接到同页使用声明。其他工具不要补写成品。
 > 发布、latest/ 或首页配置变化后，用 `./logo --repo <名称> index --preview` 核对看板和首页。遇到未确认改动或缺失，保留原状，核实来源、迁移要保留的内容并重新预览。只有用户明确同意替换或重建才使用 `index --confirm <预览摘要>`。正常刷新用 `index`，随后对同仓运行 `check`，核对声明、固定链接及文件摘要，将成品与来源一起提交。
@@ -119,17 +119,17 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
    修订旧版可用 `./logo release <slug> --from rN`。创建时会切换当前发布并进入 `releasing`。稿次 `vNNN` 与各品牌独立递增的成果号 `rN` 分开。发布前核对本地不可见的历史和在办编号，防止旧号重用。
 3. 放入版式（`releases/rN/layouts/`）：
    - **必需** `primary.svg`（主版，已由版本起稿）；
-   - 可选 `icon.svg`（纯图形，用于小尺寸与图标类目标，缺省时用 primary）、`horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（带文字的组合版；拼音字标用 wordmark-pinyin，英文名用 wordmark-en）、`slogan.svg`（标志与标语的组合版，文字须转曲）；
+   - 可选 `icon.svg`（纯图形，用于小尺寸与图标类目标，缺省时用 primary）、`horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（带文字的组合版；拼音字标用 wordmark-pinyin，英文名用 wordmark-en）、`slogan.svg`（标志与标语的组合版，文字须转曲）、`tagline.svg`（只有标语，不含标志与品牌名，用登记的字体转曲，供首页和其他项目放在标志下方）；
    - App 图标、网站图标与头像**不放在发布里**：需要专门设计时用 `./logo icon`（见第 4.5 节）；未选定时优先沿用本次导出的发布中已提交的对应图标或头像，再按标志自动排版
      （品牌底色 `app_background` + 图形配色 `icon_mode`）。旧发布中已提交的 `app-icon.svg` / `avatar.svg` 照常使用，新发布不再接受；
    - 单色/反白自动换色效果不好时，可提供 `<版式>.mono.svg` / `<版式>.reversed.svg`。
 4. 提交前必须：在 `release.md` 的“决策依据”中写明并引用 `decisions/NNN-*.md`（钩子校验存在）；
    填写 `release.md` 的“标语”（中文 / 英文 / 拼音，没有写“无”），标语随发布冻结，改标语要出新发布；`release --from rN` 会带上上一版的标语。
-   有 `slogan.svg` 时必须登记标语，检查会核对组合版里转曲的文字与登记的标语一致；
+   有 `slogan.svg` / `tagline.svg` 时必须登记标语，检查会核对转曲的文字与登记的标语一致（`tagline.svg` 不能有标语以外的文字）；
    填完 `guide.md`（标志结构、名称写法、最小尺寸、安全留白、错误用法、商标与授权）——它会进入交付物，未填完时 `export` 会拒绝。
    商标检索如实填写：没做过就写“未做”，并提醒用户正式使用或注册前请专业机构检索。导出时会自动附上色板（HEX 与 RGB）、标语和标志所用字体及授权。
 5. 预览：`./logo preview <slug> rN`（全部版式 + 自动排版的 App 图标与头像）或 `./logo preview <slug> rN/icon`。
-6. 需要给外部（README、其他项目）固定地址时，先核对引用和迁移安排，刷新会删除已不再生成的固定副本。`./logo latest <slug>` 把当前发布的各标志版式（彩色/单色/反白）写入 `<slug>/latest/<slug>-<版式>[-<配色>]-latest.svg`。
+6. 需要给外部（README、其他项目）固定地址时，先核对引用和迁移安排，刷新会删除已不再生成的固定副本。`./logo latest <slug>` 把当前发布的各标志版式（彩色/单色/反白）写入 `<slug>/latest/<slug>-<版式>[-<配色>]-latest.svg`，并打印“标志 + 标语”的引用片段，**发给用户**供其他项目的 README 使用。
    latest/ 一旦存在，之后每次发布都须重新运行并与发布同一次提交（check 与钩子核对它与当前发布逐字节一致）；不得手改。
 7. 按开头说明预览后运行 `./logo index && ./logo check`。确认工作区与暂存区差异，按路径暂存本次发布、相应看板及已启用的首页等变动，获准后再在目标设计仓库提交。
 8. 按需生成交付物（不提交）：
@@ -178,7 +178,7 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
 3. 预览：`./logo motion preview <slug> 001[/v002]` 生成关键帧拼图（第一格为静态画面）和 GIF，**两张都发给用户**；
    多个版本用 `./logo motion compare <slug> 001`。结束画面与静态画面不一致时会提醒。notes.md 的“静态画面与结束画面”“自查”如实填写。
 4. 选定：先 `./logo decision` 记录理由，再 `./logo motion select <slug> 001 v002 --decision <编号>`；可以同时选定多个动态标志（如开场与循环）。
-5. 选定后与图标相同：有 `latest/` 的项目运行 `./logo latest <slug>`（固定地址 `<slug>-motion-<编号-名称>-latest.svg`），首页会播放选定的动态标志；
+5. 选定后与图标相同：有 `latest/` 的项目运行 `./logo latest <slug>`（固定地址 `<slug>-motion-<编号-名称>-latest.svg`），首页会播放选定的动态标志；与主版同构的动画可经用户同意在 `repository.toml` 的 `[readme.hero]` 设为头图（`<slug> = "motion:<编号>"`），不再在下方重复；
    使用声明逐项列出授权图样时，check 会提醒尚未列入的动态标志，是否纳入由许可人决定。`./logo export <slug> motion` 导出母版 SVG 与 GIF。
 6. 标志出新发布后：问用户后 `./logo motion follow <slug> 001 --result follow|keep --note "…"`；跟进时出新版本并选定才算完成。
 7. 系列的动效语言：写在 `series.md` 的“动效语言”一节（新系列由模板带出；旧系列与用户商定后在末尾追加 `## 动效语言`，只追加）。

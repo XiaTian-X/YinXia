@@ -215,6 +215,36 @@ class MotionWorkflowTest(unittest.TestCase):
         ws.logo("motion", "select", "demo", "001", "v002", "--decision", num)
         self.assertIn("dist/r1/motion 不是用当前选定的动态标志生成的", ws.logo("status").stdout)
 
+    def test_readme_hero_uses_selected_motion_once(self):
+        ws = self.ws
+        mdir, vdir = self.new_motion()
+        num = self.decision("pick-motion")
+        ws.logo("motion", "select", "demo", "001", "v001", "--decision", num)
+        ws.logo("latest", "demo")
+        meta = ws.projects / "repository.toml"
+        old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
+        meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n[readme.hero]\ndemo = "motion:009"\n', encoding="utf-8")
+        self.assertIn("motion:009 不存在或尚未选定", ws.logo("index", ok=False).stderr)
+        meta.write_text(meta.read_text(encoding="utf-8").replace("motion:009", "motion:001"), encoding="utf-8")
+        ws.logo("index")
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        src = "demo/latest/demo-motion-001-intro-latest.svg"
+        self.assertIn(f'<a href="{src}"><img src="{src}" alt="Demo" height="200"></a>', readme)  # 头图改用动态标志
+        self.assertNotIn("demo-primary-latest.svg", readme)
+        self.assertNotIn('height="120"', readme)  # 已作头图，不在列表下方重复
+        self.assertIn(f"- 动态标志：[开场]({src})（头图）", readme)
+        self.assertNotIn("用作首页头图", ws.logo("check").stdout)  # 起稿的静态画面就是主版
+        # 首页文字不变时，换选定版本也要让预览摘要失效
+        token = ws.logo("index", "--preview").stdout.split("预览摘要：")[1].split()[0]
+        ws.logo("motion", "version", "demo", "001")
+        v2 = mdir / "v002"
+        fill_doc(v2 / "notes.md")
+        (v2 / "motion.svg").write_text(FADE.replace("M10 90 50 10 90 90Z", "M20 20h60v60h-60z"), encoding="utf-8")
+        ws.logo("motion", "select", "demo", "001", "v002", "--decision", num)
+        self.assertNotEqual(token, ws.logo("index", "--preview").stdout.split("预览摘要：")[1].split()[0])
+        ws.logo("latest", "demo")
+        self.assertIn("用作首页头图", ws.logo("check").stdout)  # 静态画面与主版不符
+
     def test_check_flags_static_animation_and_mismatched_rest_frame(self):
         ws = self.ws
         mdir, vdir = self.new_motion()

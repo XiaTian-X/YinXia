@@ -244,6 +244,7 @@ YinXia/                           # 系统仓库
 - `[readme]` 中的 `title` 填写仓库完整展示名（单行纯文本），`description` 用于简介及必要的首步提示，`notice` 用于使用声明。后两项支持多行 Markdown。变更图样授权范围需先征得许可人同意。
 - 若点击图片或链接取得原件前有须知条件，在 `[readme.before_download]` 中以项目短名填写经许可人确认的单行纯文本。提示会出现在该品牌首个获取入口之前，并链接到末尾的“使用声明”。此时 `notice` 应提供完整声明或原文入口。没有此类限制时省略该项。仅写普通用途或页首简介可能让从品牌标题进入的读者错过限制。
 - `[readme.names]` 和 `[readme.series]` 分别按品牌短名和系列短名**追加**拼音或英文等单行纯文本。例如已有项目名“晴夏”，希望显示“晴夏 QíngXià”，只填 `QíngXià`。原名已经完整时，省略该项或留空。系列未填补充名时，名称后保留括号内的系列 ID。
+- 品牌头图默认是当前发布的静态主版。选定的动态标志与主版同构时，可在 `[readme.hero]` 中按项目短名改用它，如 `demo = "motion:002"`。它的静态画面须与当前主版一致（不播放动画的环境显示的就是它），`check` 会渲染比对并提醒；该动画不再在列表下方重复。发布有 `tagline.svg`（仅标语）时显示在头图下方，有 `slogan.svg`（标志与标语）时显示在品牌信息下方，登记的标语文字照常列出。
 - 品牌改名时，可在 `[readme.legacy_anchors]` 中按项目短名保留旧链接。例如旧链接末尾是 `#晴夏-qíng-xià`，可填 `demo = ["晴夏-qíng-xià"]`。从旧页面核对锚点，填解码后的文字，不带 `#` 或 GitHub 添加的 `user-content-` 前缀。印夏会在对应标题前生成隐形锚点。请核对它与简介、声明中的自定义入口没有重名，发布后分别试用新旧链接。旧版印夏会忽略此表，协作者重新生成首页前须先更新工具。没有旧链接时省略此表。
 
 要在某个品牌下展示项目仓库、独立模板仓库或社交主页，可在 `[readme.links]` 中以该品牌的项目短名列出公开链接。每项填写单行名称 `label` 和完整的 HTTP 或 HTTPS 地址 `url`，首页按数组顺序展示。模板仓库公开后再添加其地址。`[readme.usage]` 可以单独填写一句用途说明，值为单行纯文本。假设仓库中已有项目 `demo`，可添加以下配置。
@@ -361,11 +362,11 @@ flowchart LR
 
 提交前须完成以下内容。
 
-- `layouts/primary.svg`：必需主版，由选定版本起稿。按需增加 `icon.svg`、`horizontal.svg`、`wordmark-cn.svg`、`wordmark-en.svg`、`wordmark-pinyin.svg`，以及标志与标语的组合版 `slogan.svg`；单色、反白可用 `<版式>.mono.svg`、`<版式>.reversed.svg` 覆盖。App 图标、网站图标与头像不放在发布里，需要专门设计时用 `./logo icon`（见扩展工作流）。
-- `release.md`：填写发布说明和标语（中文、英文、拼音，没有写“无”），并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。标语随发布冻结，改标语要出新发布；有 `slogan.svg` 时检查会核对组合版里的文字与登记的标语一致。
+- `layouts/primary.svg`：必需主版，由选定版本起稿。按需增加 `icon.svg`、`horizontal.svg`、`wordmark-cn.svg`、`wordmark-en.svg`、`wordmark-pinyin.svg`，以及标志与标语的组合版 `slogan.svg`、只有标语的 `tagline.svg`（不含标志与品牌名）；单色、反白可用 `<版式>.mono.svg`、`<版式>.reversed.svg` 覆盖。App 图标、网站图标与头像不放在发布里，需要专门设计时用 `./logo icon`（见扩展工作流）。
+- `release.md`：填写发布说明和标语（中文、英文、拼音，没有写“无”），并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。标语随发布冻结，改标语要出新发布；有 `slogan.svg` 或 `tagline.svg` 时检查会核对转曲文字与登记的标语一致，`tagline.svg` 里不能有标语以外的文字。
 - `guide.md`：填完标志结构、名称写法、最小尺寸、安全留白、错误用法与商标检索情况，它会随交付物一起导出；所用字体及授权在导出时自动附上。
 
-需要固定地址时，**先核对外部引用**。刷新会覆盖当前副本，删除已不再提供的 `*-latest.svg`。若有入口将失效，先安排迁移。运行 `./logo latest demo` 可将标志各版式和配色写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，选定的应用图标写入 `demo-icon-<编号-名称>-latest.svg`。启用 `latest/` 后，每次发布或变更选定图标都要刷新并一起提交。
+需要固定地址时，**先核对外部引用**。刷新会覆盖当前副本，删除已不再提供的 `*-latest.svg`。若有入口将失效，先安排迁移。运行 `./logo latest demo` 可将标志各版式和配色写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，选定的应用图标写入 `demo-icon-<编号-名称>-latest.svg`。命令最后会打印一段给其他项目 README 引用的 HTML：居中的主版（有反白版时深色模式自动切换），其下是 `tagline.svg`，没有时用登记的标语文字；设计仓库是 GitHub 远程时地址指向当前分支，推送后生效。启用 `latest/` 后，每次发布或变更选定图标都要刷新并一起提交。
 
 ```bash
 ./logo preview demo r1

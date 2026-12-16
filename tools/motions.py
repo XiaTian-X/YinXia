@@ -587,6 +587,32 @@ def rest_warning(svg: Path, text: str) -> str | None:
             "请让元素本身的属性等于动画结束时的样子")
 
 
+def view_ratio(text: str) -> float | None:
+    nums = [float(x) for x in NUM_RE.findall(parse_svg(text).get("viewBox", ""))]
+    return nums[2] / nums[3] if len(nums) == 4 and nums[3] else None
+
+
+def hero_warning(p: "logo.Project", vdir: Path, ldir: Path) -> str | None:
+    """用作首页头图的动态标志：静态画面须与当前发布的主版一致，否则不播放动画时头图与标志不符。结果按内容缓存。"""
+    svg = vdir / "motion.svg"
+    text, primary = logo.read_utf8(svg), logo.read_utf8(ldir / "primary.svg")
+
+    def same() -> bool:
+        still = frame_svg(text, None)
+        a, b = view_ratio(still), view_ratio(primary)
+        if not a or not b or abs(a / b - 1) > 0.01:
+            return False
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            return same_picture(logo.render_text(still, t / "still.png", width=480, background="#FFFFFF"),
+                                logo.render_text(primary, t / "primary.png", width=480, background="#FFFFFF"))
+    if logo.cached(f"hero-v1|{text}|{primary}", same):
+        return None
+    return (f"{logo.rel(svg)} 用作首页头图（repository.toml [readme.hero] {p.slug}），但静态画面与当前发布的"
+            f"主版 {logo.rel(ldir / 'primary.svg')} 不一致：不播放动画的环境会显示一个与标志不符的头图；"
+            "请按当前主版出新版本并选定，或去掉这项配置")
+
+
 def build_gif(text: str, out: Path, cfg: dict | None = None) -> tuple[float, bool, int]:
     """按 [motion] 的帧率逐帧取样并合成 GIF：一次性动画在结尾停留 hold 秒后重播。返回 (时长, 是否循环, 帧数)。"""
     cfg = cfg or motion_config()
