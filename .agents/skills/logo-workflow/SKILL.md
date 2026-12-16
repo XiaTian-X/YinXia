@@ -9,7 +9,7 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
 > 先用 `./logo repo list` 确认目标设计仓库。`default` 在 `projects/`，其他仓库独立保存于 `repositories/<名称>/` 或登记路径；下文以 default 为例。操作其他仓库时统一使用 `./logo --repo <名称> …`，路径与 Git 提交位置替换为该仓库目录。`single` 每库一个独立品牌，系列须放在支持多品牌的 `workspace` 中。
 > 设计工作一律提交到对应的**设计仓库**；根目录的系统仓库只在修改系统本身时提交。
 > 任何中间产物（描摹、调试图、脚本）都放 `.cache/<slug>/`，不要放到根目录或项目目录。缓存内不允许符号链接；临时 Python 虚拟环境例外，放 `.cache/<名称>/` 或 `.cache/<slug>/<名称>/`（名称不与项目、系统缓存目录相同）。
-> 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌标志优先引用 latest/、系列、所用字体、使用声明）。头图默认是静态主版，`[readme.hero]` 可按项目短名改用选定的动态标志（`"motion:<编号>"`），发布的 `tagline.svg` 显示在头图下方、`slogan.svg` 显示在品牌信息下方。
+> 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌标志优先引用 latest/、系列、所用字体、使用声明）。头图默认是静态主版，`[readme.hero]` 可按项目短名改用选定的动态标志（`"motion:<编号>"`），生效的标语图（选定的独立标语图，否则发布的 `tagline.svg`）显示在头图下方、`slogan.svg` 显示在品牌信息下方。
 > 可按项目短名在 `[readme.usage]` 填单行纯文本用途，在 `[readme.links]` 用数组按展示顺序列出主仓库、模板仓库或社交主页，每项填写单行 `label` 和完整的公开 HTTP/HTTPS 地址 `url`。
 > 首页的 `title` 是完整标题，`[readme.names]`、`[readme.series]` 只填追加的补充名。使用声明由许可人确认后维护在 `notice`，获取原件前必读的条件可按项目短名填入 `[readme.before_download]`，链接到同页使用声明。其他工具不要补写成品。
 > 发布、latest/ 或首页配置变化后，用 `./logo --repo <名称> index --preview` 核对看板和首页。遇到未确认改动或缺失，保留原状，核实来源、迁移要保留的内容并重新预览。只有用户明确同意替换或重建才使用 `index --confirm <预览摘要>`。正常刷新用 `index`，随后对同仓运行 `check`，核对声明、固定链接及文件摘要，将成品与来源一起提交。
@@ -119,7 +119,7 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
    修订旧版可用 `./logo release <slug> --from rN`。创建时会切换当前发布并进入 `releasing`。稿次 `vNNN` 与各品牌独立递增的成果号 `rN` 分开。发布前核对本地不可见的历史和在办编号，防止旧号重用。
 3. 放入版式（`releases/rN/layouts/`）：
    - **必需** `primary.svg`（主版，已由版本起稿）；
-   - 可选 `icon.svg`（纯图形，用于小尺寸与图标类目标，缺省时用 primary）、`horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（带文字的组合版；拼音字标用 wordmark-pinyin，英文名用 wordmark-en）、`slogan.svg`（标志与标语的组合版，文字须转曲）、`tagline.svg`（只有标语，不含标志与品牌名，用登记的字体转曲，供首页和其他项目放在标志下方）；
+   - 可选 `icon.svg`（纯图形，用于小尺寸与图标类目标，缺省时用 primary）、`horizontal.svg` / `wordmark-cn.svg` / `wordmark-en.svg` / `wordmark-pinyin.svg`（带文字的组合版；拼音字标用 wordmark-pinyin，英文名用 wordmark-en）、`slogan.svg`（标志与标语的组合版，文字须转曲）、`tagline.svg`（只有标语，不含标志与品牌名，用登记的字体转曲，供首页和其他项目放在标志下方；也可不随发布，用 `./logo tagline` 单独管理，见第 4.7 节）；
    - App 图标、网站图标与头像**不放在发布里**：需要专门设计时用 `./logo icon`（见第 4.5 节）；未选定时优先沿用本次导出的发布中已提交的对应图标或头像，再按标志自动排版
      （品牌底色 `app_background` + 图形配色 `icon_mode`）。旧发布中已提交的 `app-icon.svg` / `avatar.svg` 照常使用，新发布不再接受；
    - 单色/反白自动换色效果不好时，可提供 `<版式>.mono.svg` / `<版式>.reversed.svg`。
@@ -186,6 +186,23 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
    独立型通常写“各自设定”。不做动态标志时写“暂不规定”。统一型 / 背书型成员有动态标志而系列没有这一节时，check 与 status 会提醒。
    对比节奏：`./logo series compare <系列> --with <母品牌>=motion:001 --with <子品牌>=motion:001`，按同一时间轴逐帧取样，
    并列出系列动效语言供逐条对照；对比图发给用户。动态标志不做系列评审，用户意见追加到对应版本的 notes.md。
+
+## 4.7 标语图（./logo tagline）
+只有标语、不含标志的排版有两种来源，**按用户的需要任选其一或同时使用**，先问用户：
+- 和标志发布绑定：发布版式 `releases/rN/layouts/tagline.svg`，随发布冻结，适合出新发布时一起定稿；
+- 独立管理：`<slug>/taglines/NNN-名称/`，单独出版本迭代、不出新发布，适合标志已发布后补做，或只调整标语排版。
+
+1. `./logo tagline new <slug> <英文短名> --title "<中文名>"`（标语须已在当前发布登记），与用户填写 `tagline.md` 的“用途”“排版说明”。
+2. 起稿：`./logo tagline version <slug> 001` 按登记的标语逐行转曲、居中（字体默认项目 `[fonts] used`，`--font` 可按顺序指定多个，`--fill` 指定色板颜色）；
+   没有字体能排的行会跳过并提示。之后默认基于最新版本，`--draft` 按登记的标语重新起稿。文字只能是登记的标语，用 `./logo outline --project <slug>` 转曲，颜色用色板。提交后 `tagline.svg` 冻结。
+3. 预览：`./logo tagline preview <slug> 001[/v002]`（各配色、反白放深色底、首页 48px 与 24px 小尺寸），多个版本用 `./logo tagline compare <slug> 001`（附当前发布的 tagline.svg）；**图都发给用户**，notes.md 的“自查”如实填写。
+4. 选定：先 `./logo decision` 记录理由，再 `./logo tagline select <slug> 001 v002 --decision <编号>`。同一项目只选定一个，选定另一个会自动取消原来的并留下记录；
+   要改回发布里的 `tagline.svg`：`./logo tagline select <slug> --release --decision <编号>`。`./logo tagline list <slug>` 显示当前生效的是哪一份。
+5. 生效顺序：选定的独立标语图（文字须与该发布登记的标语一致）→ 发布里的 `tagline.svg` → 没有（引用片段改用标语文字）。
+   latest/（仍是 `<slug>-tagline[-配色]-latest.svg`）、仓库首页、`./logo latest` 的引用片段、svg 导出与 `render` 都用生效的那份；选定或取消后运行 `./logo latest <slug>` 与 `./logo index`，一起提交。
+   使用声明逐项列出授权图样时，check 会提醒尚未列入的标语图，是否纳入由许可人决定。
+6. 发布的标语改了以后：不一致的独立标语图暂不生效（check 与 status 会提醒）；问用户后 `./logo tagline follow <slug> 001 --result follow|keep --note "…"`，
+   跟进时 `./logo tagline version <slug> 001 --draft` 按新标语起稿并选定才算完成。标语没改的新发布不需要跟进。
 
 ## 5. 检查结果的处理
 - ✗ 错误：必须修复后才能提交（钩子会拦截）。

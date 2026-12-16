@@ -88,6 +88,18 @@ def _inputs(board_only: bool) -> dict[str, str | None]:
                 if not svg.is_file():
                     raise logo.LogoError(f"选定的动态标志缺失：{logo.rel(svg)}")
                 files.append(svg)
+            import taglines
+            for tdir in taglines.project_taglines(p):  # 选定的独立标语图显示在首页头图下方
+                files.append(tdir / "tagline.toml")
+                selected = taglines.tagline_cfg(tdir)["state"].get("selected", "")
+                if selected == "":
+                    continue
+                if not isinstance(selected, str) or not taglines.VERSION_RE.fullmatch(selected):
+                    raise logo.LogoError(f"{logo.rel(tdir)} 的选定版本无效")
+                svg = tdir / selected / "tagline.svg"
+                if not svg.is_file():
+                    raise logo.LogoError(f"选定的标语图缺失：{logo.rel(svg)}")
+                files.append(svg)
     for f in files:
         result[f.relative_to(repo).as_posix()] = _digest(_read(f))
     return result
