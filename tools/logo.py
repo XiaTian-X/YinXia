@@ -93,7 +93,7 @@ FROZEN_PATTERNS = [
     re.compile(r"^_series/[^/]+/covers/[^/]+/assets/\d{3}-[^/]+\.(png|jpe?g|webp)$"),  # 家族封面素材同样
     re.compile(r"^[^/]+/icons/[^/]+/v\d{3}/(icon|small)\.svg$"),  # 应用图标版本
     re.compile(r"^[^/]+/motions/[^/]+/v\d{3}/motion\.svg$"),  # 动态标志版本
-    re.compile(r"^[^/]+/taglines/[^/]+/v\d{3}/tagline\.svg$"),  # 独立标语图版本
+    re.compile(r"^[^/]+/taglines/[^/]+/v\d{3}/tagline(?:\.dark)?\.svg$"),  # 独立标语图版本（含深色版）
 ]
 
 APPEND_ONLY_PATTERNS = [
@@ -167,7 +167,7 @@ PROJECT_FILE_PATTERNS = [re.compile(p) for p in (
     r"releases/r\d+/layouts/[a-z0-9.-]+\.svg",
     r"covers/\.gitkeep",
     r"covers/\d{3}-[a-z0-9-]+/cover\.(toml|md)",
-    r"covers/\d{3}-[a-z0-9-]+/[0-9.]+x[0-9.]+\.svg",
+    r"covers/\d{3}-[a-z0-9-]+/(?:[0-9.]+x[0-9.]+|readme(?:-narrow)?(?:\.dark)?)\.svg",  # 首页头图画幅另可有深色稿
     r"covers/\d{3}-[a-z0-9-]+/assets/\d{3}-[a-z0-9-]+\.(md|png|jpe?g|webp)",
     r"latest/[a-z0-9.-]+-latest\.svg",  # 当前发布的固定地址副本，由 ./logo latest 生成
     r"icons/\d{3}-[a-z0-9-]+/icon\.(toml|md)",  # 应用图标，由 ./logo icon 管理
@@ -175,7 +175,7 @@ PROJECT_FILE_PATTERNS = [re.compile(p) for p in (
     r"motions/\d{3}-[a-z0-9-]+/motion\.(toml|md)",  # 动态标志，由 ./logo motion 管理
     r"motions/\d{3}-[a-z0-9-]+/v\d{3}/(motion\.svg|notes\.md)",
     r"taglines/\d{3}-[a-z0-9-]+/tagline\.(toml|md)",  # 独立标语图，由 ./logo tagline 管理
-    r"taglines/\d{3}-[a-z0-9-]+/v\d{3}/(tagline\.svg|notes\.md)",
+    r"taglines/\d{3}-[a-z0-9-]+/v\d{3}/(tagline\.svg|tagline\.dark\.svg|notes\.md)",  # 深色版供封面深色稿使用
 )]
 
 # 项目文档与其模板（用于检测未填写的模板占位）
@@ -613,10 +613,9 @@ def latest_name(slug: str, layout: str, mode: str) -> str:
     return f"{slug}-{layout}{'' if mode == 'color' else '-' + mode}-latest.svg"
 
 
-def latest_files(p: "Project", ldir: Path, read=None, fresh: bool = False) -> dict[str, bytes | None]:
+def latest_files(p: "Project", ldir: Path, read=None) -> dict[str, bytes]:
     """由发布版式与选定的应用图标生成 latest/ 应有的全部文件 {文件名: 内容}：与 export 的 svg 目标同源（含配色覆盖文件）。
-    read(path) 返回文件内容或 None，提交检查时读暂存区。配置了展示卡时也包括展示卡：标语路径取自已有卡片，
-    与登记对不上时 fresh=True 重新转曲（./logo latest），否则内容为 None（表示需要重新生成）。"""
+    read(path) 返回文件内容或 None，提交检查时读暂存区。有封面设为首页头图时也包括展示卡（宣传资料）。"""
     read = read or (lambda f: f.read_bytes() if f.exists() else None)
     out = {}
     for name in LOGO_LAYOUTS:
@@ -649,10 +648,7 @@ def latest_files(p: "Project", ldir: Path, read=None, fresh: bool = False) -> di
         if data is not None:
             out[latest_name(p.slug, f"motion-{mdir.name}", "color")] = data
     import cards  # 延迟导入：cards.py 依赖本模块
-    primary = {mode: out[latest_name(p.slug, "primary", mode)]
-               for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]) if latest_name(p.slug, "primary", mode) in out}
-    if primary:
-        out.update(cards.files(p, ldir, primary, read, fresh))
+    out.update(cards.files(p, read))  # 设为首页头图的封面（宣传资料）：设计稿去掉参考线
     return out
 
 
@@ -1888,11 +1884,8 @@ def cmd_latest(a) -> None:
     """把当前发布的标志版式（各配色）写入 <slug>/latest/，供外部用固定地址引用；需与发布一起提交。"""
     p = Project(a.slug)
     rid, ldir, root_version = export_release(p, None)
-    files = latest_files(p, ldir, fresh=True)
+    files = latest_files(p, ldir)
     import cards  # 延迟导入：cards.py 依赖本模块
-    for fid in cards.card_fonts(p):  # 展示卡的标语转曲所用字体
-        if p.add_font(fid):
-            print(f"已将展示卡所用字体 {fid} 写入 {p.slug} 的 [fonts] used")
     d = p.dir / "latest"
     d.mkdir(exist_ok=True)
     removed = []
@@ -1910,8 +1903,8 @@ def cmd_latest(a) -> None:
     print(f"\n在其他项目的 README 中引用（复制即用；{note}）：\n```html")
     print("\n".join(latest_snippet(p, p.release_dir(rid), set(files), base)))
     print("```")
-    if (card := cards.snippet(p, set(files), base, cards.label(p, p.release_dir(rid)))):
-        print("\n展示卡（窄屏与深色自动切换；与首页头图相同）：\n```html")
+    if (card := cards.snippet(p, set(files), base)):
+        print(f"\n展示卡（{cards.PROMO_NOTE}；窄屏与深色自动切换，与首页头图相同）：\n```html")
         print("\n".join(card))
         print("```")
 
@@ -2430,7 +2423,7 @@ def check_latest(p: "Project", cur_rel: str | None, errors: list[str], staged: b
     stale = sorted(n for n in set(expected) & names if read(d / n) != expected[n])
     import cards  # 延迟导入：cards.py 依赖本模块
     if any(cards.is_card(p.slug, n) for n in missing + extra + stale):
-        fix += "（展示卡按 repository.toml [readme.card]、当前发布登记的标语与 [readme.hero] 生成，标语改了需要字体重新转曲）"
+        fix += "（展示卡来自设为首页头图的封面，./logo cover select --readme 选定，设计稿改了要重新生成）"
     if missing or extra or stale:
         parts = ([f"缺少 {', '.join(missing)}"] if missing else []) + \
                 ([f"多余 {', '.join(extra)}"] if extra else []) + \
@@ -3345,7 +3338,9 @@ def build_readme() -> str | None:
     prompts, details = readme_brand_details(cfg, set(names))
     heroes = readme_hero(cfg, set(names))
     import cards  # 延迟导入：cards.py 依赖本模块
-    card_cfgs = cards.configs(cfg, set(names))
+    cards.reject_config(cfg)  # [readme.card] 已废弃：展示卡改由封面管理
+    raw = (lambda f: staged_bytes(f)) if STAGED_CHECK else (lambda f: f.read_bytes() if f.exists() else None)
+    card_cfgs = {p.slug for p in projects if cards.the_cover(p, raw)}  # 设了首页头图封面的品牌
     legacy_anchors = readme_legacy_anchors(cfg, names)
     if projects:
         lines += ["## 品牌", ""]
@@ -3373,10 +3368,12 @@ def build_readme() -> str | None:
         lines += [f"### {markdown_text(names[p.slug])}", ""]
         if p.slug in prompts and (rid or cfg.get("links", {}).get(p.slug)):
             lines += [f"> {prompts[p.slug]} [使用声明](#{NOTICE_ANCHOR})", ""]
+        if p.slug in heroes and p.slug in card_cfgs:
+            raise LogoError(f"repository.toml [readme.hero] {p.slug} 与首页头图封面冲突：头图只记一处，"
+                            f"删掉 [readme.hero] 中的 {p.slug}，或 ./logo cover select {p.slug} --readme --clear --decision <编号>")
         if not rid:
             if p.slug in heroes or p.slug in card_cfgs:
-                raise LogoError(f"repository.toml [readme.{'hero' if p.slug in heroes else 'card'}] {p.slug} "
-                                "尚未发布，不能指定头图")
+                raise LogoError(f"{p.slug} 尚未发布，不能指定头图（[readme.hero] 或首页头图封面）")
             lines += ["尚未发布。", ""]
             if details.get(p.slug):
                 lines += [*html_table(details[p.slug]), ""]
@@ -3386,15 +3383,13 @@ def build_readme() -> str | None:
         # 头图默认是静态主版；[readme.hero] 可改用选定的动态标志（不播放动画时显示的就是完整标志）
         hero = hero_motion(p, heroes[p.slug], exists) if p.slug in heroes else None
         slogan = read_release_slogan(p.release_dir(rid), read)
-        if p.slug in card_cfgs:  # 展示卡（标志与标语）取代头图和头图下的标语图；有 [readme.hero] 时用动态卡
-            alt = " · ".join([names[p.slug], *list(slogan.values())[:1]])
-            lines += [*cards.readme_picture(p, alt, exists, hero is not None), ""]
+        if p.slug in card_cfgs:  # 展示卡（宣传资料，来自首页头图封面）取代头图和头图下的标语图
+            lines += [*cards.readme_picture(p, f"{names[p.slug]} 宣传图", exists), ""]
         else:
             src = motion_src(p, *hero, exists) if hero else (
                 layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix())
             lines += [f'<a href="{src}"><img src="{src}" alt="{html.escape(names[p.slug])}" height="200"></a>', ""]
         import taglines  # 延迟导入：taglines.py 依赖本模块
-        raw = (lambda f: staged_bytes(f)) if STAGED_CHECK else (lambda f: f.read_bytes() if f.exists() else None)
         if p.slug not in card_cfgs and (tagline := taglines.file_src(p, ldir, exists, raw)):  # 选定的独立标语图优先，否则用发布里的 tagline.svg
             alt = html.escape(next(iter(slogan.values()), "标语"))
             lines += [f'<a href="{tagline}"><img src="{tagline}" alt="{alt}" height="48"></a>', ""]
@@ -3409,9 +3404,10 @@ def build_readme() -> str | None:
         primary = layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix()
         extra = dict(details.get(p.slug, []))
         rows = []
-        if p.slug in card_cfgs:  # 展示卡是合成图，表格第一行放主版原件
+        if p.slug in card_cfgs:  # 展示卡是宣传图，表格第一行放主版原件
             rows.append(f'<tr><td colspan="2" align="center"><a href="{primary}"><img src="{primary}" '
-                        f'alt="{html.escape(names[p.slug])}" height="96"></a><br><sub>主版原件 · 点击打开 SVG</sub></td></tr>')
+                        f'alt="{html.escape(names[p.slug])}" height="96"></a><br><sub>主版原件 · 点击打开 SVG'
+                        f'（上方为宣传图，不是标志组合）</sub></td></tr>')
         rows.append(info_row("品牌", role))
         if "用途" in extra:
             rows.append(info_row("用途", extra["用途"]))
@@ -3432,10 +3428,9 @@ def build_readme() -> str | None:
             alt = html.escape(" ".join([names[p.slug], *list(slogan.values())[:1]]))
             rows.append(info_row("标语组合版", readme_item(lockup, "标志与标语", alt, [])))
         rows += item_rows("应用图标", readme_icons(p, exists))
-        # 直接用作头图的动态标志不重复（展示卡里的不算）
-        rows += item_rows("动态标志", readme_motions(p, exists, hero[0] if hero and p.slug not in card_cfgs else None))
+        rows += item_rows("动态标志", readme_motions(p, exists, hero[0] if hero else None))  # 直接用作头图的不重复
         lines += ["<table>", *rows, "</table>", ""]
-        for fid in layout_font_ids(ldir, exists, read) + (cards.card_fonts(p) if p.slug in card_cfgs else []):
+        for fid in layout_font_ids(ldir, exists, read) + (cards.card_fonts(p, raw) if p.slug in card_cfgs else []):
             used_fonts[fid] = None
     series_lines = []
     for sid, s in groups.items():
@@ -3861,8 +3856,6 @@ def build_parser() -> argparse.ArgumentParser:
     motions.register(sub)
     import taglines  # 延迟导入：taglines.py 依赖本模块
     taglines.register(sub)
-    import cards
-    cards.register(sub)
     import series  # 延迟导入：series.py 依赖本模块
     series.register(sub)
     import importer  # 延迟导入：importer.py 依赖本模块

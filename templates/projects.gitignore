@@ -105,6 +105,7 @@
 !/*/taglines/*/v[0-9][0-9][0-9]/
 /*/taglines/*/v*/*
 !/*/taglines/*/v*/tagline.svg
+!/*/taglines/*/v*/tagline.dark.svg
 !/*/taglines/*/v*/notes.md
 
 # ── 系列记录：_series/<系列名>/ 只放行元数据与系列规则（./logo series 管理）──

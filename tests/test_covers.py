@@ -46,7 +46,9 @@ class PlatformConfigTest(unittest.TestCase):
         covers.check_platforms(errors, warnings)
         self.assertEqual((errors, warnings), ([], []))
         cfg = covers.load_config()
-        self.assertEqual(len(cfg["platform"]), 15)
+        self.assertEqual(len(cfg["platform"]), 17)
+        self.assertEqual({k: p["id"] for k, p in covers.readme_platforms().items()},
+                         {"wide": "readme", "narrow": "readme-narrow"})  # 首页头图（展示卡）
         self.assertNotIn("generic", {k for p in cfg["platform"] for k in p})  # 通用比例只在 [ratios]
         self.assertTrue({"4x3", "3x4", "1x1"} <= set(cfg["ratios"]))
 
@@ -66,6 +68,11 @@ class PlatformConfigTest(unittest.TestCase):
             "width/height 须为正整数": GOOD.replace("width = 1500\nheight = 500\nsafe", "width = 0\nheight = 500\nsafe"),
             "id 须为小写字母": GOOD.replace('id = "x"', 'id = "X_1"'),
             "缺少 name": GOOD.replace('name = "X"\n', ""),
+            "readme 只能是": GOOD.replace('ratio = "3x1"', 'ratio = "3x1"\nreadme = "tall"'),
+            "尺寸须等于画幅": GOOD.replace('"3x1" = { width = 1500, height = 500 }',
+                                     '"3x1" = { width = 3000, height = 1000 }').replace('ratio = "3x1"', 'ratio = "3x1"\nreadme = "wide"'),
+            "只能登记一个平台": GOOD.replace('ratio = "3x1"', 'ratio = "3x1"\nreadme = "wide"')
+                                + GOOD[GOOD.index("[[platform]]"):].replace('id = "x"', 'id = "y"').replace('ratio = "3x1"', 'ratio = "3x1"\nreadme = "wide"'),
         }
         for frag, text in cases.items():
             with self.subTest(frag):
@@ -89,7 +96,7 @@ class CoverCliTest(unittest.TestCase):
 
     def test_list(self):
         out = self.ws.logo("cover", "platforms").stdout
-        self.assertEqual(sum(1 for ln in out.splitlines() if "2026-" in ln), 15)
+        self.assertEqual(sum(1 for ln in out.splitlines() if "2026-" in ln), 17)
         self.assertIn("wechat-mp", out)
         only = self.ws.logo("cover", "platforms", "--ratio", "3x1").stdout
         self.assertEqual({ln.split()[0] for ln in only.splitlines() if "2026-" in ln}, {"x", "weibo", "zhihu"})

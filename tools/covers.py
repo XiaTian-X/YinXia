@@ -77,6 +77,14 @@ def check_platforms(errors: list[str], warnings: list[str]) -> None:
         for name, box in boxes:
             if len(box) != 4 or not box_inside(box, w, h):
                 errors.append(f"{tag}: {name} {box} 须为 [x, y, 宽, 高] 且落在 {w}x{h} 以内")
+        if "readme" in p:  # 首页头图：平台尺寸即画布，输出为 latest/ 中的 SVG
+            r = ratios.get(p.get("ratio"), {})
+            if p["readme"] not in README_SIZES:
+                errors.append(f"{tag}: readme 只能是 {' / '.join(README_SIZES)}")
+            elif (w, h) != (r.get("width"), r.get("height")):
+                errors.append(f"{tag}: 首页头图平台的尺寸须等于画幅 {p.get('ratio')} 的画布")
+            elif [q["id"] for q in cfg.get("platform", []) if q.get("readme") == p["readme"]] != [pid]:
+                errors.append(f"{tag}: readme = {p['readme']!r} 只能登记一个平台")
         warnings.extend(logo.spec_warnings(f"cover.{pid}", p))
     for k, v in cfg.get("rules", {}).items():
         if k not in RULE_DEFAULTS:
@@ -120,6 +128,36 @@ CSS_NAME_RE = re.compile(r"([.#])(-?[A-Za-z_][\w-]*)")
 
 def platforms_by_id() -> dict[str, dict]:
     return {p["id"]: p for p in load_config().get("platform", [])}
+
+
+README_SIZES = ("wide", "narrow")  # 首页头图：宽屏 / 窄屏（cards.py 按它生成 latest/ 中的展示卡）
+DARK_SUFFIX = ".dark"  # 首页头图画幅的深色稿：<画幅>.dark.svg（首页在深色模式下显示）
+
+
+def readme_platforms() -> dict[str, dict]:
+    """首页头图平台 {wide|narrow: 平台}。"""
+    return {p["readme"]: p for p in load_config().get("platform", []) if p.get("readme") in README_SIZES}
+
+
+def readme_ratios() -> set[str]:
+    return {p["ratio"] for p in readme_platforms().values()}
+
+
+def design_ratio(svg: Path) -> tuple[str, bool]:
+    """设计稿文件 → (画幅, 是否深色稿)。"""
+    stem = svg.stem
+    return (stem[:-len(DARK_SUFFIX)], True) if stem.endswith(DARK_SUFFIX) else (stem, False)
+
+
+def design_files(cdir: Path) -> list[Path]:
+    """封面目录中已登记画幅的设计稿（含首页头图画幅的深色稿），按文件名排序。"""
+    ratios, dark_ok = load_config()["ratios"], readme_ratios()
+    out = []
+    for svg in sorted(cdir.glob("*.svg")):
+        ratio, dark = design_ratio(svg)
+        if ratio in ratios and (not dark or ratio in dark_ok):
+            out.append(svg)
+    return out
 
 
 def needed_ratios(platform_ids: list[str]) -> list[str]:
@@ -188,7 +226,8 @@ def write_cover_cfg(cdir: Path, cfg: dict) -> None:
         f'[cover]\nname = {q(c["name"])}\ntitle = {q(c["title"])}\ncreated = {q(c["created"])}\n'
         f'{used}platforms = {lst(c["platforms"])}\n{skeleton}\n'
         f'[state]\nstatus = {q(st["status"])}\nlive_on = {lst(st["live_on"])}\n'
-        f'live_since = {q(st["live_since"])}\nupdated = {q(st["updated"])}\n', encoding="utf-8")
+        f'live_since = {q(st["live_since"])}\nupdated = {q(st["updated"])}\n'
+        + (f'readme = {q(st["readme"])}\n' if st.get("readme") else ""), encoding="utf-8")
 
 
 # -- 几何：平台在画布上的裁切窗口、安全区与共同安全区 ----------------------------
@@ -311,18 +350,19 @@ def embedded_root(p: "logo.Project", ldir: Path, layout: str, mode: str, gid: st
 
 
 def logo_group(p: "logo.Project", ldir: Path, release: str, layout: str, mode: str,
-               x: float, y: float, height: float, gid: str = "logo") -> str:
+               x: float, y: float, height: float, gid: str = "logo", box: tuple[float, float] | None = None) -> str:
     """把发布中的版式按指定配色嵌入为 <g id="logo">（家族封面为 logo-<项目>，并标注 data-project），
-    内部 id 与样式按分组隔离，用 transform 定位与缩放。"""
+    内部 id 与样式按分组隔离，用 transform 定位与缩放。box 给出时改为把版式放进这个宽高的框里（等比、居中），
+    分组只平移。"""
     root = embedded_root(p, ldir, layout, mode, gid)
     _, _, vw, vh = (float(v) for v in re.split(r"[\s,]+", root.get("viewBox").strip()))
-    root.set("width", logo.fmt_num(vw))
-    root.set("height", logo.fmt_num(vh))
-    s = height / vh
     n = logo.fmt_num
+    root.set("width", n(box[0] if box else vw))
+    root.set("height", n(box[1] if box else vh))
     project = f' data-project="{p.slug}"' if gid != "logo" else ""
+    place = f"translate({n(x)} {n(y)})" + ("" if box else f" scale({n(height / vh)})")
     return (f'<g id="{gid}"{project} data-release="{release}" data-layout="{layout}" data-mode="{mode}" '
-            f'transform="translate({n(x)} {n(y)}) scale({n(s)})">' + ET.tostring(root, encoding="unicode") + "</g>")
+            f'transform="{place}">' + ET.tostring(root, encoding="unicode") + "</g>")
 
 
 def logo_errors(p: "logo.Project", root: ET.Element, where: str) -> list[str]:
@@ -341,19 +381,208 @@ def frame_errors(root: ET.Element, g: ET.Element, where: str) -> list[str]:
     if extra:
         out.append(f"{where}: <g id=\"{g.get('id')}\"> 不能带 {', '.join(extra)}——Logo 只能移动、缩放，"
                    f"不能加透明度、滤镜、遮罩等效果")
-    m = PLACE_RE.fullmatch(g.get("transform", ""))
-    if not m or (m.group(1) is not None and float(m.group(1)) <= 0):
+    if not placement_ok(g.get("transform", "")):
         out.append(f"{where}: <g id=\"{g.get('id')}\"> 的 transform 只能是 translate(x y) scale(s)（s > 0），"
                    f"收到：{g.get('transform')!r}——Logo 不能旋转、斜切或变形")
+    return out + outer_errors(root, g, where, "Logo")
+
+
+def placement_ok(transform: str) -> bool:
+    m = PLACE_RE.fullmatch(transform)
+    return bool(m) and (m.group(1) is None or float(m.group(1)) > 0)
+
+
+def outer_errors(root: ET.Element, g: ET.Element, where: str, what: str) -> list[str]:
+    """来自发布的分组（Logo、标语）外层不能带任何会改变外观的属性。"""
+    out = []
     parents = {c: el for el in root.iter() for c in el}
     el = parents.get(g)
     while el is not None and el is not root:
         attrs = sorted(k for k in el.attrib if k != "id" and not k.startswith("data-"))
         if attrs:
             out.append(f"{where}: <g id=\"{g.get('id')}\"> 的外层 <{el.tag.split('}')[-1]}> 带有 {', '.join(attrs)}，"
-                       f"会改变 Logo 的外观；Logo 外层只能是不带效果的分组")
+                       f"会改变{what}的外观；{what}外层只能是不带效果的分组")
         el = parents.get(el)
     return out
+
+
+# -- 标语分组：生效的标语图逐行嵌入，每行只能移动、缩放 ------------------------------
+TAGLINE_ATTRS = {"id", "data-source", "data-mode"}  # 标语分组允许的属性
+TAGLINE_SOURCE_RE = re.compile(r"^(?:taglines/(\d{3}-[a-z0-9-]+)/(v\d{3})|releases/(r\d+))$")
+SKIP_TOP = {"title", "desc", "metadata"}
+
+
+def top_spans(text: str, where: str) -> list[tuple[str, int, int]]:
+    """SVG 根元素下的顶层节点 [(种类, 起, 止)]：种类为注释 "#" 或元素名。按文本定位，内容逐字保留。"""
+    m = re.search(r"<svg\b[^>]*>", text)
+    end = text.rfind("</svg>")
+    if not m or end < m.end():
+        raise logo.LogoError(f"{where}: 找不到 <svg> 根元素")
+    out, pos = [], m.end()
+    while True:
+        while pos < end and text[pos].isspace():
+            pos += 1
+        if pos >= end:
+            return out
+        if text.startswith("<!--", pos):
+            stop = text.index("-->", pos) + 3
+            out.append(("#", pos, stop))
+            pos = stop
+            continue
+        tag = re.match(r"<([A-Za-z][\w:.-]*)\b[^>]*?(/?)>", text[pos:])
+        if not tag:
+            raise logo.LogoError(f"{where}: 无法解析第 {text.count(chr(10), 0, pos) + 1} 行附近的内容")
+        name = tag.group(1)
+        if tag.group(2):
+            out.append((name, pos, pos + tag.end()))
+            pos += tag.end()
+            continue
+        depth, cur = 1, pos + tag.end()
+        for t in re.finditer(rf"<{re.escape(name)}\b[^>]*?(/?)>|</{re.escape(name)}\s*>", text[cur:]):
+            if t.group(0).startswith("</"):
+                depth -= 1
+            elif not t.group(1):
+                depth += 1
+            if depth == 0:
+                out.append((name, pos, cur + t.end()))
+                pos = cur + t.end()
+                break
+        else:
+            raise logo.LogoError(f"{where}: <{name}> 没有闭合")
+
+
+def tagline_lines(text: str, where: str) -> list[dict]:
+    """标语图的各行：根下每个 <g> 是一行（只能带 translate / scale），行前的转曲注释随行带走。
+    返回 [{"comments": 行前注释文本, "open": 去掉 transform 的开始标签属性, "inner": 行内文本, "print": 指纹}]。"""
+    lines, comments = [], []
+    for kind, a, b in top_spans(text, where):
+        piece = text[a:b]
+        if kind == "#":
+            if logo.OUTLINE_FONT_RE.search(piece):  # 只随行带走转曲记录（字体与原文），其他注释留在标语图里
+                comments.append(piece)
+            continue
+        if kind in SKIP_TOP:
+            continue
+        if kind != "g":
+            raise logo.LogoError(f"{where}: 标语图的顶层只能是逐行的 <g> 分组（收到 <{kind}>），才能逐行放进封面")
+        el = ET.fromstring(piece.replace("<g", f'<g xmlns="{logo.SVG_NS}"', 1))
+        if not placement_ok(el.get("transform", "")):
+            raise logo.LogoError(f"{where}: 第 {len(lines) + 1} 行的 transform 只能是 translate / scale，"
+                                 f"收到 {el.get('transform')!r}")
+        if any(x.get("id") or x.get("class") or x.tag.split("}")[-1] in ("style", "defs", "use") for x in el.iter()):
+            # 带 class 的行会被封面自己的类选择器改掉外观，指纹查不到
+            raise logo.LogoError(f"{where}: 第 {len(lines) + 1} 行带有 id、class、<style>、<defs> 或 <use>，不能逐行放进封面")
+        opening = re.match(r"<g\b[^>]*>", piece).group(0)
+        attrs = re.sub(r'\s(?:transform|data-line)="[^"]*"', "", opening[2:-1])
+        lines.append({"comments": comments, "attrs": attrs.rstrip(), "inner": piece[len(opening):-len("</g>")],
+                      "print": line_print(el)})
+        comments = []
+    if not lines:
+        raise logo.LogoError(f"{where}: 标语图里没有逐行的 <g> 分组")
+    return lines
+
+
+def line_print(el: ET.Element) -> str:
+    """一行标语的指纹：不计位置（transform）与行号，其余（字形、颜色）须逐一相同。"""
+    copy = ET.fromstring(ET.tostring(el))
+    for k in ("transform", "data-line"):
+        copy.attrib.pop(k, None)
+    return canonical(copy)
+
+
+def tagline_file(p: "logo.Project", source: str, dark: bool) -> Path:
+    """标语分组 data-source 指向的冻结文件：独立标语图版本（深色稿用其 tagline.dark.svg）或发布里的 tagline.svg。"""
+    import taglines  # 延迟导入：taglines.py 依赖 logo
+    m = TAGLINE_SOURCE_RE.match(source or "")
+    if not m:
+        raise logo.LogoError(f"标语分组的 data-source 须为 taglines/<编号-名称>/vNNN 或 releases/rN，收到 {source!r}")
+    if m.group(3):
+        if dark:
+            raise logo.LogoError("发布里的 tagline.svg 没有深色版；深色稿请用独立标语图及其 tagline.dark.svg")
+        return p.dir / "releases" / m.group(3) / "layouts" / "tagline.svg"
+    return p.dir / "taglines" / m.group(1) / m.group(2) / (taglines.DARK if dark else "tagline.svg")
+
+
+def effective_source(p: "logo.Project", rid: str) -> str | None:
+    """某次发布生效的标语图，写成 data-source 的形式；没有标语图时为 None。"""
+    import taglines  # 延迟导入：taglines.py 依赖 logo
+    hit = taglines.effective(p, release_layouts(p, rid))
+    if not hit:
+        return None
+    origin = hit[1]
+    return f"taglines/{origin['tagline']}/{origin['version']}" if "tagline" in origin else f"releases/{rid}"
+
+
+def tagline_group(p: "logo.Project", source: str, dark: bool, places: list[tuple[float, float, float]]) -> str:
+    """标语分组：data-source 所指标语图的各行，按 places [(x, y, 缩放)] 逐行摆放。"""
+    f = tagline_file(p, source, dark)
+    if not f.exists():
+        raise logo.LogoError(f"{logo.rel(f)} 不存在" + ("（./logo tagline dark 生成深色版）" if dark else ""))
+    lines = tagline_lines(logo.read_utf8(f), logo.rel(f))
+    if len(places) != len(lines):
+        raise logo.LogoError(f"{logo.rel(f)} 有 {len(lines)} 行，摆放位置有 {len(places)} 个")
+    n = logo.fmt_num
+    out = [f'<g id="tagline" data-source="{source}"' + (' data-mode="dark"' if dark else "") + ">"]
+    for i, (line, (x, y, k)) in enumerate(zip(lines, places), 1):
+        out += line["comments"]
+        out.append(f'<g data-line="{i}" transform="translate({n(x)} {n(y)}) scale({n(k)})"{line["attrs"]}>'
+                   f'{line["inner"]}</g>')
+    return "\n".join(out + ["</g>"])
+
+
+def tagline_errors(p: "logo.Project", root: ET.Element, where: str, read=None) -> list[str]:
+    """封面中的标语分组须与 data-source 所指的标语图逐行一致：每行出现且只出现一次，只能移动、缩放。"""
+    groups = [el for el in root.iter(f"{{{logo.SVG_NS}}}g") if el.get("id") == "tagline"]
+    if not groups:
+        return []
+    if len(groups) > 1:
+        return [f"{where}: 只能有一个 <g id=\"tagline\">"]
+    g = groups[0]
+    out = []
+    extra = sorted(k for k in g.attrib if k not in TAGLINE_ATTRS)
+    if extra:
+        out.append(f"{where}: <g id=\"tagline\"> 不能带 {', '.join(extra)}——标语只能逐行移动、缩放")
+    out += outer_errors(root, g, where, "标语")
+    mode = g.get("data-mode", "")
+    if mode not in ("", "dark"):
+        return out + [f"{where}: 标语分组的 data-mode 只能省略（浅色）或为 dark（深色版 tagline.dark.svg）"]
+    read = read or (lambda x: x.read_bytes() if x.exists() else None)
+    try:
+        f = tagline_file(p, g.get("data-source", ""), mode == "dark")
+        data = read(f)
+        if data is None:
+            return out + [f"{where}: 标语分组所指的 {logo.rel(f)} 不存在"]
+        lines = tagline_lines(logo.decode_utf8(data, f), logo.rel(f))
+    except logo.LogoError as e:
+        return out + [f"{where}: {e}"]
+    seen: dict[int, ET.Element] = {}
+    for el in g:
+        k = el.get("data-line", "")
+        if el.tag != f"{{{logo.SVG_NS}}}g" or not k.isdigit() or not 1 <= int(k) <= len(lines) or int(k) in seen:
+            out.append(f"{where}: 标语分组里只能是 {len(lines)} 行 <g data-line=\"1…{len(lines)}\">，每行一次")
+            return out
+        seen[int(k)] = el
+    if len(seen) != len(lines):
+        miss = [str(i) for i in range(1, len(lines) + 1) if i not in seen]
+        return out + [f"{where}: 标语分组缺少第 {'、'.join(miss)} 行——标语各行须完整出现"]
+    for i, el in sorted(seen.items()):
+        if not placement_ok(el.get("transform", "")):
+            out.append(f"{where}: 标语第 {i} 行的 transform 只能是 translate(x y) scale(s)（s > 0）")
+        elif line_print(el) != lines[i - 1]["print"]:
+            out.append(f"{where}: 标语第 {i} 行与 {logo.rel(f)} 不一致——标语只能逐行移动、缩放，不能改字形或颜色；"
+                       f"标语图更新后运行 ./logo cover sync-logo")
+    return out
+
+
+def outside_slogan(text: str, slogan: dict[str, str]) -> list[str]:
+    """标语分组以外、与登记标语相同的转曲文字（自排的标语）。"""
+    try:
+        a0, a1 = group_span(text, "tagline")
+        text = text[:a0] + text[a1:]
+    except logo.LogoError:
+        pass
+    keys = {logo.slogan_key(v) for v in slogan.values()}
+    return [t for t in logo.OUTLINE_TEXT_RE.findall(text) if any(k and k in logo.slogan_key(t) for k in keys)]
 
 
 def group_errors(p: "logo.Project", g: ET.Element, where: str) -> list[str]:
@@ -416,9 +645,10 @@ def cover_css_problems(text: str) -> list[str]:
         out += [s.strip() for s in sel.split(",") if not COVER_SELECTOR_RE.fullmatch(s.strip())]
     return out
 def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str], staged: bool,
-                    family: bool = False) -> ET.Element | None:
+                    family: bool = False, colors: set[str] | None = None) -> ET.Element | None:
     """封面设计稿规则：画布尺寸固定；位图只能引用已登记素材；颜色不限；文字须转曲（参考线层除外）；
-    禁止脚本、事件属性与外部资源。返回解析后的根元素。"""
+    禁止脚本、事件属性与外部资源。首页头图画幅（colors 给出时）另有：只用矢量，颜色限 colors（色板及配色）。
+    返回解析后的根元素。"""
     r = logo.rel(path)
     data = logo.staged_bytes(path) if staged else None
     try:
@@ -443,6 +673,18 @@ def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str
             errors.append(f"{r}: 禁止 <{tag}>")
         if tag in ("text", "tspan", "textPath") and not guides:
             errors.append(f"{r}: <{tag}> 文字须转曲（./logo outline）；只有参考线层可以用文字标注")
+        if colors is not None and not guides:
+            if tag == "image":
+                errors.append(f"{r}: 首页头图只能用矢量，不能放位图 <image>")
+            for attr, val in el.attrib.items():
+                if attr in logo.COLOR_ATTRS:
+                    logo.check_color_value(val, colors, f"{r} <{tag} {attr}>", errors)
+                elif attr == "style":
+                    for prop, v in logo.STYLE_COLOR_RE.findall(val):
+                        logo.check_color_value(v, colors, f"{r} <{tag} style {prop}>", errors)
+            if tag == "style" and el.text:
+                for prop, v in logo.STYLE_COLOR_RE.findall(el.text):
+                    logo.check_color_value(v, colors, f"{r} <style {prop}>", errors)
         for attr, val in el.attrib.items():
             name = attr.split("}")[-1]
             if name.lower().startswith("on"):
@@ -590,16 +832,36 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
     for key in need:
         if not logo.present(cdir / f"{key}.svg", staged):
             errors.append(f"{where}: 缺少画幅稿 {key}.svg（目标平台需要）" + ("（未暂存）" if staged else ""))
+    readme = readme_ratios()
+    read = logo.staged_bytes if staged else (lambda x: x.read_bytes() if x.exists() else None)
+    colors = None
+    if not is_family(p):  # 首页头图画幅的颜色限色板及各配色的映射色（latest/ 中的展示卡按 SVG 规范检查）
+        colors = set(p.palette.values())
+        for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
+            try:
+                colors |= set(p.mode_map(mode).values())
+            except logo.LogoError:
+                pass
+    darks = []
     for svg in sorted(cdir.glob("*.svg")):  # 目录里的每一份设计稿都按规则检查，不只是目标平台需要的
         if staged and not logo.present(svg, staged):
             continue  # 未暂存，不在这次提交中
-        if svg.stem not in ratios:
+        ratio, dark = design_ratio(svg)
+        if ratio not in ratios:
             errors.append(f"{logo.rel(svg)}: {svg.stem} 不是已登记的画幅（可选：{', '.join(ratios)}）")
             continue
-        if svg.stem not in need:
-            warnings.append(f"{logo.rel(svg)}: 当前目标平台不需要画幅 {svg.stem}"
+        if dark and (ratio not in readme or is_family(p)):
+            errors.append(f"{logo.rel(svg)}: 只有首页头图画幅（{', '.join(sorted(readme))}）可以有深色稿")
+            continue
+        if dark:
+            darks.append(ratio)
+            if not logo.present(cdir / f"{ratio}.svg", staged):
+                errors.append(f"{logo.rel(svg)}: 深色稿须有对应的浅色稿 {ratio}.svg")
+        if ratio not in need:
+            warnings.append(f"{logo.rel(svg)}: 当前目标平台不需要画幅 {ratio}"
                             f"（若是为新平台预备，可用 ./logo cover retarget 加入目标平台）")
-        root = check_cover_svg(svg, ratios[svg.stem], assets, errors, staged, is_family(p))
+        root = check_cover_svg(svg, ratios[ratio], assets, errors, staged, is_family(p),
+                               colors if ratio in readme else None)
         if root is not None and is_family(p):
             errors.extend(family_logo_errors(p, root, logo.rel(svg), c))
             fonts = {f.get("id") for f in logo.load_fonts()}  # 家族封面不属于项目：转曲字体只须已登记
@@ -613,15 +875,26 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
             if not found and g is not None and g.get("data-release") != c.get("release"):
                 errors.append(f"{logo.rel(svg)}: Logo 标注的发布 {g.get('data-release')} 与 cover.toml 记录的 "
                               f"{c.get('release')} 不一致（请用 ./logo cover sync-logo 更新，不要手改）")
+            errors.extend(tagline_errors(p, root, logo.rel(svg), read))
+            if ratio in readme:  # 宣传资料不自排标语：与登记标语相同的转曲文字只能在标语分组里
+                import taglines  # 延迟导入：taglines.py 依赖 logo
+                text = logo.decode_utf8(read(svg) or b"", svg)
+                for t in outside_slogan(text, taglines.slogan_of(p, c.get("release", ""))):
+                    errors.append(f"{logo.rel(svg)}: 转曲文字“{t}”是登记的标语，只能来自标语分组"
+                                  f"（<g id=\"tagline\">，由生效的标语图嵌入），不能自排")
+    missing_dark = [r for r in need if r in readme and darks and r not in darks]
+    if missing_dark:
+        errors.append(f"{where}: 首页头图有深色稿时，每个首页头图画幅都要有（缺少 "
+                      f"{', '.join(r + DARK_SUFFIX + '.svg' for r in missing_dark)}）")
     warnings.extend(skeleton_notes(cdir, c))
     if not any(e.startswith(where) for e in errors):  # 已有结构错误时，渲染类提醒不可靠，跳过
         warnings.extend(cover_warnings(p, cdir))
 
 
 # -- 渲染：去掉参考线，按平台“铺满后居中裁切”（预览与导出共用同一套） ----------------
-def design_root(cdir: Path, ratio: str) -> ET.Element:
-    """读入画幅设计稿并去掉参考线层。"""
-    root = ET.parse(cdir / f"{ratio}.svg").getroot()
+def design_root(cdir: Path, ratio: str, dark: bool = False) -> ET.Element:
+    """读入画幅设计稿（dark 时为深色稿）并去掉参考线层。"""
+    root = ET.parse(cdir / f"{ratio}{DARK_SUFFIX if dark else ''}.svg").getroot()
     for parent in list(root.iter()):
         for child in list(parent):
             if child.get("id") == "guides":
@@ -691,19 +964,23 @@ def cmd_preview(a) -> None:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
     rows, order = [], []
-    for ratio in [r for r in load_config()["ratios"] if any(pl["ratio"] == r for pl in platforms)]:
+    jobs = [(r, False) for r in load_config()["ratios"] if any(pl["ratio"] == r for pl in platforms)]
+    jobs += [(r, True) for r, _ in list(jobs) if (cdir / f"{r}{DARK_SUFFIX}.svg").exists()]  # 首页头图的深色稿
+    for ratio, dark in jobs:
         on_ratio = [pl for pl in platforms if pl["ratio"] == ratio]
-        root = design_root(cdir, ratio)
-        canvas = logo.render(cdir / f"{ratio}.svg", out_dir / f"{ratio}-canvas.png", width=900, resources=cdir)
+        name = ratio + (DARK_SUFFIX if dark else "")
+        root = design_root(cdir, ratio, dark)
+        canvas = logo.render(cdir / f"{name}.svg", out_dir / f"{name}-canvas.png", width=900, resources=cdir)
         crops, thumbs = [], []
         for pl in on_ratio:
-            crops.append(render_platform(cdir, root, pl, out_dir / f"{pl['id']}.png", width=600, overlay=True))
-            thumbs.append(render_platform(cdir, root, pl, out_dir / f"{pl['id']}-thumb.png", width=thumb_width(pl)))
-        row = out_dir / f"row-{ratio}.png"
+            tag = pl["id"] + (DARK_SUFFIX if dark else "")
+            crops.append(render_platform(cdir, root, pl, out_dir / f"{tag}.png", width=600, overlay=True))
+            thumbs.append(render_platform(cdir, root, pl, out_dir / f"{tag}-thumb.png", width=thumb_width(pl)))
+        row = out_dir / f"row-{name}.png"
         logo.run(["magick", "montage", str(canvas), *map(str, crops), *map(str, thumbs), "-tile",
                   f"{1 + 2 * len(on_ratio)}x", "-geometry", "+8+8", "-background", "#DDDDDD", str(row)])
         rows.append(row)
-        order.append(f"{ratio}：画布 | " + " | ".join(f"{pl['id']} 裁切" for pl in on_ratio)
+        order.append(f"{name}：画布 | " + " | ".join(f"{pl['id']} 裁切" for pl in on_ratio)
                      + " | " + " | ".join(f"{pl['id']} 缩略图" for pl in on_ratio))
     sheet = out_dir / "preview.png"
     logo.run(["magick", *map(str, rows), "-background", "#BBBBBB", "-gravity", "north", "-splice", "0x6",
@@ -789,7 +1066,7 @@ def stale_exports(p: "logo.Project", cdir: Path, cfg: dict) -> list[str]:
 
 # -- 校对辅助：关键内容越界、Logo 过小、Logo 过时（只提醒）与 sync-logo ---------------
 RULE_DEFAULTS = {"min_logo_display_px": 16, "thumb_width_landscape": 360, "thumb_width_portrait": 180}
-KEY_GROUPS = (("logo", "Logo"), ("content", "关键内容"))
+KEY_GROUPS = (("logo", "Logo"), ("tagline", "标语"), ("content", "关键内容"))
 
 
 def rules() -> dict:
@@ -839,7 +1116,7 @@ def masked_alpha(png: Path, size: tuple[int, int], rects: list, inside: bool) ->
 
 def geometry_warnings(cdir: Path, ratio: str, platforms: list[dict], groups=KEY_GROUPS) -> list[str]:
     """按平台检查关键内容（Logo、content）是否会被裁掉、超出安全区或被遮挡，以及 Logo 在手机上的显示高度。"""
-    canvas = load_config()["ratios"][ratio]
+    canvas = load_config()["ratios"][design_ratio(Path(f"{ratio}.svg"))[0]]  # 深色稿 <画幅>.dark 用其画幅的画布
     svg = cdir / f"{ratio}.svg"
     text = logo.read_utf8(svg)
     key = "cover-geometry-v1|" + json.dumps([text, canvas, platforms, rules()] + ([list(groups)] if groups != KEY_GROUPS else []),
@@ -922,10 +1199,13 @@ def cover_warnings(p: "logo.Project", cdir: Path) -> list[str]:
     plats = platforms_by_id()
     for ratio in needed_ratios(cfg["cover"]["platforms"]):
         on_ratio = [plats[t] for t in cfg["cover"]["platforms"] if plats[t]["ratio"] == ratio]
-        try:
-            out.extend(geometry_warnings(cdir, ratio, on_ratio, groups))
-        except logo.LogoError as e:
-            out.append(f"{logo.rel(cdir / (ratio + '.svg'))}: 无法完成越界检查：{e}")
+        for name in (ratio, ratio + DARK_SUFFIX):
+            if name != ratio and not (cdir / f"{name}.svg").exists():
+                continue
+            try:
+                out.extend(geometry_warnings(cdir, name, on_ratio, groups))
+            except logo.LogoError as e:
+                out.append(f"{logo.rel(cdir / (name + '.svg'))}: 无法完成越界检查：{e}")
     return out
 
 
@@ -966,6 +1246,33 @@ def swap_logo(text: str, p: "logo.Project", ldir: Path, rid: str, gid: str = "lo
     opening = re.sub(r'data-layout="[^"]*"', f'data-layout="{layout}"', opening)
     change = f"{old.get('data-release')}/{old.get('data-layout')} → {rid}/{layout}（{mode}）"
     return text[:a0] + opening + ET.tostring(root, encoding="unicode") + "</g>" + text[a1:], change
+
+
+TRANSLATE_RE = re.compile(rf"translate\(\s*({_NUM})(?:\s*[\s,]\s*({_NUM}))?\s*\)")
+
+
+def swap_tagline(text: str, p: "logo.Project", source: str | None) -> tuple[str, str | None]:
+    """把设计稿中的标语分组换成 source 所指的标语图：各行保留原来的位置与缩放，深色稿仍用深色版。没有标语分组时不变。"""
+    try:
+        a0, a1 = group_span(text, "tagline")
+    except logo.LogoError:
+        return text, None
+    old = ET.fromstring(text[a0:a1].replace("<g", f'<g xmlns="{logo.SVG_NS}"', 1))
+    if not source:
+        raise logo.LogoError("新发布没有生效的标语图，无法更新封面里的标语分组；请与用户商定后手动删除 <g id=\"tagline\">")
+    places = []
+    for el in sorted(old, key=lambda e: int(e.get("data-line")) if (e.get("data-line") or "").isdigit() else 0):
+        t, sc = TRANSLATE_RE.search(el.get("transform", "")), PLACE_RE.fullmatch(el.get("transform", ""))
+        places.append((float(t.group(1)) if t else 0.0, float(t.group(2) or 0) if t else 0.0,
+                       float(sc.group(1)) if sc and sc.group(1) else 1.0))
+    dark = old.get("data-mode") == "dark"
+    try:
+        new = tagline_group(p, source, dark, places)
+    except logo.LogoError as e:
+        raise logo.LogoError(f"无法更新标语分组：{e}；行数变了时请重新起稿（./logo cover retarget 或新建封面）")
+    if text[a0:a1] == new:
+        return text, None
+    return text[:a0] + new + text[a1:], f"{old.get('data-source')} → {source}"
 
 
 # -- 系列封面骨架：在骨架设计稿上逐字改写，换 Logo、照片转为图片区、参考线重画、标记内容原文 -----------
@@ -1085,12 +1392,14 @@ def cmd_sync_logo(a) -> None:
     ldir = release_layouts(p, rid)
     new_texts, report = {}, []
     ratios = load_config()["ratios"]
-    for svg in sorted(s for s in cdir.glob("*.svg") if s.stem in ratios):  # 含预备中的画幅，免得发布不一致
+    source = effective_source(p, rid)
+    for svg in design_files(cdir):  # 含预备中的画幅与深色稿，免得发布不一致
         old = logo.read_utf8(svg)
         new, change = swap_logo(old, p, ldir, rid)  # 发布未变也重新嵌入：旧封面的 Logo 未隔离 id 时借此更新
+        new, tchange = swap_tagline(new, p, source)
         if new != old:
             new_texts[svg] = new
-            report.append(f"{svg.stem}：{change}")
+            report.append(f"{svg.stem}：{change}" + (f"；标语 {tchange}" if tchange else ""))
     if cfg["cover"]["release"] == rid and not new_texts:
         print(f"{cdir.name} 已在使用 {rid}，无需同步")
         return
@@ -1323,8 +1632,25 @@ def cmd_new(a) -> None:
     skeleton = skeleton_choice(p, a.from_skeleton, a.no_skeleton)
     skdir = skeleton_dir(skeleton) if skeleton else None
     texts, notes, shas = {}, [], {}
+    opt = lambda k: getattr(a, k, None)  # noqa: E731  cover import 也经由这里立项，没有这些选项
+    light = card_theme(p, opt("background"), opt("rule"))
+    dark_theme = card_theme(p, opt("dark_background"), opt("dark_rule"), opt("dark_logo")) if opt("dark_background") else None
+    if (opt("dark_rule") or opt("dark_logo")) and not opt("dark_background"):
+        raise logo.LogoError("--dark-rule / --dark-logo 须与 --dark-background 一起用（深色稿的底色）")
+    readme = readme_ratios()
+    if (opt("background") or opt("rule") or opt("dark_background")) and not set(need) & readme:
+        raise logo.LogoError("--background / --rule / --dark-* 只用于首页头图画幅（readme 平台）")
     for key in need:  # 先全部生成，成功后再落盘
         on_ratio = [plats[t] for t in targets if plats[t]["ratio"] == key]
+        if key in readme and not (skdir and (skdir / f"{key}.svg").exists()):  # 首页头图：原展示卡版式
+            texts[key], note = readme_starter(p, ldir, rid, key, on_ratio, ratios[key], light, False)
+            if note:
+                notes.append(f"{key}.svg：{note}")
+            if dark_theme:
+                texts[key + DARK_SUFFIX], note = readme_starter(p, ldir, rid, key, on_ratio, ratios[key], dark_theme, True)
+                if note:
+                    notes.append(f"{key}{DARK_SUFFIX}.svg：{note}")
+            continue
         if skdir and (skdir / f"{key}.svg").exists():
             texts[key] = from_skeleton(logo.read_utf8(skdir / f"{key}.svg"), p, ldir, rid, on_ratio,
                                        ratios[key])
@@ -1352,11 +1678,92 @@ def cmd_new(a) -> None:
         if p.add_font(fid):  # 骨架中转曲文字所用的字体，与 ./logo outline --project 一样写入 [fonts] used
             print(f"骨架中的文字使用字体 {fid}，已写入 {p.slug} 的 [fonts] used")
     (p.dir / "covers" / ".gitkeep").unlink(missing_ok=True)
+    if set(need) <= readme:  # 首页头图起稿用主版（有 slogan.svg 时用它）
+        layout = "slogan" if (ldir / "slogan.svg").exists() else "primary"
     print(f"已创建封面：{logo.rel(cdir)}（画幅：{', '.join(need)}；Logo：{rid}/{layout}"
           + (f"；套用骨架 {skeleton}" if shas else "") + "）")
     for n in notes:
         print(f"⚠ {n}")
     print("下一步：填写 cover.md；在主视觉画幅定稿后延展到其他画幅；关键内容放进 <g id=\"content\">")
+    if set(need) & readme:
+        print(f"首页头图（宣传资料）：./logo cover preview {p.slug} {cid[:3]} 给用户看，确认后 "
+              f"./logo cover status {p.slug} {cid[:3]} live，再 ./logo cover select {p.slug} {cid[:3]} --readme --decision <编号>")
+
+
+def card_theme(p: "logo.Project", background: str | None, rule: str | None, mode: str | None = None) -> dict:
+    """首页头图起稿的配色：色名换成色值；底色默认为图标底色，短线默认不画，标志默认彩色。"""
+    pal = p.palette
+    for name in (background, rule):
+        if name and name not in pal:
+            raise logo.LogoError(f"色名 {name} 不在 {p.slug} 的色板中（可选：{', '.join(pal)}）")
+    modes = p.cfg.get("color_modes", {}).get("modes", ["color"])
+    if mode and mode not in modes:
+        raise logo.LogoError(f"标志配色 {mode} 不在 [color_modes] modes 中（可选：{', '.join(modes)}）")
+    if background:
+        bg = pal[background]
+    else:
+        try:
+            bg = logo.app_background(p)
+        except logo.LogoError:
+            bg = next(iter(pal.values()), "#FFFFFF")
+    return {"background": bg, "rule": pal[rule] if rule else None, "logo": mode or "color"}
+
+
+def readme_starter(p: "logo.Project", ldir: Path, rid: str, key: str, on_ratio: list[dict], canvas: dict,
+                   theme: dict, dark: bool) -> tuple[str, str | None]:
+    import cards  # 延迟导入：cards.py 依赖 logo
+    size = next(s for s, pl in readme_platforms().items() if pl["ratio"] == key)
+    return cards.starter(p, ldir, rid, size, on_ratio, canvas, theme, dark)
+
+
+def cmd_select(a) -> None:
+    """把封面设为首页头图（只记一处：cover.toml 的 [state] readme），须引用决策记录；--clear 取消。"""
+    import taglines  # 延迟导入：taglines.py 依赖 logo
+    import cards  # 延迟导入：cards.py 依赖 logo
+    p = owner_of(a.slug)
+    if is_family(p):
+        raise logo.LogoError("家族封面不能设为首页头图（首页头图属于单个品牌）")
+    if not a.readme:
+        raise logo.LogoError("目前只能把封面设为首页头图：./logo cover select <项目> <编号> --readme --decision <编号>")
+    decision = taglines.find_decision(p, a.decision)
+    ref = f"decisions/{decision.name}"
+    rec = f"- **决策**：{ref}\n"
+    chosen = [(c, cover_cfg(c)) for c in project_covers(p) if cover_cfg(c)["state"].get("readme")]
+
+    def drop(cdir: Path, cfg: dict, why: str) -> None:
+        cfg["state"]["readme"] = ""
+        cfg["state"]["updated"] = logo.today()
+        write_cover_cfg(cdir, cfg)
+        logo.append_text(cdir / "cover.md", f"\n\n### {logo.today()} 不再作为首页头图（{why}）\n{rec}")
+    if a.clear:
+        if a.cover:
+            raise logo.LogoError("--clear 取消首页头图，不再指定封面编号")
+        if not chosen:
+            raise logo.LogoError(f"{p.slug} 没有设为首页头图的封面")
+        for cdir, cfg in chosen:
+            drop(cdir, cfg, "取消")
+        print(f"已取消首页头图 {'、'.join(c.name for c, _ in chosen)}；首页改回静态主版（或 [readme.hero] 的动态标志）")
+    else:
+        if not a.cover:
+            raise logo.LogoError("用法：./logo cover select <项目> <编号> --readme --decision <编号>；取消时加 --clear")
+        cdir = cover_dir(p, a.cover)
+        if any(c == cdir for c, _ in chosen):
+            raise logo.LogoError(f"{cdir.name} 已是首页头图")
+        cfg = cover_cfg(cdir)
+        errors: list[str] = []
+        check_cover(p, cdir, errors, [])
+        errors += cards.selection_problems(p, cdir, cfg)
+        if errors:
+            raise logo.LogoError("不能设为首页头图：\n  " + "\n  ".join(dict.fromkeys(errors)))
+        for other, ocfg in chosen:
+            drop(other, ocfg, f"改用 {cdir.name}")
+        cfg["state"]["readme"] = ref
+        cfg["state"]["updated"] = logo.today()
+        write_cover_cfg(cdir, cfg)
+        logo.append_text(cdir / "cover.md", f"\n\n### {logo.today()} 设为首页头图\n{rec}")
+        print(f"已把 {cdir.name} 设为 {p.slug} 的首页头图（宣传资料）")
+    if p.cfg["state"].get("current_release"):
+        print(f"运行 ./logo latest {p.slug} 更新 latest/ 中的展示卡，再 ./logo index；与本次改动一起提交")
 
 
 def cmd_retarget(a) -> None:
@@ -1391,23 +1798,26 @@ def cmd_retarget(a) -> None:
         if not svg.exists():
             if family:  # 家族封面：用 cover.toml 记录的各成员发布起稿，与已有画幅一致
                 texts[svg], note = family_starter(p, family_logos(p, cfg["cover"]["releases"]), on_ratio, ratios[key])
+            elif key in readme_ratios():
+                texts[svg], note = readme_starter(p, ldir, rid, key, on_ratio, ratios[key], card_theme(p, None, None), False)
             else:
                 texts[svg], note = starter_svg(p, ldir, rid, layout, mode, on_ratio, ratios[key])
             report.append(f"{key}.svg：新起稿")
             if note:
                 notes.append(f"{key}.svg：{note}")
             continue
-        text = logo.read_utf8(svg)
         guides = guides_xml(on_ratio, ratios[key])
-        try:
-            g0, g1 = group_span(text, "guides")
-            updated = text[:g0] + guides + text[g1:]
-        except logo.LogoError:  # 参考线层被删掉时补回
-            end = text.rindex("</svg>")
-            updated = text[:end] + "  " + guides + "\n" + text[end:]
-        if updated != text:
-            texts[svg] = updated
-            report.append(f"{key}.svg：参考线按 {', '.join(pl['id'] for pl in on_ratio)} 更新")
+        for svg in [svg] + ([cdir / f"{key}{DARK_SUFFIX}.svg"] if (cdir / f"{key}{DARK_SUFFIX}.svg").exists() else []):
+            text = logo.read_utf8(svg)
+            try:
+                g0, g1 = group_span(text, "guides")
+                updated = text[:g0] + guides + text[g1:]
+            except logo.LogoError:  # 参考线层被删掉时补回
+                end = text.rindex("</svg>")
+                updated = text[:end] + "  " + guides + "\n" + text[end:]
+            if updated != text:
+                texts[svg] = updated
+                report.append(f"{svg.name}：参考线按 {', '.join(pl['id'] for pl in on_ratio)} 更新")
     for svg, text in texts.items():  # 全部生成成功后再写回
         svg.write_text(text, encoding="utf-8")
     cfg["cover"]["platforms"] = new
@@ -1415,7 +1825,7 @@ def cmd_retarget(a) -> None:
     write_cover_cfg(cdir, cfg)
     md = cdir / "cover.md"  # 只追加文件：在末尾记录调整
     logo.append_text(md, f"\n- {logo.today()} 目标平台调整：{', '.join(old)} → {', '.join(new)}\n")
-    unused = [s.name for s in sorted(cdir.glob("*.svg")) if s.stem not in needed_ratios(new)]
+    unused = [s.name for s in sorted(cdir.glob("*.svg")) if design_ratio(s)[0] not in needed_ratios(new)]
     print(f"已调整 {cdir.name} 的目标平台：{', '.join(old)} → {', '.join(new)}")
     for line in report:
         print(f"  {line}")
@@ -1500,6 +1910,11 @@ def register(sub) -> None:
     sk.add_argument("--from-skeleton", action="store_true", help="套用所在系列登记的封面骨架（系列成员）")
     sk.add_argument("--no-skeleton", action="store_true", help="系列已有骨架但这张封面不套用")
     c.add_argument("--members", help="家族封面的成员，逗号分隔，第一个为主品牌（先问用户），如 brand,food")
+    c.add_argument("--background", help="首页头图起稿的底色（色名，默认图标底色）")
+    c.add_argument("--rule", help="首页头图起稿在标志与标语之间的短线颜色（色名，默认不画）")
+    c.add_argument("--dark-background", help="另起首页头图的深色稿 <画幅>.dark.svg：底色（色名）")
+    c.add_argument("--dark-rule", help="深色稿的短线颜色（色名）")
+    c.add_argument("--dark-logo", help="深色稿中标志的配色（默认 color）")
     c.set_defaults(fn=cmd_new)
     c = cs.add_parser("import", help="导入外部生成的封面图作底图（Logo 由系统从发布嵌入）：先 --analyze 预演")
     c.add_argument("slug", help="项目短名；家族封面写 series:<系列名>")
@@ -1553,6 +1968,13 @@ def register(sub) -> None:
     c.add_argument("--release", help="目标发布（默认 current_release）")
     c.add_argument("--member", help="家族封面：只同步这个成员的 Logo")
     c.set_defaults(fn=cmd_sync_logo)
+    c = cs.add_parser("select", help="把封面设为首页头图（宣传资料，须引用决策记录）；--clear 取消")
+    c.add_argument("slug")
+    c.add_argument("cover", nargs="?", help="封面编号，如 001")
+    c.add_argument("--readme", action="store_true", required=True, help="设为设计仓库首页的头图（展示卡）")
+    c.add_argument("--clear", action="store_true", help="取消首页头图")
+    c.add_argument("--decision", required=True, help="决策记录编号，如 003")
+    c.set_defaults(fn=cmd_select)
     c = cs.add_parser("status", help="记录封面状态：draft / live / archived")
     c.add_argument("slug")
     c.add_argument("cover")

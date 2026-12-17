@@ -3,6 +3,8 @@
 # [ratios]  画幅：同一画幅的平台共用一份设计稿，画布尺寸即起稿尺寸；
 # [[platform]] 平台：导出时从所属画幅的画布“铺满后居中裁切”到平台尺寸；
 #              safe / occlusions 为平台尺寸下的 [x, y, 宽, 高]（安全区 / 头像等遮挡区）。
+#              readme = "wide" / "narrow"：设计仓库首页头图（宣传资料），尺寸须等于画幅画布，只能用矢量，
+#              可另有深色稿 <画幅>.dark.svg；选定后由 ./logo latest 生成到 latest/（见 ./logo cover select --readme）。
 # 规格依据：basis = official（须有官方 source）/ common（业内通用，须写 verify_note）/ generic（泛用比例）；
 #           超过 12 个月未复核会提醒。
 
@@ -22,6 +24,8 @@ thumb_width_portrait = 180   # 竖版与方形
 "3x4" = { width = 1200, height = 1600, label = "竖版 3:4" }
 "9x16" = { width = 1080, height = 1920, label = "竖屏 9:16" }
 "1x1" = { width = 1080, height = 1080, label = "方形 1:1" }
+"readme" = { width = 1280, height = 600, label = "首页头图（宽屏）" }
+"readme-narrow" = { width = 720, height = 608, label = "首页头图（窄屏）" }
 
 [[platform]]
 id = "youtube"
@@ -171,3 +175,25 @@ height = 500
 basis = "generic"
 verified_on = "2026-10-13"
 verify_note = "知乎个人主页背景图未找到官方或可靠的通用尺寸，按通用宽幅 3:1 导出，上传时以平台裁切预览为准"
+
+[[platform]]
+id = "readme"
+name = "设计仓库首页头图（宽屏）"
+ratio = "readme"
+width = 1280
+height = 600
+readme = "wide"
+basis = "generic"
+verified_on = "2026-12-17"
+verify_note = "印夏生成的设计仓库首页（GitHub README）头图，宽屏显示；GitHub 按 100% 宽度缩放，没有平台规格"
+
+[[platform]]
+id = "readme-narrow"
+name = "设计仓库首页头图（窄屏）"
+ratio = "readme-narrow"
+width = 720
+height = 608
+readme = "narrow"
+basis = "generic"
+verified_on = "2026-12-17"
+verify_note = "印夏生成的设计仓库首页（GitHub README）头图，屏宽 640 px 以下时显示"

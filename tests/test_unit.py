@@ -440,61 +440,15 @@ class SkillDocsTest(unittest.TestCase):
 
 
 class CardUnitTest(unittest.TestCase):
-    """展示卡的纯函数：嵌入原件逐字保留、拼装可重复、标语路径只在转曲记录对得上时复用。"""
+    """展示卡文件名：宽窄 × 浅深，名为 card 的图标不算展示卡。"""
 
-    MOTION = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" fill="#112233">'
-              '<!-- outline: font=inter size=100.0 text="A" -->'
-              '<rect id="r" width="200" height="100"><animate attributeName="opacity" values="0;1" dur="1s"/></rect>'
-              '<use href="#r"/></svg>\n')
-
-    def card(self, **kw) -> dict:
+    def test_names(self):
         import cards
-        line = {"field": "英文", "text": "Hi", "font": "inter", "color": "#445566"}
-        return {"name": "demo-card-motion-latest.svg", "size": "wide", "theme": "light", "motion": True,
-                "logo": self.MOTION, "source": "demo/motions/001-x/v001/motion.svg", "background": "#FFFFFF",
-                "rule": None, "lines": [line], "label": "Demo · Hi", **kw}, cards
-
-    def frag(self, cards, card) -> tuple[str, str]:
-        head, mid = cards.expected_comment(card["lines"][0])
-        return f"{head}harfbuzz-0{mid}1,-70,90,2 advance=95 -->", "M0 0H10V10Z"
-
-    def test_embed_keeps_source_verbatim(self):
-        card, cards = self.card()
-        data = cards.compose(card, [self.frag(cards, card)])
-        text = data.decode("utf-8")
-        self.assertEqual(data, cards.compose(card, [self.frag(cards, card)]))  # 同样的输入，同样的字节
-        body = self.MOTION[self.MOTION.index(">") + 1:self.MOTION.rindex("</svg>")]
-        self.assertIn('<svg x="340" y="64" width="600" height="300" xmlns="http://www.w3.org/2000/svg" '
-                      'viewBox="0 0 200 100" fill="#112233">' + body + "</svg>", text)  # 根属性与内容都保留
-        self.assertIn('viewBox="0 0 1280 543"', text)  # 一行标语：高度随内容
-        with tempfile.TemporaryDirectory() as td:
-            svg = Path(td) / "c.svg"
-            svg.write_bytes(data)
-            errors: list[str] = []
-            logo.check_svg(svg, {"#FFFFFF", "#445566", "#112233"}, errors, [], animated=True)
-            self.assertEqual(errors, [])
-        # 已有卡片里的标语路径：与登记的文字、字体对得上才复用
-        self.assertEqual(cards.fragments(data, card), [self.frag(cards, card)])
-        other = {**card, "lines": [{**card["lines"][0], "text": "Hello"}]}
-        self.assertIsNone(cards.fragments(data, other))
-        self.assertIsNone(cards.fragments(data.replace(b'd="M0 0H10V10Z"', b'd="M0 0" onload="x"'), card))
-        self.assertIsNone(cards.fragments(None, card))
-
-    def test_names_and_config(self):
-        import cards
-        self.assertEqual(cards.card_name("demo", "narrow", "dark", True), "demo-card-narrow-dark-motion-latest.svg")
+        self.assertEqual(cards.card_name("demo", "narrow", True), "demo-card-narrow-dark-latest.svg")
+        self.assertEqual(cards.card_name("demo", "wide", False), "demo-card-latest.svg")
         self.assertTrue(cards.is_card("demo", "demo-card-latest.svg"))
         self.assertFalse(cards.is_card("demo", "demo-primary-latest.svg"))
         self.assertFalse(cards.is_card("demo", "demo-icon-001-card-latest.svg"))  # 名为 card 的图标不是展示卡
-        good = {"fonts": {"英文": "inter"}, "light": {"background": "a", "text": ["b"]}}
-        self.assertEqual(cards.configs({"card": {"demo": good}}, {"demo"})["demo"]["layout"], "center")
-        for bad, msg in (({**good, "light": {"background": "a", "text": []}}, "text 须为 1～3 个色名"),
-                         ({**good, "fonts": {"English": "inter"}}, "键只能是"),
-                         ({"fonts": good["fonts"]}, "缺少 light"),
-                         ({**good, "size": 3}, "不认识的键：size")):
-            with self.assertRaises(logo.LogoError) as e:
-                cards.configs({"card": {"demo": bad}}, {"demo"})
-            self.assertIn(msg, str(e.exception))
 
 
 if __name__ == "__main__":
