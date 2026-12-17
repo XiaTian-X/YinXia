@@ -150,7 +150,8 @@ def selection_problems(p: "logo.Project", cdir: Path, cfg: dict, read=None) -> l
     if not wide or wide not in c.get("platforms", []):
         return [f"{where}: 目标平台没有首页头图 {wide or 'readme'}（./logo cover retarget 加入，起稿后给用户看）"]
     if st.get("status") != "live" or wide not in st.get("live_on", []):
-        out.append(f"{where}: 首页头图须已上线：给用户看过后 ./logo cover status {p.slug} {cdir.name[:3]} live")
+        out.append(f"{where}: 首页头图须已上线：给用户看过后 ./logo cover status {p.slug} {cdir.name[:3]} live；"
+                   f"不再用作首页头图时 ./logo cover select {p.slug} --readme --clear --decision <编号>")
     cur = p.cfg.get("state", {}).get("current_release")
     if c.get("release") != cur:
         out.append(f"{where}: 首页头图的 Logo 来自 {c.get('release')}，不是当前发布 {cur}；"

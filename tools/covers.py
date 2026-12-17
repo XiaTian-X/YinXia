@@ -1874,6 +1874,11 @@ def cmd_status(a) -> None:
     if bad:
         raise logo.LogoError(f"不是该封面的目标平台：{', '.join(bad)}（目标：{', '.join(targets)}）")
     st = cfg["state"]
+    wide = readme_platforms().get("wide", {}).get("id")
+    if st.get("readme") and (a.status != "live" or wide not in on):  # 首页头图要一直在线
+        raise logo.LogoError(f"{cdir.name} 是 {p.slug} 的首页头图，须在 {wide} 上保持上线；要下线先换掉或取消："
+                             f"{logo.cli_prefix()} cover select {p.slug} <新编号> --readme --decision <编号>，"
+                             f"或 {logo.cli_prefix()} cover select {p.slug} --readme --clear --decision <编号>")
     st["status"], st["live_on"] = a.status, on
     st["live_since"] = logo.today() if a.status == "live" else ""
     st["updated"] = logo.today()
