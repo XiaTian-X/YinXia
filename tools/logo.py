@@ -501,6 +501,9 @@ class Project:
         files += sorted((self.dir / "icons").glob("*/v[0-9][0-9][0-9]/*.svg"))  # 应用图标同样计入
         files += sorted((self.dir / "motions").glob("*/v[0-9][0-9][0-9]/motion.svg"))  # 动态标志同样计入
         files += sorted((self.dir / "taglines").glob("*/v[0-9][0-9][0-9]/tagline.svg"))  # 独立标语图同样计入
+        import cards  # 延迟导入：cards.py 依赖本模块
+        files += [f for f in sorted((self.dir / "latest").glob(f"{self.slug}-card*-latest.svg"))
+                  if cards.is_card(self.slug, f.name)]  # 展示卡里的标语同样计入
         found: dict[str, list[str]] = {}
         for f in files:
             if not f.exists():
@@ -610,9 +613,10 @@ def latest_name(slug: str, layout: str, mode: str) -> str:
     return f"{slug}-{layout}{'' if mode == 'color' else '-' + mode}-latest.svg"
 
 
-def latest_files(p: "Project", ldir: Path, read=None) -> dict[str, bytes]:
+def latest_files(p: "Project", ldir: Path, read=None, fresh: bool = False) -> dict[str, bytes | None]:
     """由发布版式与选定的应用图标生成 latest/ 应有的全部文件 {文件名: 内容}：与 export 的 svg 目标同源（含配色覆盖文件）。
-    read(path) 返回文件内容或 None，提交检查时读暂存区。"""
+    read(path) 返回文件内容或 None，提交检查时读暂存区。配置了展示卡时也包括展示卡：标语路径取自已有卡片，
+    与登记对不上时 fresh=True 重新转曲（./logo latest），否则内容为 None（表示需要重新生成）。"""
     read = read or (lambda f: f.read_bytes() if f.exists() else None)
     out = {}
     for name in LOGO_LAYOUTS:
@@ -644,6 +648,11 @@ def latest_files(p: "Project", ldir: Path, read=None) -> dict[str, bytes]:
         data = read(mdir / sel / "motion.svg") if sel else None
         if data is not None:
             out[latest_name(p.slug, f"motion-{mdir.name}", "color")] = data
+    import cards  # 延迟导入：cards.py 依赖本模块
+    primary = {mode: out[latest_name(p.slug, "primary", mode)]
+               for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]) if latest_name(p.slug, "primary", mode) in out}
+    if primary:
+        out.update(cards.files(p, ldir, primary, read, fresh))
     return out
 
 
@@ -1879,7 +1888,11 @@ def cmd_latest(a) -> None:
     """把当前发布的标志版式（各配色）写入 <slug>/latest/，供外部用固定地址引用；需与发布一起提交。"""
     p = Project(a.slug)
     rid, ldir, root_version = export_release(p, None)
-    files = latest_files(p, ldir)
+    files = latest_files(p, ldir, fresh=True)
+    import cards  # 延迟导入：cards.py 依赖本模块
+    for fid in cards.card_fonts(p):  # 展示卡的标语转曲所用字体
+        if p.add_font(fid):
+            print(f"已将展示卡所用字体 {fid} 写入 {p.slug} 的 [fonts] used")
     d = p.dir / "latest"
     d.mkdir(exist_ok=True)
     removed = []
@@ -1897,6 +1910,10 @@ def cmd_latest(a) -> None:
     print(f"\n在其他项目的 README 中引用（复制即用；{note}）：\n```html")
     print("\n".join(latest_snippet(p, p.release_dir(rid), set(files), base)))
     print("```")
+    if (card := cards.snippet(p, set(files), base, cards.label(p, p.release_dir(rid)))):
+        print("\n展示卡（窄屏与深色自动切换；与首页头图相同）：\n```html")
+        print("\n".join(card))
+        print("```")
 
 
 GITHUB_ORIGIN_RE = re.compile(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
@@ -2355,6 +2372,8 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
         warnings.extend(release_doc_warnings(p, cur_rel, committed))
 
     check_latest(p, cur_rel if cur_rel in release_versions else None, errors, staged, indexed, committed)
+    import cards  # 延迟导入：cards.py 依赖本模块
+    cards.check_cards(p, errors, warnings, staged)
 
     if sel_ver and "selected_version" in valid and (cur_rel not in release_versions
                                                     or release_versions[cur_rel] != sel_ver):
@@ -2409,11 +2428,14 @@ def check_latest(p: "Project", cur_rel: str | None, errors: list[str], staged: b
     missing = sorted(set(expected) - names)
     extra = sorted(names - set(expected))
     stale = sorted(n for n in set(expected) & names if read(d / n) != expected[n])
+    import cards  # 延迟导入：cards.py 依赖本模块
+    if any(cards.is_card(p.slug, n) for n in missing + extra + stale):
+        fix += "（展示卡按 repository.toml [readme.card]、当前发布登记的标语与 [readme.hero] 生成，标语改了需要字体重新转曲）"
     if missing or extra or stale:
         parts = ([f"缺少 {', '.join(missing)}"] if missing else []) + \
                 ([f"多余 {', '.join(extra)}"] if extra else []) + \
                 ([f"内容与发布不一致 {', '.join(stale)}"] if stale else [])
-        errors.append(f"{rel(d)}: 与当前发布 {cur_rel}（含选定的应用图标、动态标志与标语图）不一致（{'；'.join(parts)}）；{fix}")
+        errors.append(f"{rel(d)}: 与当前发布 {cur_rel}（含选定的应用图标、动态标志、标语图与展示卡）不一致（{'；'.join(parts)}）；{fix}")
 
 
 def license_review_path(entry: dict) -> Path:
@@ -3300,6 +3322,8 @@ def build_readme() -> str | None:
              for p in projects}
     prompts, details = readme_brand_details(cfg, set(names))
     heroes = readme_hero(cfg, set(names))
+    import cards  # 延迟导入：cards.py 依赖本模块
+    card_cfgs = cards.configs(cfg, set(names))
     legacy_anchors = readme_legacy_anchors(cfg, names)
     if projects:
         lines += ["## 品牌", ""]
@@ -3312,8 +3336,9 @@ def build_readme() -> str | None:
         if p.slug in prompts and (rid or cfg.get("links", {}).get(p.slug)):
             lines += [f"> {prompts[p.slug]} [使用声明](#{NOTICE_ANCHOR})", ""]
         if not rid:
-            if p.slug in heroes:
-                raise LogoError(f"repository.toml [readme.hero] {p.slug} 尚未发布，不能指定头图")
+            if p.slug in heroes or p.slug in card_cfgs:
+                raise LogoError(f"repository.toml [readme.{'hero' if p.slug in heroes else 'card'}] {p.slug} "
+                                "尚未发布，不能指定头图")
             lines += ["尚未发布。", ""]
             if details.get(p.slug):
                 lines += [*details[p.slug], ""]
@@ -3322,13 +3347,17 @@ def build_readme() -> str | None:
         latest = p.dir / "latest" / latest_name(p.slug, "primary", "color")
         # 头图默认是静态主版；[readme.hero] 可改用选定的动态标志（不播放动画时显示的就是完整标志）
         hero = hero_motion(p, heroes[p.slug], exists) if p.slug in heroes else None
-        src = motion_src(p, *hero, exists) if hero else (
-            layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix())
-        lines += [f'<a href="{src}"><img src="{src}" alt="{html.escape(names[p.slug])}" height="200"></a>', ""]
         slogan = read_release_slogan(p.release_dir(rid), read)
+        if p.slug in card_cfgs:  # 展示卡（标志与标语）取代头图和头图下的标语图；有 [readme.hero] 时用动态卡
+            alt = " · ".join([names[p.slug], *list(slogan.values())[:1]])
+            lines += [*cards.readme_picture(p, alt, exists, hero is not None), ""]
+        else:
+            src = motion_src(p, *hero, exists) if hero else (
+                layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix())
+            lines += [f'<a href="{src}"><img src="{src}" alt="{html.escape(names[p.slug])}" height="200"></a>', ""]
         import taglines  # 延迟导入：taglines.py 依赖本模块
         raw = (lambda f: staged_bytes(f)) if STAGED_CHECK else (lambda f: f.read_bytes() if f.exists() else None)
-        if (tagline := taglines.file_src(p, ldir, exists, raw)):  # 选定的独立标语图优先，否则用发布里的 tagline.svg
+        if p.slug not in card_cfgs and (tagline := taglines.file_src(p, ldir, exists, raw)):  # 选定的独立标语图优先，否则用发布里的 tagline.svg
             alt = html.escape(next(iter(slogan.values()), "标语"))
             lines += [f'<a href="{tagline}"><img src="{tagline}" alt="{alt}" height="48"></a>', ""]
         m = series.membership(p)
@@ -3351,7 +3380,7 @@ def build_readme() -> str | None:
         for b in (lockup_block, block, motion_block):
             if b:
                 lines += [*b, ""]
-        for fid in layout_font_ids(ldir, exists, read):
+        for fid in layout_font_ids(ldir, exists, read) + (cards.card_fonts(p) if p.slug in card_cfgs else []):
             used_fonts[fid] = None
     series_lines = []
     for sid, s in groups.items():
@@ -3774,6 +3803,8 @@ def build_parser() -> argparse.ArgumentParser:
     motions.register(sub)
     import taglines  # 延迟导入：taglines.py 依赖本模块
     taglines.register(sub)
+    import cards
+    cards.register(sub)
     import series  # 延迟导入：series.py 依赖本模块
     series.register(sub)
     import importer  # 延迟导入：importer.py 依赖本模块

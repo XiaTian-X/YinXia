@@ -246,6 +246,17 @@ YinXia/                           # 系统仓库
 - 若点击图片或链接取得原件前有须知条件，在 `[readme.before_download]` 中以项目短名填写经许可人确认的单行纯文本。提示会出现在该品牌首个获取入口之前，并链接到末尾的“使用声明”。此时 `notice` 应提供完整声明或原文入口。没有此类限制时省略该项。仅写普通用途或页首简介可能让从品牌标题进入的读者错过限制。
 - `[readme.names]` 和 `[readme.series]` 分别按品牌短名和系列短名**追加**拼音或英文等单行纯文本。例如已有项目名“晴夏”，希望显示“晴夏 QíngXià”，只填 `QíngXià`。原名已经完整时，省略该项或留空。系列未填补充名时，名称后保留括号内的系列 ID。
 - 品牌头图默认是当前发布的静态主版。选定的动态标志与主版同构时，可在 `[readme.hero]` 中按项目短名改用它，如 `demo = "motion:002"`。它的静态画面须与当前主版一致（不播放动画的环境显示的就是它），`check` 会渲染比对并提醒；该动画不再在列表下方重复。生效的标语图（选定的独立标语图，否则发布里的 `tagline.svg`）显示在头图下方，有 `slogan.svg`（标志与标语）时显示在品牌信息下方，登记的标语文字照常列出。
+- 想让头图同时带上标语，可在 `[readme.card.<项目短名>]` 中配置展示卡：组合标志居中，其下是朱色短线和登记的各行标语。展示卡取代头图和头图下的标语图，窄屏（640 px 以下）与深色模式自动切换。中文键名须加引号，色名取自该品牌色板：
+
+  ```toml
+  [readme.card.demo]
+  layout = "center"                     # 目前只有居中版式；尺寸、字号与断点由版式固定
+  fonts = { "中文" = "lxgw-wenkai-medium", "英文" = "lxgw-wenkai-medium", "拼音" = "lxgw-pinyin-regular" }
+  light = { background = "paper", rule = "vermilion", text = ["indigo_5", "indigo_4", "indigo_3"] }
+  dark = { background = "indigo_5", rule = "vermilion", text = ["indigo_1", "indigo_2"] }  # 可省略；logo = "reversed" 可换主版配色
+  ```
+
+  `fonts` 须覆盖发布登记的每一行标语。`text` 依次用于各行，不够时沿用最后一个；`rule` 省略时不画短线。卡片由 `./logo latest` 生成到 `latest/`，文件为 `<slug>-card[-narrow][-dark]-latest.svg`，主版原件嵌入，标语按登记文字转曲。`[readme.hero]` 选了动态标志时，另出一套 `-motion` 动态卡，首页改用它。先用 `./logo card preview <slug>` 渲染给用户看，确认后再写入。`check` 不需要字体：它取出卡片里已转曲的标语，按当前的发布、选定成品与配置重新拼装并逐字节比对。配置、标语或主版改了以后要重新运行 `./logo latest`。静态卡超过 100 KB、动态卡超过 400 KB 时会提醒。
 - 品牌改名时，可在 `[readme.legacy_anchors]` 中按项目短名保留旧链接。例如旧链接末尾是 `#晴夏-qíng-xià`，可填 `demo = ["晴夏-qíng-xià"]`。从旧页面核对锚点，填解码后的文字，不带 `#` 或 GitHub 添加的 `user-content-` 前缀。印夏会在对应标题前生成隐形锚点。请核对它与简介、声明中的自定义入口没有重名，发布后分别试用新旧链接。旧版印夏会忽略此表，协作者重新生成首页前须先更新工具。没有旧链接时省略此表。
 
 要在某个品牌下展示项目仓库、独立模板仓库或社交主页，可在 `[readme.links]` 中以该品牌的项目短名列出公开链接。每项填写单行名称 `label` 和完整的 HTTP 或 HTTPS 地址 `url`，首页按数组顺序展示。模板仓库公开后再添加其地址。`[readme.usage]` 可以单独填写一句用途说明，值为单行纯文本。假设仓库中已有项目 `demo`，可添加以下配置。
@@ -367,7 +378,7 @@ flowchart LR
 - `release.md`：填写发布说明和标语（中文、英文、拼音，没有写“无”），并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。标语随发布冻结，改标语要出新发布；有 `slogan.svg` 或 `tagline.svg` 时检查会核对转曲文字与登记的标语一致，`tagline.svg` 里不能有标语以外的文字。
 - `guide.md`：填完标志结构、名称写法、最小尺寸、安全留白、错误用法与商标检索情况，它会随交付物一起导出；所用字体及授权在导出时自动附上。
 
-需要固定地址时，**先核对外部引用**。刷新会覆盖当前副本，删除已不再提供的 `*-latest.svg`。若有入口将失效，先安排迁移。运行 `./logo latest demo` 可将标志各版式和配色写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，选定的应用图标写入 `demo-icon-<编号-名称>-latest.svg`，生效的标语图写入 `demo-tagline[-<配色>]-latest.svg`。命令最后会打印一段给其他项目 README 引用的 HTML：居中的主版（有反白版时深色模式自动切换），其下是生效的标语图，没有时用登记的标语文字；设计仓库是 GitHub 远程时地址指向当前分支，推送后生效。启用 `latest/` 后，每次发布或变更选定图标都要刷新并一起提交。
+需要固定地址时，**先核对外部引用**。刷新会覆盖当前副本，删除已不再提供的 `*-latest.svg`。若有入口将失效，先安排迁移。运行 `./logo latest demo` 可将标志各版式和配色写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，选定的应用图标写入 `demo-icon-<编号-名称>-latest.svg`，生效的标语图写入 `demo-tagline[-<配色>]-latest.svg`，配置了展示卡时写入 `demo-card…-latest.svg`。命令最后会打印一段给其他项目 README 引用的 HTML：居中的主版（有反白版时深色模式自动切换），其下是生效的标语图，没有时用登记的标语文字；有展示卡时另附一段展示卡的 `<picture>`。设计仓库是 GitHub 远程时地址指向当前分支，推送后生效。启用 `latest/` 后，每次发布或变更选定图标都要刷新并一起提交。
 
 ```bash
 ./logo preview demo r1
@@ -441,6 +452,7 @@ git -C projects diff --cached --no-ext-diff --no-textconv
 | 应用图标与头像 | `./logo icon`；App 图标、网站图标、社交头像从标志派生、单独设计迭代，记录依据的标志发布，选定须引用决策，标志改版后记录是否跟进。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.5 节 |
 | 动态标志 | `./logo motion`；开场或循环动画由标志派生、单独设计迭代，`motion.md` 记录动效含义。母版只用 `./logo motion rules` 列出的 SMIL 子集（淡入、位移缩放旋转、形变、描边生长与遮罩逐笔露出），预览输出关键帧与 GIF，选定须引用决策，标志改版后记录是否跟进。系列在 `series.md` 的“动效语言”约定共同的动作与节奏，可用 `./logo series compare … --with <项目>=motion:001` 逐帧对比。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.6 节 |
 | 标语图 | `./logo tagline`；只有标语的排版可不随发布、单独设计迭代：首版按登记的标语与项目字体转曲起稿，选定须引用决策，同一项目只选定一个，`select --release` 改回发布里的 `tagline.svg`。选定且文字与当前发布的标语一致时优先生效，latest/、首页、引用片段与 svg 导出都用它；标语改了以后记录是否跟进。详见 [Logo 工作流](.agents/skills/logo-workflow/SKILL.md) 第 4.7 节 |
+| 首页展示卡 | 在 `repository.toml` 的 `[readme.card.<项目短名>]` 配置；`./logo card preview` 渲染给用户看，确认后 `./logo latest` 写入 `latest/`，`./logo index` 用它取代头图与标语图。详见上文[生成看板与首页](#生成看板与首页) |
 | 单张渲染 | 会覆盖 `dist/render/<发布号>/` 中的同名文件。示例 `./logo render demo primary --mode mono --size 800` |
 
 查看完整参数：

@@ -9,7 +9,7 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
 > 先用 `./logo repo list` 确认目标设计仓库。`default` 在 `projects/`，其他仓库独立保存于 `repositories/<名称>/` 或登记路径；下文以 default 为例。操作其他仓库时统一使用 `./logo --repo <名称> …`，路径与 Git 提交位置替换为该仓库目录。`single` 每库一个独立品牌，系列须放在支持多品牌的 `workspace` 中。
 > 设计工作一律提交到对应的**设计仓库**；根目录的系统仓库只在修改系统本身时提交。
 > 任何中间产物（描摹、调试图、脚本）都放 `.cache/<slug>/`，不要放到根目录或项目目录。缓存内不允许符号链接；临时 Python 虚拟环境例外，放 `.cache/<名称>/` 或 `.cache/<slug>/<名称>/`（名称不与项目、系统缓存目录相同）。
-> 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌标志优先引用 latest/、系列、所用字体、使用声明）。头图默认是静态主版，`[readme.hero]` 可按项目短名改用选定的动态标志（`"motion:<编号>"`），生效的标语图（选定的独立标语图，否则发布的 `tagline.svg`）显示在头图下方、`slogan.svg` 显示在品牌信息下方。
+> 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌标志优先引用 latest/、系列、所用字体、使用声明）。头图默认是静态主版，`[readme.hero]` 可按项目短名改用选定的动态标志（`"motion:<编号>"`），生效的标语图（选定的独立标语图，否则发布的 `tagline.svg`）显示在头图下方、`slogan.svg` 显示在品牌信息下方。配置了 `[readme.card.<slug>]` 展示卡时，由它取代头图和标语图（见 4.8 节）。
 > 可按项目短名在 `[readme.usage]` 填单行纯文本用途，在 `[readme.links]` 用数组按展示顺序列出主仓库、模板仓库或社交主页，每项填写单行 `label` 和完整的公开 HTTP/HTTPS 地址 `url`。
 > 首页的 `title` 是完整标题，`[readme.names]`、`[readme.series]` 只填追加的补充名。使用声明由许可人确认后维护在 `notice`，获取原件前必读的条件可按项目短名填入 `[readme.before_download]`，链接到同页使用声明。其他工具不要补写成品。
 > 发布、latest/ 或首页配置变化后，用 `./logo --repo <名称> index --preview` 核对看板和首页。遇到未确认改动或缺失，保留原状，核实来源、迁移要保留的内容并重新预览。只有用户明确同意替换或重建才使用 `index --confirm <预览摘要>`。正常刷新用 `index`，随后对同仓运行 `check`，核对声明、固定链接及文件摘要，将成品与来源一起提交。
@@ -203,6 +203,14 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
    使用声明逐项列出授权图样时，check 会提醒尚未列入的标语图，是否纳入由许可人决定。
 6. 发布的标语改了以后：不一致的独立标语图暂不生效（check 与 status 会提醒）；问用户后 `./logo tagline follow <slug> 001 --result follow|keep --note "…"`，
    跟进时 `./logo tagline version <slug> 001 --draft` 按新标语起稿并选定才算完成。标语没改的新发布不需要跟进。
+
+## 4.8 首页展示卡（[readme.card]）
+展示卡是首页头图卡片：组合标志居中，其下是朱色短线和发布登记的各行标语，宽版和窄版（640 px 以下）各有浅色版和可选的深色版。
+1. 先问用户：首页头图要不要带标语、配色（浅色底与可选的深色底、各行文字色、短线色，都用色板色名）、各行标语所用字体（须已登记并通过授权复核），以及有 `[readme.hero]` 时是否接受动态卡。
+2. 在设计仓库 `repository.toml` 加 `[readme.card.<slug>]`（`layout = "center"`、`fonts = { "中文" = …, "英文" = …, "拼音" = … }`、`light`、可选 `dark`，写法见系统 README）。`fonts` 须覆盖登记的每一行标语。
+3. 预览：`./logo card preview <slug>` 按配置渲染 PNG，不写 latest/；**图都发给用户**，按反馈调整配置。
+4. 用户确认后 `./logo latest <slug>`：卡片写入 `latest/<slug>-card[-narrow][-dark][-motion]-latest.svg`，所用字体写入 `[fonts] used`。再 `./logo index`，首页头图换成 `<picture>`，不再显示头图下的标语图。与配置一起提交。
+5. 卡片不能手改。改配置、出新发布、改标语、换 `[readme.hero]` 的动态标志后都要重新运行 `./logo latest`，否则 check 会报 latest/ 与当前发布不一致。check 不需要字体，只有标语或字体改了才需要字体重新转曲。体积超过提醒线时告诉用户。
 
 ## 5. 检查结果的处理
 - ✗ 错误：必须修复后才能提交（钩子会拦截）。

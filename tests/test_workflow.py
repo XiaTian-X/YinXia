@@ -332,6 +332,121 @@ class TaglineTest(unittest.TestCase):
         self.assertIn("标语 r1 → r2：跟进", (tdir / "tagline.md").read_text(encoding="utf-8"))
 
 
+@unittest.skipUnless(HAS_RENDER and any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 resvg、magick 与 Inter")
+class CardTest(unittest.TestCase):
+    """展示卡：按 [readme.card] 由 ./logo latest 生成到 latest/，首页用它取代头图与标语图；检查不需要字体。"""
+
+    CARD = ('\n[readme.card.demo]\nlayout = "center"\nfonts = { "英文" = "inter", "拼音" = "inter" }\n'
+            'light = { background = "secondary", rule = "primary", text = ["ink", "primary"] }\n'
+            'dark = { background = "ink", text = ["secondary"], logo = "reversed" }\n')
+
+    def setUp(self):
+        self.ws = Workspace(with_fonts=True)
+        self.addCleanup(self.ws.cleanup)
+        ws = self.ws
+        self.p = ws.new_project()
+        ws.new_version()
+        self.assertEqual(ws.commit("projects", "[demo] A-v001").returncode, 0)
+        ws.logo("decision", "demo", "finalize-a-v001", "--title", "定稿")
+        fill_doc(next((self.p / "decisions").glob("*.md")))
+        ws.logo("release", "demo", "--from", "A-v001")
+        r1 = self.p / "releases" / "r1"
+        (r1 / "layouts" / "primary.svg").write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
+        (r1 / "layouts" / "tagline.svg").write_text(TAGLINE_SVG.format(text="Better every day"), encoding="utf-8")
+        md = r1 / "release.md"
+        text = md.read_text(encoding="utf-8")
+        for key, value in (("中文", "无"), ("英文", "Better every day"), ("拼音", "Rì rì jīng jìn")):
+            text = "\n".join(f"- **{key}**：{value}" if line.startswith(f"- **{key}**：（") else line
+                             for line in text.splitlines()) + "\n"
+        md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
+        fill_doc(md)
+        fill_doc(r1 / "guide.md")
+        self.meta = ws.projects / "repository.toml"
+        old = self.meta.read_text(encoding="utf-8") if self.meta.exists() else '[repository]\nkind = "workspace"\n'
+        self.meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n' + self.CARD, encoding="utf-8")
+        self.latest = self.p / "latest"
+
+    def commit(self, msg: str):
+        self.ws.logo("index")
+        return self.ws.commit("projects", msg)
+
+    def names(self) -> list[str]:
+        return sorted(f.name for f in self.latest.glob("demo-card*"))
+
+    def test_cards_replace_hero_and_survive_without_fonts(self):
+        ws = self.ws
+        out = ws.logo("latest", "demo").stdout
+        self.assertIn("已将展示卡所用字体 inter 写入", out)
+        self.assertIn('srcset="demo/latest/demo-card-narrow-dark-latest.svg"', out)  # 引用片段附展示卡
+        self.assertEqual(self.names(), ["demo-card-dark-latest.svg", "demo-card-latest.svg",
+                                        "demo-card-narrow-dark-latest.svg", "demo-card-narrow-latest.svg"])
+        card = (self.latest / "demo-card-latest.svg").read_text(encoding="utf-8")
+        self.assertIn('aria-label="Demo · Better every day"', card)
+        self.assertIn('text="Better every day"', card)
+        self.assertIn('text="Rì rì jīng jìn"', card)
+        self.assertNotIn("<text", card)
+        self.assertIn('<svg x="490" y="64" width="300" height="300" xmlns=', card)  # 方形主版放进最大框，原件嵌入
+        dark = (self.latest / "demo-card-dark-latest.svg").read_text(encoding="utf-8")
+        self.assertIn('fill="#FFFFFF"', dark)  # 深色主题用反白主版
+        self.assertNotIn('fill="#00897B"', dark.split("<!-- 嵌入：")[0])
+        self.assertIn('"inter"', (self.p / "project.toml").read_text(encoding="utf-8"))
+        r = self.commit("[demo] release r1")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertIn('<source media="(max-width: 640px) and (prefers-color-scheme: dark)" '
+                      'srcset="demo/latest/demo-card-narrow-dark-latest.svg">', readme)
+        self.assertIn('<img src="demo/latest/demo-card-latest.svg"', readme)
+        self.assertNotIn('height="200"', readme)  # 展示卡取代头图
+        self.assertNotIn("demo-tagline-latest.svg", readme)  # 也取代头图下的标语图
+        self.assertIn("- 标语：Better every day · Rì rì jīng jìn", readme)
+
+        # 没有字体也能检查和重新对齐：标语路径取自已有卡片
+        font = next(f for f in FONT_BINARIES if f.name == "Inter-Regular.ttf")
+        local = ws.root / font.relative_to(logo.ROOT)
+        hidden = local.with_name("hidden.bin")
+        local.rename(hidden)
+        self.addCleanup(lambda: hidden.exists() and hidden.rename(local))
+        self.assertIn("检查通过", ws.logo("check").stdout)
+        ws.logo("latest", "demo")
+        self.assertEqual(ws.git("projects", "status", "--porcelain").stdout.strip(), "")
+
+        # 手改卡片：重新拼装对不上，提交被拦截
+        f = self.latest / "demo-card-latest.svg"
+        f.write_text(card.replace('fill="#111111"><path', 'fill="#666666"><path', 1), encoding="utf-8")
+        r = ws.commit("projects", "手改展示卡")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("demo-card-latest.svg", "\n".join(ws.blocked(r)))
+        f.write_text(card, encoding="utf-8")
+
+        # 改配置：去掉深色主题后卡片过期，latest 删除多余的深色卡
+        self.meta.write_text(self.meta.read_text(encoding="utf-8").replace(
+            'dark = { background = "ink", text = ["secondary"], logo = "reversed" }\n', ""), encoding="utf-8")
+        self.assertIn("多余 demo-card-dark-latest.svg", ws.logo("check", ok=False).stdout)
+        ws.logo("latest", "demo")
+        self.assertEqual(self.names(), ["demo-card-latest.svg", "demo-card-narrow-latest.svg"])
+        ws.logo("index")
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("prefers-color-scheme: dark", readme.split("## 品牌")[1].split("- 角色")[0])
+
+        # 卡片缺失时需要重新转曲：没有字体时 latest 明确报错
+        (self.latest / "demo-card-narrow-latest.svg").unlink()
+        self.assertIn("字体文件未下载", ws.logo("latest", "demo", ok=False).stderr)
+
+    def test_config_errors(self):
+        ws = self.ws
+        base = self.meta.read_text(encoding="utf-8")
+        for bad, msg in ((('"英文" = "inter", "拼音" = "inter"', '"英文" = "inter"'), "缺少拼音标语所用的字体"),
+                         (('background = "secondary"', 'background = "teal"'), "teal 不在 demo 的色板中"),
+                         (('layout = "center"', 'layout = "left"'), "layout 可选：center"),
+                         (('logo = "reversed"', 'logo = "neon"'), "logo 配色 neon 不在 [color_modes] modes 中")):
+            self.meta.write_text(base.replace(*bad), encoding="utf-8")
+            self.assertIn(msg, ws.logo("latest", "demo", ok=False).stderr)
+        self.meta.write_text(base.replace("[readme.card.demo]", "[readme.card.nobody]"), encoding="utf-8")
+        self.assertIn("[readme.card.nobody] 不是本仓库的项目短名", ws.logo("index", ok=False).stderr)
+        self.meta.write_text(base, encoding="utf-8")
+        self.assertIn("latest/ 缺少 demo-card-latest.svg", ws.logo("index", ok=False).stderr)  # 首页需要先生成卡片
+
+
 class LatestTest(unittest.TestCase):
     """latest/：当前发布的固定地址副本，由 ./logo latest 生成，提交时必须与当前发布一致。"""
 
@@ -367,7 +482,7 @@ class LatestTest(unittest.TestCase):
         ws.logo("index")
         r = ws.commit("projects", "[demo] release r2")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("与当前发布 r2（含选定的应用图标、动态标志与标语图）不一致", "\n".join(ws.blocked(r)))
+        self.assertIn("与当前发布 r2（含选定的应用图标、动态标志、标语图与展示卡）不一致", "\n".join(ws.blocked(r)))
         ws.logo("latest", "demo")
         self.assertFalse((d / "demo-icon-latest.svg").exists())
         r = ws.commit("projects", "[demo] release r2")
