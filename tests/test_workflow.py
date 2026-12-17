@@ -112,7 +112,7 @@ class SloganTest(unittest.TestCase):
         old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
         meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
         ws.logo("index")
-        self.assertIn("- 标语：日日精进 · Better every day", (ws.projects / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("<tr><td nowrap><b>标语</b></td><td>日日精进 · Better every day</td></tr>", (ws.projects / "README.md").read_text(encoding="utf-8"))
         self.assertIn("标语（当前发布 r1）：中文 日日精进 / 英文 Better every day", ws.logo("handoff", "brief", "demo").stdout)
         out = ws.logo("release", "demo", "--from", "r1").stdout  # 新发布带上上一版的标语，提交前可改
         self.assertIn("已创建发布：r2", out)
@@ -174,8 +174,8 @@ class SloganTest(unittest.TestCase):
         hero = '<a href="demo/latest/demo-primary-latest.svg"><img src="demo/latest/demo-primary-latest.svg"'
         line = '<a href="demo/latest/demo-tagline-latest.svg"><img src="demo/latest/demo-tagline-latest.svg" alt="日日精进" height="48"></a>'
         self.assertLess(readme.index(hero), readme.index(line))  # 标语图紧跟头图
-        self.assertLess(readme.index(line), readme.index("- 标语：日日精进"))
-        self.assertIn("- 标语组合版：[标志与标语](demo/latest/demo-slogan-latest.svg)", readme)
+        self.assertLess(readme.index(line), readme.index("<b>标语</b></td><td>日日精进"))
+        self.assertIn('<tr><td nowrap><b>标语组合版</b></td><td><a href="demo/latest/demo-slogan-latest.svg">标志与标语</a></td></tr>', readme)
         self.assertIn('<img src="demo/latest/demo-slogan-latest.svg" alt="Demo 日日精进" height="120">', readme)
 
 
@@ -398,7 +398,7 @@ class CardTest(unittest.TestCase):
         self.assertIn('<img src="demo/latest/demo-card-latest.svg"', readme)
         self.assertNotIn('height="200"', readme)  # 展示卡取代头图
         self.assertNotIn("demo-tagline-latest.svg", readme)  # 也取代头图下的标语图
-        self.assertIn("- 标语：Better every day · Rì rì jīng jìn", readme)
+        self.assertNotIn("<b>标语</b>", readme)  # 展示卡里已有标语，信息表不再重复
 
         # 没有字体也能检查和重新对齐：标语路径取自已有卡片
         font = next(f for f in FONT_BINARIES if f.name == "Inter-Regular.ttf")
@@ -560,7 +560,8 @@ class ReadmeTest(unittest.TestCase):
         prepare_release(ws)  # 发布后 README 引用发布版式，并列出所用字体（无转曲文字时不列）
         text = self.readme.read_text(encoding="utf-8")
         self.assertIn('src="demo/releases/r1/layouts/primary.svg"', text)
-        self.assertIn("[r1](demo/releases/r1/release.md)", text)
+        self.assertIn('<a href="demo/releases/r1/release.md">r1</a>', text)
+        self.assertNotIn("<table>\n<tr><td align", text)  # 只有一个品牌时不放品牌导航
         self.assertNotIn("## 标志所用字体", text)
         ws.logo("latest", "demo")
         ws.logo("index")
@@ -593,8 +594,9 @@ class ReadmeTest(unittest.TestCase):
         self.assertIn(r"# 仓库 \[A&amp;B\] &lt;图&gt;", text.splitlines())
         self.assertIn("**简介**", text)
         self.assertIn("[声明](terms.md)", text)
-        self.assertIn("- 角色：母品牌 · 系列：青林（grove）", text)
-        self.assertIn("- [青林（grove）](_series/grove/series.md) · 独立型：母品牌：青禾", text)
+        self.assertIn("<tr><td nowrap><b>角色</b></td><td>母品牌 · 系列：青林（grove）</td></tr>", text)
+        self.assertIn('<tr><td nowrap><b>系列</b></td><td><a href="_series/grove/series.md">青林（grove）</a> · 独立型</td></tr>\n'
+                      '<tr><td nowrap><b>母品牌</b></td><td><a href="#brand-demo">青禾</a></td></tr>', text)
         self.assertNotIn("_series/empty", text)
         self.assertIn(r"## 系列：空 &#124; 林 \#\# 标题（empty，独立型）", ws.read("projects/PROJECTS.md"))
 
@@ -606,9 +608,9 @@ class ReadmeTest(unittest.TestCase):
         text = self.readme.read_text(encoding="utf-8")
         name = r'A&amp;B\_1 \[图\](fake) &#124; "晴" \#\# 标题 Démo'
         self.assertIn(f"### {name}", text.splitlines())
-        self.assertIn(f"母品牌：{name}", text)
+        self.assertIn('<b>母品牌</b></td><td><a href="#brand-demo">A&amp;B_1 [图](fake) | "晴" ## 标题 Démo</a>', text)
         self.assertIn('alt="A&amp;B_1 [图](fake) | &quot;晴&quot; ## 标题 Démo"', text)
-        self.assertEqual(text.count(r"青林 G\_\[林\]"), 2)
+        self.assertEqual(text.count("青林 G_[林]"), 2)
         self.assertIn(r'"晴"<br>\#\# 标题', ws.read("projects/PROJECTS.md"))
 
         # 预组字与组合音标等价，保留主名原文，不重复追加。
@@ -668,7 +670,10 @@ class ReadmeTest(unittest.TestCase):
         line = "> 仅限 A&amp;B 预览。 [使用声明](#yinxia-usage-notice)"
         self.assertEqual(text.count(line), 1)
         self.assertLess(text.index("### Demo"), text.index(line))
-        self.assertLess(text.index(line), text.index("<img"))
+        self.assertLess(text.index(line), text.index('<a href="demo/'))  # 早于第一个原件入口
+        nav = text.split("<table>")[1].split("</table>")[0]  # 品牌导航的缩略图只跳到品牌的固定锚点，不打开原件
+        self.assertIn('<a href="#brand-demo"><img src="demo/releases/r1/layouts/primary.svg"', nav)
+        self.assertNotIn('<a href="demo/', nav)
         self.assertEqual(text.count("## 使用声明"), 1)
         self.assertIn('<a name="yinxia-usage-notice"></a>\n\n## 使用声明', text)
         self.meta.write_text('[repository]\nkind="workspace"\n[readme]\ntitle="示例"\n' + prompt)
@@ -708,14 +713,13 @@ class ReadmeTest(unittest.TestCase):
         ws.logo("index")
         draft = self.readme.read_text(encoding="utf-8")
         self.assertIn("尚未发布。", draft)
-        usage_line, = [line for line in draft.splitlines() if line.startswith("- 用途：")]
-        self.assertIn("头像", usage_line)
-        self.assertNotIn("*头像*", usage_line)
+        usage_line, = [line for line in draft.splitlines() if "<b>用途</b>" in line]
+        self.assertIn("使用 *头像* 与 &lt;标记&gt;", usage_line)  # HTML 信息表中按字面显示
         self.assertNotIn("<标记>", usage_line)
-        link_line, = [line for line in draft.splitlines() if line.startswith("- 相关链接：")]
-        self.assertIn("[主仓库](<https://example.org/main>)", link_line)
+        link_line, = [line for line in draft.splitlines() if "<b>相关链接</b>" in line]
+        self.assertIn('<a href="https://example.org/main">主仓库</a>', link_line)
         self.assertLess(link_line.index("主仓库"), link_line.index("模板"))
-        self.assertNotIn("[模板 [旧版]]", link_line)
+        self.assertIn(">模板 [旧版]</a>", link_line)
         self.assertIn("a(b)?a=1&amp;copy;=2", link_line)
 
         prepare_release(ws)
@@ -725,8 +729,16 @@ class ReadmeTest(unittest.TestCase):
         self.assertIn(usage_line, demo)
         self.assertIn(link_line, demo)
         self.assertIn('<a href="demo/releases/r1/layouts/primary.svg"><img', demo)
-        self.assertNotIn("- 用途：", alpha)
-        self.assertNotIn("- 相关链接：", alpha)
+        self.assertNotIn("<b>用途</b>", alpha)
+        self.assertNotIn("<b>相关链接</b>", alpha)
+
+    def test_brand_heading_must_not_take_a_fixed_anchor(self):
+        self.configure()
+        self.ws.logo("index")
+        readme = self.readme.read_bytes()
+        self.ws.logo("new", "another", "--name", "Brand Demo")  # GitHub 会为该标题生成 brand-demo
+        self.assertIn("品牌固定锚点 brand-demo", self.ws.logo("index", ok=False).stderr)
+        self.assertEqual(self.readme.read_bytes(), readme)
 
     def test_legacy_anchors_follow_brand_and_preserve_existing_output(self):
         ws = self.ws
@@ -742,10 +754,12 @@ class ReadmeTest(unittest.TestCase):
         self.assertEqual(self.readme.read_bytes(), original)
         ws.logo("index")
         text = self.readme.read_text()
-        self.assertIn('<a name="示例-shì-lì"></a>\n\n<a name="demo_old"></a>\n\n### Demo Démo\n', text)
-        self.assertIn('<a name="early-alpha"></a>\n\n### Alpha\n', text)
+        self.assertIn('<a name="brand-demo"></a>\n\n<a name="示例-shì-lì"></a>\n\n<a name="demo_old"></a>\n\n'
+                      '### Demo Démo\n', text)  # 固定锚点在前，旧锚点随后
+        self.assertIn('<a name="brand-alpha"></a>\n\n<a name="early-alpha"></a>\n\n### Alpha\n', text)
         self.assertIn('alt="Demo Démo"', text)
-        self.assertEqual(text.count('<a name='), 3)
+        self.assertEqual(text.count('<a name='), original.decode().count('<a name=') + 3)
+        self.assertIn('<a href="#brand-alpha">Alpha</a>', text)  # 品牌导航链接到固定锚点
         self.assertIn("不变", ws.logo("index").stdout)
         self.assertEqual(ws.commit("projects", "兼容旧入口").returncode, 0)
         self.meta.write_text(config)
@@ -785,6 +799,7 @@ class ReadmeTest(unittest.TestCase):
             ("legacy_anchors", '{ demo = ["使用声明"] }'),
             ("legacy_anchors", '{ demo = ["yinxia-usage-notice"] }'),
             ("legacy_anchors", '{ demo = ["user-content-old"] }'),
+            ("legacy_anchors", '{ demo = ["brand-demo"] }'),  # 品牌固定锚点
             ("before_download", '{ unknown = "用途" }'),
             ("before_download", '{ demo = "第一行\\n第二行" }'),
             ("usage", '{ demo = "第一行\\n第二行" }'),
@@ -811,8 +826,8 @@ class ReadmeTest(unittest.TestCase):
             f.write('  { label = "站点 [IPv6]", url = "http://[2001:db8::1]:8443/demo?a=1&b=2" },\n')
             f.write("]\n")
         self.ws.logo("index")
-        line = "- 相关链接：" + " · ".join(f"[项目](<{url}>)" for url in urls)
-        line += r' · <a href="http://[2001:db8::1]:8443/demo?a=1&amp;b=2">站点 \[IPv6\]</a>'
+        line = "<tr><td nowrap><b>相关链接</b></td><td>" + " · ".join(f'<a href="{url}">项目</a>' for url in urls)
+        line += ' · <a href="http://[2001:db8::1]:8443/demo?a=1&amp;b=2">站点 [IPv6]</a></td></tr>'
         self.assertIn(line, self.readme.read_text(encoding="utf-8").splitlines())
 
     def test_brand_links_checked_from_staged_config(self):
