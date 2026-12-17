@@ -9,7 +9,7 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
 > 先用 `./logo repo list` 确认目标设计仓库。`default` 在 `projects/`，其他仓库独立保存于 `repositories/<名称>/` 或登记路径；下文以 default 为例。操作其他仓库时统一使用 `./logo --repo <名称> …`，路径与 Git 提交位置替换为该仓库目录。`single` 每库一个独立品牌，系列须放在支持多品牌的 `workspace` 中。
 > 设计工作一律提交到对应的**设计仓库**；根目录的系统仓库只在修改系统本身时提交。
 > 任何中间产物（描摹、调试图、脚本）都放 `.cache/<slug>/`，不要放到根目录或项目目录。缓存内不允许符号链接；临时 Python 虚拟环境例外，放 `.cache/<名称>/` 或 `.cache/<slug>/<名称>/`（名称不与项目、系统缓存目录相同）。
-> 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌导航、品牌标志优先引用 latest/、信息表与缩略图表、系列表、所用字体、使用声明；每个品牌标题前有固定锚点 `#brand-<slug>`）。头图默认是静态主版，`[readme.hero]` 可按项目短名改用选定的动态标志（`"motion:<编号>"`），生效的标语图（选定的独立标语图，否则发布的 `tagline.svg`）显示在头图下方、`slogan.svg` 显示在信息表下方。配置了 `[readme.card.<slug>]` 展示卡时，由它取代头图和标语图（见 4.8 节）。
+> 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌导航、品牌标志优先引用 latest/、每个品牌一张信息表（含标语、取用、应用图标与动态标志）、系列表、所用字体、使用声明；每个品牌标题前有固定锚点 `#brand-<slug>`）。头图默认是静态主版，`[readme.hero]` 可按项目短名改用选定的动态标志（`"motion:<编号>"`），生效的标语图（选定的独立标语图，否则发布的 `tagline.svg`）显示在头图下方、`slogan.svg` 列在信息表中。配置了 `[readme.card.<slug>]` 展示卡时，由它取代头图和标语图（见 4.8 节）。
 > 可按项目短名在 `[readme.usage]` 填单行纯文本用途，在 `[readme.links]` 用数组按展示顺序列出主仓库、模板仓库或社交主页，每项填写单行 `label` 和完整的公开 HTTP/HTTPS 地址 `url`。
 > 首页的 `title` 是完整标题，`[readme.names]`、`[readme.series]` 只填追加的补充名。使用声明由许可人确认后维护在 `notice`，获取原件前必读的条件可按项目短名填入 `[readme.before_download]`，链接到同页使用声明。其他工具不要补写成品。
 > 发布、latest/ 或首页配置变化后，用 `./logo --repo <名称> index --preview` 核对看板和首页。遇到未确认改动或缺失，保留原状，核实来源、迁移要保留的内容并重新预览。只有用户明确同意替换或重建才使用 `index --confirm <预览摘要>`。正常刷新用 `index`，随后对同仓运行 `check`，核对声明、固定链接及文件摘要，将成品与来源一起提交。

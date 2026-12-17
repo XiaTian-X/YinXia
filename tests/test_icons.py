@@ -84,15 +84,16 @@ class IconWorkflowTest(unittest.TestCase):
         meta = ws.projects / "repository.toml"
         old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
         meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
-        ws.logo("index")  # 应用图标放在信息表下方的缩略图表：一行图、一行名称与用途，都链接到固定地址
+        ws.logo("index")  # 应用图标在信息表中各占一行：图在上，名称、用途、版本与说明在下，都链接到固定地址
         src = "demo/latest/demo-icon-001-app-latest.svg"
         readme = (ws.projects / "README.md").read_text(encoding="utf-8")
-        thumb = lambda s, alt: f'<td align="center"><a href="{s}"><img src="{s}" alt="{alt}" height="80"></a></td>'
-        cap = lambda s, name, uses="": f'<td align="center"><sub><a href="{s}">{name}</a>{uses}</sub></td>'
-        self.assertIn(f"<table>\n<tr>{thumb(src, '演示图标')}</tr>\n"
-                      f"<tr>{cap(src, '演示图标', '<br>App 图标、网站图标')}</tr>\n</table>\n", readme)
+        doc = lambda key: f'v001 · <a href="demo/icons/{key}/icon.md">说明</a>'
+        item = lambda s, name, notes: (f'<td><a href="{s}"><img src="{s}" alt="{name}" height="64"></a><br>'
+                                       f'<a href="{s}">{name}</a><br><sub>{notes}</sub></td></tr>')
+        self.assertIn('<tr><td nowrap><b>应用图标</b></td>' + item(src, "演示图标", "App 图标、网站图标<br>" + doc("001-app")),
+                      readme)
 
-        # 多个应用图标：每个图标一列；名称与用途相同时不重复写用途
+        # 多个应用图标：共用一格标签；名称与用途相同时不重复写用途
         aidir, avdir = self.new_icon("avatar", "avatar")
         (avdir / "icon.svg").write_text(LAYERED, encoding="utf-8")
         ws.logo("icon", "select", "demo", aidir.name[:3], "v001", "--decision", self.decision("pick-avatar"))
@@ -102,8 +103,9 @@ class IconWorkflowTest(unittest.TestCase):
         ws.logo("latest", "demo")
         ws.logo("index")
         asrc = f"demo/latest/demo-icon-{aidir.name}-latest.svg"
-        self.assertIn(f"<tr>{thumb(src, '演示图标')}{thumb(asrc, '社交头像')}</tr>\n"
-                      f"<tr>{cap(src, '演示图标', '<br>App 图标、网站图标')}{cap(asrc, '社交头像')}</tr>\n",
+        self.assertIn('<tr><td nowrap rowspan="2"><b>应用图标</b></td>'
+                      + item(src, "演示图标", "App 图标、网站图标<br>" + doc("001-app"))
+                      + "\n<tr>" + item(asrc, "社交头像", doc(aidir.name)),
                       (ws.projects / "README.md").read_text(encoding="utf-8"))
         self.assertEqual(ws.commit("projects", "[demo] latest").returncode, 0)
         (vdir / "icon.svg").write_text(LAYERED.replace("#666666", PRIMARY), encoding="utf-8")
@@ -246,12 +248,12 @@ class IconRulesTest(unittest.TestCase):
                     f'[icon]\ntitle = {json.dumps(title, ensure_ascii=False)}\n[state]\nselected = "v001"\n',
                     encoding="utf-8")
                 cells = logo.readme_icons(project, Path.exists)
-                text = "\n".join(img + cap for img, cap in cells)
+                text = "\n".join(cells)
                 self.assertIn('<a href="demo/icons/001-app/v001/icon.svg">A&amp;B_1</a>', text)
                 self.assertIn('alt="A&amp;B_1"', text)
             self.assertEqual(len(cells), 2)
-            self.assertIn('alt="图 | [像] &quot;晴&quot;"', cells[1][0])  # HTML 中 | 与方括号按字面
-            self.assertIn('>图 | [像] "晴"</a>', cells[1][1])
+            self.assertIn('alt="图 | [像] &quot;晴&quot;"', cells[1])  # HTML 中 | 与方括号按字面
+            self.assertIn('>图 | [像] "晴"</a>', cells[1])
 
     def test_paths_and_templates(self):
         import logo

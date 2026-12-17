@@ -3096,7 +3096,7 @@ def readme_brand_details(cfg: dict, slugs: set[str]) -> tuple[dict[str, str], di
                     raise LogoError(f"{field} 需要由 label、url 组成的链接数组")
                 links = [readme_link(item, f"{field} 第 {i} 项") for i, item in enumerate(value, 1)]
                 if links:
-                    lines.append(("相关链接", " · ".join(links)))
+                    lines.append(("链接", " · ".join(links)))
     return prompts, details
 
 
@@ -3109,15 +3109,27 @@ def brand_anchor(slug: str) -> str:
     return f"brand-{slug}"
 
 
+def info_row(label: str, value: str, rowspan: int = 1) -> str:
+    """信息表的一行：左栏为标签（不换行），右栏为已转义的 HTML；rowspan=0 表示与上一行共用标签格。"""
+    span = f' rowspan="{rowspan}"' if rowspan > 1 else ""
+    head = "" if rowspan == 0 else f"<td nowrap{span}><b>{label}</b></td>"
+    return f"<tr>{head}<td>{value}</td></tr>"
+
+
 def html_table(rows: list[tuple[str, str]]) -> list[str]:
-    """两列信息表：左栏为标签（不换行），右栏为已转义的 HTML。各行都是单行，HTML 块中间不会断开。"""
-    return ["<table>", *(f"<tr><td nowrap><b>{k}</b></td><td>{v}</td></tr>" for k, v in rows), "</table>"]
+    """两列信息表。各行都是单行，HTML 块中间不会断开。"""
+    return ["<table>", *(info_row(k, v) for k, v in rows), "</table>"]
 
 
-def thumb_table(cells: list[tuple[str, str]]) -> list[str]:
-    """缩略图表：一行图、一行说明，每项一列（应用图标与动态标志放在一起）。"""
-    return ["<table>", "<tr>" + "".join(f'<td align="center">{img}</td>' for img, _ in cells) + "</tr>",
-            "<tr>" + "".join(f'<td align="center"><sub>{cap}</sub></td>' for _, cap in cells) + "</tr>", "</table>"]
+def item_rows(label: str, items: list[str]) -> list[str]:
+    """同类成品各占一行（图在上、名称与说明在下），共用左栏的标签格。"""
+    return [info_row(label, item, len(items) if i == 0 else 0) for i, item in enumerate(items)]
+
+
+def readme_item(src: str, name: str, alt: str, notes: list[str]) -> str:
+    """信息表中的一个成品：缩略图与名称都链接到原件，下方小字为用途、版本与说明链接。"""
+    sub = f"<br><sub>{'<br>'.join(notes)}</sub>" if notes else ""
+    return f'<a href="{src}"><img src="{src}" alt="{alt}" height="64"></a><br><a href="{src}">{name}</a>{sub}'
 
 
 def readme_legacy_anchors(cfg: dict, names: dict[str, str]) -> dict[str, list[str]]:
@@ -3190,9 +3202,9 @@ def notice_gaps() -> list[str]:
     return out
 
 
-def readme_icons(p: Project, exists) -> list[tuple[str, str]]:
-    """首页缩略图表中的选定应用图标 [(图, 说明)]：图与名称都链接到 latest/ 固定地址（没有时链接版本文件），
-    用途与名称不同时写在名称下方。没有选定的图标时为空。"""
+def readme_icons(p: Project, exists) -> list[str]:
+    """首页信息表中的选定应用图标（每项一格 HTML）：图与名称都链接到 latest/ 固定地址（没有时链接版本文件），
+    下方小字为用途（与名称不同时）、选定版本与 icon.md 说明。没有选定的图标时为空。"""
     import icons  # 延迟导入：icons.py 依赖本模块
     shown = []
     for idir in icons.project_icons(p):
@@ -3208,9 +3220,9 @@ def readme_icons(p: Project, exists) -> list[tuple[str, str]]:
         src = (latest if exists(latest) else svg).relative_to(PROJECTS).as_posix()
         uses = "、".join(icons.USES.get(u, u) for u in c.get("uses", []))
         name = readme_plain_text(c.get("title", idir.name), f"{rel(idir)} 名称")
-        caption = f'<a href="{src}">{html.escape(name, quote=False)}</a>' + (
-            "" if uses == name else f"<br>{html.escape(uses, quote=False)}")
-        shown.append((f'<a href="{src}"><img src="{src}" alt="{html.escape(name)}" height="80"></a>', caption))
+        doc = (idir / "icon.md").relative_to(PROJECTS).as_posix()
+        notes = ([] if uses == name else [html.escape(uses, quote=False)]) + [f'{st["selected"]} · <a href="{doc}">说明</a>']
+        shown.append(readme_item(src, html.escape(name, quote=False), html.escape(name), notes))
     return shown
 
 
@@ -3265,8 +3277,8 @@ def readme_hero_warnings() -> list[str]:
     return out
 
 
-def readme_motions(p: Project, exists, hero: Path | None = None) -> list[tuple[str, str]]:
-    """首页缩略图表中的选定动态标志 [(图, 说明)]，链接到 latest/ 固定地址（没有时链接版本文件）；
+def readme_motions(p: Project, exists, hero: Path | None = None) -> list[str]:
+    """首页信息表中的选定动态标志（每项一格 HTML），链接到 latest/ 固定地址（没有时链接版本文件），下方小字为版本与 motion.md 说明；
     GitHub 以图片引用 SVG 时会播放 SMIL 动画。直接用作头图的（hero）不重复。"""
     import motions  # 延迟导入：motions.py 依赖本模块
     shown = []
@@ -3279,8 +3291,9 @@ def readme_motions(p: Project, exists, hero: Path | None = None) -> list[tuple[s
             continue
         src = motion_src(p, mdir, vdir, exists)
         name = readme_plain_text(title, f"{rel(mdir)} 名称")
-        shown.append((f'<a href="{src}"><img src="{src}" alt="{html.escape(name)}" height="100"></a>',
-                      f'动态标志<br><a href="{src}">{html.escape(name, quote=False)}</a>'))
+        doc = (mdir / "motion.md").relative_to(PROJECTS).as_posix()
+        shown.append(readme_item(src, html.escape(name, quote=False), html.escape(name),
+                                 [f'{vdir.name} · <a href="{doc}">说明</a>']))
     return shown
 
 
@@ -3352,6 +3365,8 @@ def build_readme() -> str | None:
     for p in projects:
         st = p.cfg.get("state", {})
         rid = st.get("current_release")
+        if p is not projects[0]:  # 品牌之间的分隔线
+            lines += ["---", ""]
         lines += [f'<a name="{brand_anchor(p.slug)}"></a>', ""]
         for anchor in legacy_anchors.get(p.slug, []):
             lines += [f'<a name="{html.escape(anchor)}"></a>', ""]
@@ -3384,24 +3399,42 @@ def build_readme() -> str | None:
             alt = html.escape(next(iter(slogan.values()), "标语"))
             lines += [f'<a href="{tagline}"><img src="{tagline}" alt="{alt}" height="48"></a>', ""]
         m = series.membership(p)
-        role = f"{series.ROLES.get(m.get('role'), '?')} · 系列：{series_label(m['id'])}" if m else "独立品牌"
+        if m:
+            arch = series.ARCHITECTURES.get(groups.get(m["id"], {}).get("architecture"), "")
+            role = (f'{series.ROLES.get(m.get("role"), "?")} · <a href="_series/{m["id"]}/series.md">{series_label(m["id"])}</a>'
+                    f" 系列" + (f"（{arch}）" if arch else ""))
+        else:
+            role = "独立品牌"
         rdir = f"{p.slug}/releases/{rid}"
-        rows = [("角色", role), *details.get(p.slug, [])]
-        if slogan and p.slug not in card_cfgs:  # 展示卡里已有标语，不再重复
-            rows.append(("标语", " · ".join(html.escape(v, quote=False) for v in slogan.values())))
-        rows.append(("当前发布", f'<a href="{rdir}/release.md">{rid}</a> · <a href="{rdir}/guide.md">使用指南</a>'))
+        primary = layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix()
+        extra = dict(details.get(p.slug, []))
+        rows = []
+        if p.slug in card_cfgs:  # 展示卡是合成图，表格第一行放主版原件
+            rows.append(f'<tr><td colspan="2" align="center"><a href="{primary}"><img src="{primary}" '
+                        f'alt="{html.escape(names[p.slug])}" height="96"></a><br><sub>主版原件 · 点击打开 SVG</sub></td></tr>')
+        rows.append(info_row("品牌", role))
+        if "用途" in extra:
+            rows.append(info_row("用途", extra["用途"]))
+        if slogan:  # 第一行加粗，拼音用小字
+            text = [f"<sub>{html.escape(v, quote=False)}</sub>" if k == "拼音" else
+                    f"<b>{html.escape(v, quote=False)}</b>" if i == 0 else html.escape(v, quote=False)
+                    for i, (k, v) in enumerate(slogan.items())]
+            rows.append(info_row("标语", "<br>".join(text)))
+        rows.append(info_row("发布", f'<a href="{rdir}/release.md">{rid}</a> · <a href="{rdir}/guide.md">使用指南</a>'))
+        take = [f'<a href="{(p.dir / "latest" / latest_name(p.slug, "primary", mode)).relative_to(PROJECTS).as_posix()}">{title}</a>'
+                for mode, title in MODE_NAMES.items() if exists(p.dir / "latest" / latest_name(p.slug, "primary", mode))]
         if exists(latest):
-            rows.append(("固定地址", f'<a href="{p.slug}/latest/"><code>{p.slug}/latest/</code></a>（始终指向当前发布）'))
-        lockup_block = []
+            take.append(f'<a href="{p.slug}/latest/">全部 <code>latest/</code></a>')
+        rows.append(info_row("取用", " · ".join(take) or f'<a href="{primary}">主版</a>'))
+        if "链接" in extra:
+            rows.append(info_row("链接", extra["链接"]))
         if (lockup := layout_src(p, ldir, "slogan", exists)):
             alt = html.escape(" ".join([names[p.slug], *list(slogan.values())[:1]]))
-            rows.append(("标语组合版", f'<a href="{lockup}">标志与标语</a>'))
-            lockup_block = [f'<a href="{lockup}"><img src="{lockup}" alt="{alt}" height="120"></a>', ""]
-        lines += [*html_table(rows), "", *lockup_block]
-        # 应用图标与动态标志放进同一张缩略图表；直接用作头图的动态标志不重复（展示卡里的不算）
-        thumbs = readme_icons(p, exists) + readme_motions(p, exists, hero[0] if hero and p.slug not in card_cfgs else None)
-        if thumbs:
-            lines += [*thumb_table(thumbs), ""]
+            rows.append(info_row("标语组合版", readme_item(lockup, "标志与标语", alt, [])))
+        rows += item_rows("应用图标", readme_icons(p, exists))
+        # 直接用作头图的动态标志不重复（展示卡里的不算）
+        rows += item_rows("动态标志", readme_motions(p, exists, hero[0] if hero and p.slug not in card_cfgs else None))
+        lines += ["<table>", *rows, "</table>", ""]
         for fid in layout_font_ids(ldir, exists, read) + (cards.card_fonts(p) if p.slug in card_cfgs else []):
             used_fonts[fid] = None
     series_lines = []
