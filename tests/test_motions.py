@@ -185,8 +185,8 @@ class MotionWorkflowTest(unittest.TestCase):
                         'notice = "授权图样：demo/releases/r1"\n', encoding="utf-8")
         ws.logo("index")
         readme = (ws.projects / "README.md").read_text(encoding="utf-8")
-        self.assertIn("- 动态标志：[开场](demo/latest/demo-motion-001-intro-latest.svg)", readme)
-        self.assertIn('<img src="demo/latest/demo-motion-001-intro-latest.svg" alt="开场" height="120">', readme)
+        self.assertIn('<sub>动态标志<br><a href="demo/latest/demo-motion-001-intro-latest.svg">开场</a></sub>', readme)
+        self.assertIn('<img src="demo/latest/demo-motion-001-intro-latest.svg" alt="开场" height="100">', readme)
         self.assertIn("demo 动态标志 001-intro/v001", ws.logo("check").stdout)  # 声明逐项列出授权图样时提醒
         r = ws.commit("projects", "[demo] motion")
         self.assertEqual(r.returncode, 0, ws.blocked(r))
@@ -231,8 +231,8 @@ class MotionWorkflowTest(unittest.TestCase):
         src = "demo/latest/demo-motion-001-intro-latest.svg"
         self.assertIn(f'<a href="{src}"><img src="{src}" alt="Demo" height="200"></a>', readme)  # 头图改用动态标志
         self.assertNotIn("demo-primary-latest.svg", readme)
-        self.assertNotIn('height="120"', readme)  # 已作头图，不在列表下方重复
-        self.assertIn(f"- 动态标志：[开场]({src})（头图）", readme)
+        self.assertNotIn('height="100"', readme)  # 已作头图，不在缩略图表中重复
+        self.assertNotIn("<sub>动态标志", readme)
         self.assertNotIn("用作首页头图", ws.logo("check").stdout)  # 起稿的静态画面就是主版
         # 首页文字不变时，换选定版本也要让预览摘要失效
         token = ws.logo("index", "--preview").stdout.split("预览摘要：")[1].split()[0]
