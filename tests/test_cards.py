@@ -237,9 +237,14 @@ class ReadmeCoverTest(unittest.TestCase):
                              encoding="utf-8")
         self.assertIn("[readme.card] 已废弃", ws.logo("index", ok=False).stderr)
         self.meta.write_text(base, encoding="utf-8")
-        ws.logo("cover", "status", "demo", "001", "draft")
+        for args in (("archived",), ("draft",), ("live", "--on", "readme-narrow")):  # 首页头图要一直在线
+            with self.subTest(args=args):
+                self.assertIn("须在 readme 上保持上线", ws.logo("cover", "status", "demo", "001", *args, ok=False).stderr)
+        toml = self.c / "cover.toml"
+        live = toml.read_text(encoding="utf-8")
+        toml.write_text(live.replace('status = "live"', 'status = "draft"'), encoding="utf-8")  # 手改也查得到
         self.assertIn("首页头图须已上线", ws.logo("check", ok=False).stdout)
-        ws.logo("cover", "status", "demo", "001", "live")
+        toml.write_text(live, encoding="utf-8")
         self.assertIn("已是首页头图", ws.logo("cover", "select", "demo", "001", "--readme", "--decision", "003", ok=False).stderr)
         out = ws.logo("cover", "select", "demo", "--readme", "--clear", "--decision", "003").stdout
         self.assertIn("已取消首页头图 001-home", out)
