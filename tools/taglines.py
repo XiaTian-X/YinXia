@@ -251,6 +251,14 @@ def check_taglines(p: "logo.Project", errors: list[str], warnings: list[str], st
             if not logo.present(svg, staged):
                 continue
             logo.check_svg(svg, palette, errors, warnings, staged)
+            dark = vdir / DARK
+            if logo.present(dark, staged):
+                logo.check_svg(dark, palette, errors, warnings, staged)
+                try:
+                    if (problem := dark_problem(read(svg), read(dark))):
+                        errors.append(f"{logo.rel(dark)}: {problem}")
+                except logo.LogoError as e:
+                    errors.append(str(e))
             vrel = version_release(vdir) or release
             new = svg.relative_to(logo.PROJECTS).as_posix() not in committed
             try:
@@ -460,9 +468,13 @@ def cmd_version(a) -> None:
           f"./logo tagline preview {p.slug} {tdir.name[:3]}/{vdir.name} 给用户看；提交后冻结")
 
 
-def preview_rows(p: "logo.Project", text: str, t: Path, tag: str) -> list[str]:
-    """预览格：各配色（反白放深色底）、首页高度 48px 与 24px 小尺寸（原样放大便于看清）。"""
+def preview_rows(p: "logo.Project", text: str, t: Path, tag: str, dark: str | None = None) -> list[str]:
+    """预览格：各配色（反白放深色底）、深色版（有时，放深色底）、首页高度 48px 与 24px 小尺寸（原样放大便于看清）。"""
     cells = []
+    if dark is not None:
+        png = logo.render_text(dark, t / f"{tag}-dark.png", width=760)
+        logo.run(["magick", str(png), "-background", logo.dark_background(p), "-gravity", "center", "-extent", "800x", str(png)])
+        cells += ["-label", f"{tag}深色版 {DARK}（封面深色稿用）", str(png)]
     for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
         png = logo.render_text(logo.recolor_text(text, p.mode_map(mode)), t / f"{tag}-{mode}.png", width=760)
         bg = logo.dark_background(p) if mode == "reversed" else "white"
@@ -480,9 +492,10 @@ def cmd_preview(a) -> None:
     p = logo.Project(a.slug)
     tdir, vdir = target(p, a.target)
     text = logo.read_utf8(vdir / "tagline.svg")
+    dark = logo.read_utf8(vdir / DARK) if (vdir / DARK).exists() else None
     out = logo.CACHE / p.slug / "taglines" / f"{tdir.name}-{vdir.name}.png"
     with tempfile.TemporaryDirectory() as td:
-        cells = preview_rows(p, text, Path(td), "")
+        cells = preview_rows(p, text, Path(td), "", dark)
         out.parent.mkdir(parents=True, exist_ok=True)
         logo.run(["magick", "montage", *logo.label_font_args(), *cells, "-tile", "1x", "-geometry", "+6+6",
                   "-background", "#DDDDDD", str(out)])
@@ -517,6 +530,45 @@ def cmd_compare(a) -> None:
         logo.run(["magick", "montage", *logo.label_font_args(), *cells, "-tile", "1x", "-geometry", "+6+6",
                   "-background", "#DDDDDD", str(out)])
     print(f"对比图：{logo.rel(out)}（每个版本一行；当前发布有 tagline.svg 时附在最后）；请把图发给用户看")
+
+
+DARK = "tagline.dark.svg"  # 版本的深色版：路径与 tagline.svg 逐一相同，只换色板内的颜色（封面深色稿用）
+COLOR_RE = re.compile(r"#[0-9A-Fa-f]{6}\b|#[0-9A-Fa-f]{3}\b")
+
+
+def dark_problem(light: str, dark: str) -> str | None:
+    """深色版只能换颜色：去掉颜色值后须与 tagline.svg 逐字相同（字形、位置、转曲记录都不能变）。"""
+    if COLOR_RE.sub("#", light) != COLOR_RE.sub("#", dark):
+        return f"深色版只能换颜色，其余（路径、位置、转曲记录）须与同版本的 tagline.svg 逐字相同"
+    return None
+
+
+def cmd_dark(a) -> None:
+    """按色名映射由 tagline.svg 生成同版本的深色版 tagline.dark.svg（提交前可重做，提交后冻结）。"""
+    p = logo.Project(a.slug)
+    tdir = tagline_dir(p, a.tagline)
+    vdir = version_dir(tdir, a.version)
+    dark = vdir / DARK
+    if logo.rel(dark) in set(logo.projects_paths("ls-tree", "-r", "--name-only", "-z", "HEAD")):
+        raise logo.LogoError(f"{logo.rel(dark)} 已提交，提交后冻结；要换颜色请出新版本")
+    pal = p.palette
+    mapping = {}
+    for pair in filter(None, (x.strip() for x in a.map.split(","))):
+        src, sep, dst = pair.partition("=")
+        if not sep or src.strip() not in pal or dst.strip() not in pal:
+            raise logo.LogoError(f"--map 写作 浅色名=深色名,…，色名须在 {p.slug} 的色板中：{pair!r}")
+        mapping[pal[src.strip()].upper()] = pal[dst.strip()]
+    light = logo.read_utf8(vdir / "tagline.svg")
+    text = COLOR_RE.sub(lambda m: mapping.get(m.group(0).upper(), m.group(0)), light)
+    if text == light:
+        raise logo.LogoError("映射没有改变任何颜色：深色版与浅色版相同，不需要生成")
+    dark.write_text(text, encoding="utf-8")
+    gi = logo.PROJECTS / ".gitignore"
+    if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
+        print(f"⚠ {logo.rel(gi)} 还是旧模板，tagline.dark.svg 不会被 Git 记录；"
+              f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
+    print(f"已生成深色版：{logo.rel(dark)}；./logo tagline preview {p.slug} {tdir.name[:3]}/{vdir.name} 给用户看，"
+          "与版本一起提交（提交后冻结）；封面深色稿的标语分组用 data-mode=\"dark\" 引用它")
 
 
 def after_change(p: "logo.Project") -> None:
@@ -633,6 +685,12 @@ def register(sub) -> None:
     c.add_argument("slug")
     c.add_argument("target", help="001 或 001/v002（默认选定版本或最新版本）")
     c.set_defaults(fn=cmd_preview)
+    c = ss.add_parser("dark", help="按色名映射生成版本的深色版 tagline.dark.svg（封面深色稿用，提交后冻结）")
+    c.add_argument("slug")
+    c.add_argument("tagline", help="标语图编号，如 001")
+    c.add_argument("version", help="如 v001")
+    c.add_argument("--map", required=True, help="浅色名=深色名，逗号分隔，如 indigo_5=indigo_1,indigo_4=indigo_2")
+    c.set_defaults(fn=cmd_dark)
     c = ss.add_parser("compare", help="对比同一标语图的多个版本（附当前发布的 tagline.svg）")
     c.add_argument("slug")
     c.add_argument("tagline")

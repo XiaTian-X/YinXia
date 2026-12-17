@@ -1,0 +1,275 @@
+"""首页展示卡并入封面：readme 平台、深色稿、逐行核对的标语分组、cover select --readme 与 latest/ 输出。"""
+from __future__ import annotations
+
+import re
+import unittest
+
+from helpers import FONT_BINARIES, HAS_RENDER, PRIMARY, TRIANGLE, Workspace, fill_doc
+
+import cards  # noqa: E402  helpers 已把 tools/ 加入 sys.path
+import covers  # noqa: E402
+import logo  # noqa: E402
+import taglines  # noqa: E402
+
+LINES = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">\n'
+         '  <title>标语</title>\n'
+         '  <!-- outline: font=inter size=100 text="A" bbox=0,-70,50,0 -->\n'
+         '  <g transform="translate(10 30)" fill="#111111"><path d="M0 0h50v-70h-50z"/></g>\n'
+         '  <g transform="translate(10 50) scale(0.5)" fill="#00897B">\n'
+         '    <!-- outline: font=inter size=100 text="B" bbox=0,-70,40,0 -->\n'
+         '    <path d="M0 0h40v-70h-40z"/>\n  </g>\n</svg>\n')
+
+
+class TaglineLinesTest(unittest.TestCase):
+    """标语图按行拆分：顶层每个 <g> 是一行，行前的转曲注释随行带走；不能拆分的结构明确拒绝。"""
+
+    def test_lines_and_prints(self):
+        lines = covers.tagline_lines(LINES, "t.svg")
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0]["comments"], ['<!-- outline: font=inter size=100 text="A" bbox=0,-70,50,0 -->'])
+        self.assertEqual(lines[0]["attrs"], ' fill="#111111"')
+        self.assertIn('text="B"', lines[1]["inner"])
+        moved = LINES.replace("translate(10 50) scale(0.5)", "translate(99 1) scale(2)")
+        self.assertEqual([x["print"] for x in covers.tagline_lines(moved, "t")], [x["print"] for x in lines])
+        recolored = LINES.replace('fill="#00897B"', 'fill="#FFFFFF"')
+        self.assertNotEqual(covers.tagline_lines(recolored, "t")[1]["print"], lines[1]["print"])
+
+    def test_unsplittable_taglines_rejected(self):
+        for bad, msg in (('<path d="M0 0h1v1z"/>', "顶层只能是逐行的 <g>"),
+                         ('<g transform="rotate(5)"><path d="M0 0h1v1z"/></g>', "只能是 translate / scale"),
+                         ('<g id="x"><path d="M0 0h1v1z"/></g>', "带有 id"),
+                         ('<g><path class="c" d="M0 0h1v1z"/></g>', "class"),
+                         ('<defs/>', "顶层只能是逐行的 <g>")):
+            with self.subTest(msg=msg), self.assertRaises(logo.LogoError) as e:
+                covers.tagline_lines(f'<svg xmlns="http://www.w3.org/2000/svg">{bad}</svg>', "t.svg")
+            self.assertIn(msg, str(e.exception))
+        with self.assertRaises(logo.LogoError):
+            covers.tagline_lines('<svg xmlns="http://www.w3.org/2000/svg"><title>x</title></svg>', "t.svg")
+
+    def test_dark_variant_only_changes_colors(self):
+        self.assertIsNone(taglines.dark_problem(LINES, LINES.replace("#111111", "#EEEEEE")))
+        self.assertIn("只能换颜色", taglines.dark_problem(LINES, LINES.replace("h50", "h51")))
+
+    def test_strip_guides_cuts_the_whole_line(self):
+        text = '<svg>\n  <rect/>\n  <g id="guides"><g><text>x</text></g></g>\n</svg>\n'
+        self.assertEqual(cards.strip_guides(text), "<svg>\n  <rect/>\n</svg>\n")
+        self.assertEqual(cards.strip_guides("<svg><rect/></svg>"), "<svg><rect/></svg>")
+
+    def test_deprecated_card_config(self):
+        cards.reject_config({"title": "x"})
+        with self.assertRaises(logo.LogoError) as e:
+            cards.reject_config({"card": {"demo": {}}})
+        self.assertIn("[readme.card] 已废弃", str(e.exception))
+        self.assertIn("cover select", str(e.exception))
+
+
+@unittest.skipUnless(HAS_RENDER and any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 resvg、magick 与 Inter")
+class ReadmeCoverTest(unittest.TestCase):
+    """首页展示卡是 readme 平台的封面（宣传资料）：起稿沿用原卡片版式，设为首页头图须引用决策记录，
+    latest/ 中的卡片是设计稿去掉参考线；标志与标语只能来自发布与生效的标语图。"""
+
+    @classmethod
+    def setUpClass(cls):
+        ws = cls.ws = Workspace(with_fonts=True)
+        p = cls.p = ws.new_project()
+        toml = p / "project.toml"
+        toml.write_text(toml.read_text(encoding="utf-8").replace("[fonts]\nused = []", '[fonts]\nused = ["inter"]'),
+                        encoding="utf-8")
+        ws.new_version()
+        assert ws.commit("projects", "[demo] A-v001").returncode == 0
+        ws.logo("decision", "demo", "finalize-a-v001", "--title", "定稿")
+        fill_doc(next((p / "decisions").glob("*.md")))
+        ws.logo("release", "demo", "--from", "A-v001")
+        r1 = p / "releases" / "r1"
+        (r1 / "layouts" / "primary.svg").write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
+        md = r1 / "release.md"
+        text = md.read_text(encoding="utf-8")
+        for key, value in (("中文", "无"), ("英文", "Better every day"), ("拼音", "Rì rì jīng jìn")):
+            text = "\n".join(f"- **{key}**：{value}" if line.startswith(f"- **{key}**：（") else line
+                             for line in text.splitlines()) + "\n"
+        md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
+        fill_doc(md)
+        fill_doc(r1 / "guide.md")
+        cls.meta = ws.projects / "repository.toml"
+        old = cls.meta.read_text(encoding="utf-8") if cls.meta.exists() else '[repository]\nkind = "workspace"\n'
+        cls.meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\nnotice = "授权图样：demo/releases/r1"\n',
+                            encoding="utf-8")
+        ws.logo("latest", "demo")
+        cls.commit("[demo] release r1")
+        # 标语图：Inter 转曲起稿（两行），另附深色版
+        ws.logo("tagline", "new", "demo", "stacked", "--title", "两行标语")
+        cls.t = p / "taglines" / "001-stacked"
+        fill_doc(cls.t / "tagline.md")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(cls.t / "v001" / "notes.md")
+        out = ws.logo("tagline", "dark", "demo", "001", "v001", "--map", "ink=secondary").stdout
+        assert "已生成深色版" in out, out
+        ws.logo("decision", "demo", "tagline", "--title", "标语图")
+        fill_doc(next((p / "decisions").glob("002-*.md")))
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "002")
+        ws.logo("latest", "demo")
+        cls.commit("[demo] tagline")
+        # 首页头图封面
+        out = ws.logo("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow", "--title", "首页",
+                      "--background", "secondary", "--rule", "primary", "--dark-background", "ink",
+                      "--dark-rule", "primary").stdout
+        assert "cover select demo 001 --readme" in out, out
+        cls.c = p / "covers" / "001-home"
+        fill_doc(cls.c / "cover.md")
+        ws.logo("decision", "demo", "readme-cover", "--title", "首页头图")
+        fill_doc(next((p / "decisions").glob("003-*.md")))
+        cls.not_live = ws.logo("cover", "select", "demo", "001", "--readme", "--decision", "003", ok=False).stderr
+        ws.logo("cover", "status", "demo", "001", "live")
+        cls.selected = ws.logo("cover", "select", "demo", "001", "--readme", "--decision", "003").stdout
+        cls.snippet = ws.logo("latest", "demo").stdout
+        cls.commit("[demo] readme cover")
+
+    @classmethod
+    def commit(cls, msg: str):
+        cls.ws.logo("index")
+        r = cls.ws.commit("projects", msg)
+        assert r.returncode == 0, cls.ws.blocked(r)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.ws.cleanup()
+
+    def tearDown(self):  # 每个用例结束后撤销未提交的改动
+        self.ws.git("projects", "reset", "-q", "--hard")
+        self.ws.git("projects", "clean", "-qfd")
+
+    def design(self, name: str = "readme") -> str:
+        return (self.c / f"{name}.svg").read_text(encoding="utf-8")
+
+    def blocked(self, *frags: str):
+        self.ws.logo("index", ok=False)
+        r = self.ws.commit("projects", "x")
+        self.assertNotEqual(r.returncode, 0, "应被拦截")
+        text = "\n".join(self.ws.blocked(r))
+        for f in frags:
+            self.assertIn(f, text)
+
+    def test_starter_reuses_card_layout(self):
+        self.assertEqual(sorted(f.name for f in self.c.glob("*.svg")),
+                         ["readme-narrow.dark.svg", "readme-narrow.svg", "readme.dark.svg", "readme.svg"])
+        light, dark = self.design(), self.design("readme.dark")
+        self.assertIn('viewBox="0 0 1280 600" role="img" aria-label="Demo 宣传图"', light)
+        self.assertIn('rx="32" fill="#666666"', light)  # 底色 secondary，圆角沿用原卡片
+        self.assertIn('<rect x="616" y="', light)  # 朱色短线位置：居中 48 宽
+        self.assertIn('<g id="tagline" data-source="taglines/001-stacked/v001">', light)
+        self.assertIn('<g id="tagline" data-source="taglines/001-stacked/v001" data-mode="dark">', dark)
+        self.assertEqual(re.findall(r'data-line="(\d)"', light), ["1", "2"])
+        self.assertNotIn("标语图起稿", light)  # 只随行带走转曲记录，其他注释不进封面
+        # 方形主版放进 860×300 的框：平移后按框嵌入（与原卡片的嵌套 <svg> 一样等比居中）
+        self.assertRegex(light, r'<g id="logo" data-release="r1" data-layout="primary" data-mode="color" '
+                                r'transform="translate\(490 [\d.]+\)"><svg [^>]*width="300" height="300"')
+        self.assertIn('fill="#111111"', dark)  # 深色稿底色 ink
+        self.assertNotIn('data-mode="dark"', light)
+        self.assertIn("须已上线", self.not_live)
+        self.assertIn("已把 001-home 设为 demo 的首页头图", self.selected)
+        self.assertIn('readme = "decisions/003-readme-cover.md"', (self.c / "cover.toml").read_text(encoding="utf-8"))
+        self.assertIn("设为首页头图\n- **决策**：decisions/003-readme-cover.md", (self.c / "cover.md").read_text(encoding="utf-8"))
+
+    def test_latest_cards_are_designs_without_guides(self):
+        latest = self.p / "latest"
+        self.assertEqual(sorted(f.name for f in latest.glob("demo-card*")),
+                         ["demo-card-dark-latest.svg", "demo-card-latest.svg",
+                          "demo-card-narrow-dark-latest.svg", "demo-card-narrow-latest.svg"])
+        for name, design in (("demo-card-latest.svg", "readme"), ("demo-card-narrow-dark-latest.svg", "readme-narrow.dark")):
+            data = (latest / name).read_text(encoding="utf-8")
+            self.assertEqual(data, cards.strip_guides(self.design(design)))
+            self.assertNotIn('id="guides"', data)
+        self.assertIn(f"<!-- {cards.PROMO_NOTE} -->\n<picture>", self.snippet)  # 引用片段注明宣传资料
+        readme = (self.ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertIn('<img src="demo/latest/demo-card-latest.svg" alt="Demo 宣传图" width="100%">', readme)
+        self.assertIn('srcset="demo/latest/demo-card-narrow-dark-latest.svg"', readme)
+        self.assertIn("上方为宣传图，不是标志组合", readme)
+        self.assertNotIn('height="200"', readme)  # 展示卡取代头图
+        self.assertNotIn("demo-tagline-latest.svg", readme)  # 也取代头图下的标语图
+        # 手改 latest/ 中的卡片：与封面对不上，提交被拦截
+        f = latest / "demo-card-latest.svg"
+        f.write_text(f.read_text(encoding="utf-8").replace("#666666", "#111111", 1), encoding="utf-8")
+        self.blocked("demo-card-latest.svg", "首页头图的封面")
+
+    def test_tagline_lines_move_but_do_not_change(self):
+        good = self.design()
+        moved = re.sub(r'(data-line="2" transform=")[^"]*"', r'\1translate(100 500) scale(0.3)"', good, count=1)
+        (self.c / "readme.svg").write_text(moved, encoding="utf-8")
+        self.ws.logo("latest", "demo")
+        self.ws.logo("index")
+        r = self.ws.commit("projects", "[demo] 挪动标语第 2 行")
+        self.assertEqual(r.returncode, 0, self.ws.blocked(r))
+        self.ws.git("projects", "reset", "-q", "--hard", "HEAD~1")
+        cases = {
+            "标语第 1 行与": re.sub(r'(data-line="1".*?fill=")#111111', r"\1#00897B", good, count=1, flags=re.S),
+            "缺少第 2 行": re.sub(r'<g data-line="2".*?</g>', "", good, count=1, flags=re.S),
+            "不能带 opacity": good.replace('<g id="tagline"', '<g id="tagline" opacity="0.5"', 1),
+            "data-mode 只能": good.replace('<g id="tagline"', '<g id="tagline" data-mode="mono"', 1),
+        }
+        for msg, text in cases.items():
+            with self.subTest(msg=msg):
+                self.assertNotEqual(text, good)
+                (self.c / "readme.svg").write_text(text, encoding="utf-8")
+                self.assertIn(msg, self.ws.logo("check", ok=False).stdout)
+
+    def test_promo_rules(self):
+        good = self.design()
+        content = '<g id="content">'
+        cases = {
+            "只能用矢量": good.replace(content, content + '<image href="assets/001-x.png" width="1" height="1"/>', 1),
+            "#123456": good.replace(content, content + '<rect width="1" height="1" fill="#123456"/>', 1),
+            "只能来自标语分组": good.replace(content, content + '<!-- outline: font=inter size=10 text="Better every day" -->', 1),
+        }
+        for msg, text in cases.items():
+            with self.subTest(msg=msg):
+                (self.c / "readme.svg").write_text(text, encoding="utf-8")
+                self.assertIn(msg, self.ws.logo("check", ok=False).stdout)
+        (self.c / "readme.svg").write_text(good, encoding="utf-8")
+        (self.c / "readme-narrow.dark.svg").unlink()  # 有深色稿时每个首页头图画幅都要有
+        self.assertIn("缺少 readme-narrow.dark.svg", self.ws.logo("check", ok=False).stdout)
+
+    def test_selection_rules(self):
+        ws = self.ws
+        base = self.meta.read_text(encoding="utf-8")
+        self.meta.write_text(base + '\n[readme.hero]\ndemo = "motion:001"\n', encoding="utf-8")
+        self.assertIn("头图只记一处", ws.logo("check", ok=False).stdout)
+        self.meta.write_text(base + '\n[readme.card.demo]\nfonts = { "英文" = "inter" }\nlight = { background = "ink", text = ["primary"] }\n',
+                             encoding="utf-8")
+        self.assertIn("[readme.card] 已废弃", ws.logo("index", ok=False).stderr)
+        self.meta.write_text(base, encoding="utf-8")
+        ws.logo("cover", "status", "demo", "001", "draft")
+        self.assertIn("首页头图须已上线", ws.logo("check", ok=False).stdout)
+        ws.logo("cover", "status", "demo", "001", "live")
+        self.assertIn("已是首页头图", ws.logo("cover", "select", "demo", "001", "--readme", "--decision", "003", ok=False).stderr)
+        out = ws.logo("cover", "select", "demo", "--readme", "--clear", "--decision", "003").stdout
+        self.assertIn("已取消首页头图 001-home", out)
+        ws.logo("latest", "demo")
+        self.assertFalse(list((self.p / "latest").glob("demo-card*")))
+        ws.logo("index")
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertIn('height="200"', readme)  # 改回静态主版头图
+        self.assertIn("demo-tagline-latest.svg", readme)  # 头图下方恢复标语图
+
+    def test_notice_does_not_list_promo_material(self):
+        out = self.ws.logo("check").stdout
+        self.assertIn("标语图 001-stacked/v001", out)  # 标语图属于品牌识别，提醒是否纳入授权
+        self.assertNotIn("001-home", out)  # 宣传资料不提醒补授权
+        self.assertNotIn("封面", out)
+
+    def test_new_release_needs_sync(self):
+        ws = self.ws
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = self.p / "releases" / "r2"
+        fill_doc(r2 / "release.md")
+        fill_doc(r2 / "guide.md")
+        self.assertIn("不是当前发布 r2", ws.logo("check", ok=False).stdout)
+        before = re.findall(r'data-line="\d" transform="[^"]*"', self.design())
+        out = ws.logo("cover", "sync-logo", "demo", "001").stdout
+        self.assertIn("已同步 001-home 的 Logo 到 r2", out)
+        self.assertIn('data-release="r2"', self.design("readme.dark"))  # 深色稿一并更新
+        self.assertEqual(re.findall(r'data-line="\d" transform="[^"]*"', self.design()), before)  # 标语各行位置不变
+        self.assertNotIn("不是当前发布", ws.logo("check", ok=False).stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
