@@ -366,7 +366,7 @@ flowchart LR
 提交前须完成以下内容。
 
 - `layouts/primary.svg`：必需主版，由选定版本起稿。按需增加 `icon.svg`、`horizontal.svg`、`wordmark-cn.svg`、`wordmark-en.svg`、`wordmark-pinyin.svg`，以及标志与标语的组合版 `slogan.svg`、只有标语的 `tagline.svg`（不含标志与品牌名；也可不随发布，改用 `./logo tagline` 单独管理）；单色、反白可用 `<版式>.mono.svg`、`<版式>.reversed.svg` 覆盖。App 图标、网站图标与头像不放在发布里，需要专门设计时用 `./logo icon`（见扩展工作流）。
-- `release.md`：填写发布说明和标语（中文、英文、拼音，没有写“无”），并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。标语随发布冻结，改标语要出新发布；有 `slogan.svg` 或 `tagline.svg` 时检查会核对转曲文字与登记的标语一致，`tagline.svg` 里不能有标语以外的文字。
+- `release.md`：填写发布说明和标语（按中文、拼音、英文排列，没有写“无”；两句之间用 2 个半角空格、不加标点，拼音逐字分写，如“不止为正  习以成常 / Bù zhǐ wéi zhèng  xí yǐ chéng cháng / KeepTrue  DayForge”，当前发布不合规范时 `check` 提醒），并引用真实的 `decisions/NNN-*.md`；编号以命令输出为准。标语随发布冻结，改标语要出新发布；有 `slogan.svg` 或 `tagline.svg` 时检查会核对转曲文字与登记的标语一致，`tagline.svg` 里不能有标语以外的文字。
 - `guide.md`：填完标志结构、名称写法、最小尺寸、安全留白、错误用法与商标检索情况，它会随交付物一起导出；所用字体及授权在导出时自动附上。
 
 需要固定地址时，**先核对外部引用**。刷新会覆盖当前副本，删除已不再提供的 `*-latest.svg`。若有入口将失效，先安排迁移。运行 `./logo latest demo` 可将标志各版式和配色写入 `projects/demo/latest/demo-<版式>[-<配色>]-latest.svg`，选定的应用图标写入 `demo-icon-<编号-名称>-latest.svg`，生效的标语图写入 `demo-tagline[-<配色>]-latest.svg`，有封面设为首页头图时写入展示卡 `demo-card…-latest.svg`。命令最后会打印一段给其他项目 README 引用的 HTML：居中的主版（有反白版时深色模式自动切换），其下是生效的标语图，没有时用登记的标语文字；有展示卡时另附一段展示卡的 `<picture>`，并注明它是宣传资料，不可当作标志或标志组合使用。设计仓库是 GitHub 远程时地址指向当前分支，推送后生效。启用 `latest/` 后，每次发布或变更选定图标都要刷新并一起提交。

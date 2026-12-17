@@ -1418,6 +1418,24 @@ def outline_text(font_id: str, text: str, size: float, tracking: float = 0.0, fe
     return comment, d, bounds, x
 
 
+def glyph_spans(font_id: str, text: str, size: float, tracking: float = 0.0, features: dict | None = None,
+                lang: str | None = None) -> list[tuple[int, float, float]]:
+    """与 outline_text 相同的排版下，每个字形 (字符序号, 起点 x, 前进后的 x)，基线起点为 0（注音按它对齐每个字）。"""
+    outline_text(font_id, text, size, tracking, features, lang)  # 字体下载、校验与授权检查同转曲
+    entry = find_font(font_id)
+    path = FONTS_DIR / entry["file"]
+    font_number = entry.get("font_number", 0)
+    from fontTools.ttLib import TTFont
+    scale = size / TTFont(path, fontNumber=font_number)["head"].unitsPerEm
+    out, x = [], 0.0
+    for _gid, cluster, x_adv, _x_off, _y_off in shape_text(path, text, features or {}, lang, font_number):
+        out.append((cluster, x, x + x_adv * scale))
+        x += x_adv * scale
+        if x_adv:
+            x += tracking
+    return out
+
+
 def cmd_outline(a) -> None:
     if a.svg:
         validate_svg_output(Path(a.svg), a.project)
@@ -1770,7 +1788,7 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
     font_part = ("\n## 附录：标志所用字体（自动生成）\n\n" + "\n".join(font_line(fid, fonts) for fid in font_ids)
                  + "\n\n标志中的文字已转为图形；字体的授权不延伸到标志本身。\n") if font_ids else ""
     slogan = read_release_slogan(rdir)
-    font_part = ("\n## 附录：标语（自动生成）\n\n" + "\n".join(f"- {k}：{v}" for k, v in slogan.items())
+    font_part = ("\n## 附录：标语（自动生成）\n\n" + "\n".join(f"- {k}：{slogan_html(v)}" for k, v in slogan.items())
                  + f"\n\n以发布记录 {rel(rdir / 'release.md')} 为准，随发布冻结。\n" if slogan else "") + font_part
     (dist / "guide.md").write_text(
         f"<!-- 由 ./logo export 生成；内容来源：{rel(guide_src)} 与 project.toml -->\n\n"
@@ -1947,7 +1965,7 @@ def latest_snippet(p: Project, rdir: Path, files: set[str], base: str) -> list[s
     if latest_name(p.slug, "tagline", "color") in files:
         out += ['<p align="center">', *picture("tagline", next(iter(slogan.values()), "标语"), 40), "</p>"]
     elif slogan:
-        out += ['<p align="center">' + "<br>".join(html.escape(v) for v in slogan.values()) + "</p>"]
+        out += ['<p align="center">' + "<br>".join(slogan_html(v) for v in slogan.values()) + "</p>"]
     return out
 
 
@@ -1984,12 +2002,12 @@ def cmd_render(a) -> None:
     print(f"已生成：{rel(out)}（不提交）")
 
 
-SLOGAN_FIELDS = ("中文", "英文", "拼音")  # release.md “标语”一节的字段，随发布冻结
+SLOGAN_FIELDS = ("中文", "拼音", "英文")  # release.md “标语”一节的字段，随发布冻结；显示与起稿都按中 / 拼 / 英
 OUTLINE_TEXT_RE = re.compile(r'<!--\s*outline:[^>]*?\btext="([^"]*)"')
 
 
 def release_slogan(text: str) -> dict[str, str]:
-    """release.md 的“标语”一节 {中文/英文/拼音: 文字}；写“无”、留空或仍是模板提示的项不计。"""
+    """release.md 的“标语”一节 {中文/拼音/英文: 文字}（按中 / 拼 / 英排列）；写“无”、留空或仍是模板提示的项不计。"""
     fields = brief_fields(text).get("标语", {})
     out = {}
     for key in SLOGAN_FIELDS:
@@ -2013,6 +2031,36 @@ def slogan_key(text: str) -> str:
     """比对标语与转曲文字：去掉空白、标点、声调符号与数字（拼音字体以 Xia4 这类写法输入；标语分行转曲时没有标点），不分大小写。"""
     text = unicodedata.normalize("NFKD", text)
     return "".join(c for c in text if unicodedata.category(c)[0] not in "MPZC" and not c.isdigit()).casefold()
+
+
+SLOGAN_SEP = "  "  # 标语两句之间：2 个半角空格（中、拼、英一致），不用标点
+CLAUSE_PUNCT_RE = re.compile(r"[，、；。]|[,;.](?=\s|$)")  # 分句与句末标点（拼音的隔音符 ’、连字符 - 不算）
+
+
+def slogan_style_warnings(slogan: dict[str, str], where: str) -> list[str]:
+    """标语的纯文字规范：两句之间用 2 个半角空格、不加标点，中、拼、英的句数一致。只提醒。"""
+    out, counts = [], {}
+    for field, text in slogan.items():
+        if (m := CLAUSE_PUNCT_RE.search(text)):
+            out.append(f"“{field}”用了标点“{m.group(0)}”分句")
+        odd = [m.group(0) for m in re.finditer(r"\s+", text) if not (
+            m.group(0) == SLOGAN_SEP or (m.group(0) == " " and (  # 中文里 1 个空格只用于与西文、数字之间
+                field != "中文" or re.match(r"[A-Za-z0-9]", text[m.end():m.end() + 1] or "")
+                or re.match(r"[A-Za-z0-9]", text[m.start() - 1:m.start()] or ""))))]
+        if odd:
+            out.append(f"“{field}”的空白不规范（{'、'.join(repr(w) for w in dict.fromkeys(odd))}）")
+        counts[field] = len(re.split(r" {2,}", text.strip()))
+    if len(set(counts.values())) > 1:
+        out.append("中、拼、英的句数对不上（" + "、".join(f"{k} {v} 句" for k, v in counts.items()) + "）")
+    if not out:
+        return []
+    return [f"{where}: 标语不合规范：{'；'.join(out)}。规范是两句之间用 2 个半角空格、不加标点"
+            f"（如“不止为正  习以成常”），出下一个发布时按规范登记，已冻结的发布不用改"]
+
+
+def slogan_html(text: str) -> str:
+    """标语放进 HTML（首页、引用片段、使用指南）：连续空格保留宽度（浏览器会把连续空格合成一个）。"""
+    return re.sub(r" {2,}", lambda m: "&nbsp;" * (len(m.group(0)) - 1) + " ", html.escape(text, quote=False))
 
 
 def slogan_problems(slogan: dict[str, str], svg_text: str, where: str, layout: str = "slogan") -> list[str]:
@@ -2342,6 +2390,11 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
             new = svg.relative_to(PROJECTS).as_posix() not in committed
             for msg in slogan_problems(read_release_slogan(rd, read), read(svg), rel(svg), layout):
                 (errors if staged and new else warnings).append(msg)  # 新标语版式提交时必须与登记的标语一致
+        if rd.name == cur_rel:  # 标语纯文字规范：只对当前发布提醒，冻结的旧发布不报
+            rmd = rd / "release.md"
+            text = (decode_utf8(staged_bytes(rmd) or b"", rmd) if staged else
+                    (read_utf8(rmd) if rmd.exists() else ""))
+            warnings.extend(slogan_style_warnings(release_slogan(text), rel(rmd)))
         hint = f"不是系统认识的版式（{LAYOUT_NAMES_HINT}），生成时会被忽略"
         if unknown["frozen"] and rd.name == cur_rel:  # 已冻结无法删除；只对当前发布提醒
             warnings.append(f"{rel(ldir)}: {', '.join(unknown['frozen'])} {hint}；"
@@ -3412,8 +3465,8 @@ def build_readme() -> str | None:
         if "用途" in extra:
             rows.append(info_row("用途", extra["用途"]))
         if slogan:  # 第一行加粗，拼音用小字
-            text = [f"<sub>{html.escape(v, quote=False)}</sub>" if k == "拼音" else
-                    f"<b>{html.escape(v, quote=False)}</b>" if i == 0 else html.escape(v, quote=False)
+            text = [f"<sub>{slogan_html(v)}</sub>" if k == "拼音" else
+                    f"<b>{slogan_html(v)}</b>" if i == 0 else slogan_html(v)
                     for i, (k, v) in enumerate(slogan.items())]
             rows.append(info_row("标语", "<br>".join(text)))
         rows.append(info_row("发布", f'<a href="{rdir}/release.md">{rid}</a> · <a href="{rdir}/guide.md">使用指南</a>'))

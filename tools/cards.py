@@ -5,7 +5,7 @@
 - 设为首页头图只记一处：./logo cover select <slug> <编号> --readme --decision <编号>（写入 cover.toml）。
 - latest/ 中的展示卡 = 设计稿去掉参考线层（按文本切除，其余逐字保留），文件名 <slug>-card[-narrow][-dark]-latest.svg，
   check 逐字节核对。展示卡是宣传资料，仅供展示，不是标志或标志组合版式。
-- 起稿版式（标志、朱色短线、标语逐行居中）沿用原展示卡；repository.toml 的 [readme.card] 已废弃。
+- 起稿版式（标志、朱色短线、标语图按原有行内布局等比缩放）沿用原展示卡；repository.toml 的 [readme.card] 已废弃。
 """
 from __future__ import annotations
 
@@ -18,13 +18,15 @@ from pathlib import Path
 import logo
 
 NARROW_MAX = 640  # 首页 <picture> 的窄屏断点（px）
-# 起稿版式参数：画布宽、标志最大框、上边距、标志到短线、短线尺寸、圆角、各行（字号, 基线距短线顶部）、末行基线下的留白
+# 起稿版式参数：画布宽、标志最大框、上边距、标志到短线、短线尺寸、圆角、首行字号（注音组为汉字字号）、
+# 短线顶到标语上缘、标语下缘以下的留白
 SIZES = {
     "wide": {"width": 1280, "box": (860, 300), "top": 64, "gap": 40, "rule": (48, 4), "radius": 32,
-             "lines": ((54, 92), (28, 146), (24, 186)), "bottom": 47},
+             "main": 54, "tag_gap": 47, "bottom": 42},
     "narrow": {"width": 720, "box": (640, 260), "top": 64, "gap": 44, "rule": (44, 4), "radius": 28,
-               "lines": ((64, 100), (38, 168), (32, 224)), "bottom": 80},
+               "main": 64, "tag_gap": 47, "bottom": 74},
 }
+NARROW_BOOST = 1.15  # 窄版里注音组以外的次要行（英文等）再放大，手机上好读
 SIZE_LIMIT = 100_000  # 展示卡的体积提醒线（字节）
 PROMO_NOTE = "宣传资料，仅供展示，不可当作标志或标志组合使用"
 OUTLINE_SIZE_RE = re.compile(r"<!--\s*outline:[^>]*?\bsize=([\d.]+)")
@@ -254,20 +256,87 @@ def snippet(p: "logo.Project", names: set[str], base: str) -> list[str]:
 # ---------------------------------------------------------------------------
 # 起稿：原展示卡版式（标志居中、朱色短线、标语逐行居中）
 # ---------------------------------------------------------------------------
-def line_box(line: dict, where: str, i: int) -> tuple[float, float, float]:
-    """一行标语按转曲记录的 (字号, 左, 右)，用于居中与缩放。"""
-    text = "".join(line["comments"]) + line["inner"]
-    sizes = OUTLINE_SIZE_RE.findall(text)
-    boxes = [tuple(float(v) for v in b) for b in OUTLINE_BBOX_RE.findall(text)]
-    if not sizes or not boxes:
-        raise logo.LogoError(f"{where}: 第 {i} 行没有转曲记录（字号与字形边界），无法按展示卡版式起稿")
-    return float(sizes[0]), min(b[0] for b in boxes), max(b[2] for b in boxes)
+SCALE_RE = re.compile(r"scale\(\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*\)")
+
+
+def place_of(transform: str, where: str) -> tuple[float, float, float]:
+    """translate(x y) scale(k) → (x, y, k)；只认平移与等比缩放。"""
+    import covers  # 延迟导入：covers.py 依赖 logo
+    if not covers.PLACE_RE.fullmatch(transform or ""):
+        raise logo.LogoError(f"{where}: transform 只能是 translate / scale，收到 {transform!r}")
+    t, k = covers.TRANSLATE_RE.search(transform or ""), SCALE_RE.search(transform or "")
+    return (float(t.group(1)) if t else 0.0, float(t.group(2) or 0) if t else 0.0, float(k.group(1)) if k else 1.0)
+
+
+def line_geometry(line: dict, where: str, i: int) -> dict:
+    """一行标语在行内坐标下的字形边界、首条转曲记录的字号，以及是否为注音组（一行里有多条转曲记录）。
+    边界由转曲记录的 bbox 叠加行内各级 translate / scale 精确算出，不渲染。"""
+    xml = f'<g xmlns="{logo.SVG_NS}">' + "".join(line["comments"]) + line["inner"] + "</g>"
+    root = ET.fromstring(xml, ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    boxes, sizes = [], []
+
+    def walk(el: ET.Element, a: float, b: float, k: float) -> None:
+        pending = None
+        for ch in el:
+            if ch.tag is ET.Comment:
+                text = f"<!--{ch.text}-->"
+                box, size = OUTLINE_BBOX_RE.search(text), OUTLINE_SIZE_RE.search(text)
+                if box and size:
+                    pending = ([float(v) for v in box.groups()], float(size.group(1)))
+                continue
+            tag = ch.tag.split("}")[-1]
+            if tag == "g":
+                x, y, s = place_of(ch.get("transform", ""), f"{where} 第 {i} 行")
+                walk(ch, a + k * x, b + k * y, k * s)
+            elif tag == "path" and pending:
+                (x0, y0, x1, y1), size = pending
+                boxes.append((a + k * x0, b + k * y0, a + k * x1, b + k * y1))
+                sizes.append(size * k)
+                pending = None
+            else:
+                raise logo.LogoError(f"{where}: 第 {i} 行有不带转曲记录的 <{tag}>，无法算出边界按展示卡版式起稿；"
+                                     f"请用常规版式手动排")
+    walk(root, 0.0, 0.0, 1.0)
+    if not boxes:
+        raise logo.LogoError(f"{where}: 第 {i} 行没有转曲记录，无法按展示卡版式起稿")
+    return {"bounds": (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes),
+                       max(b[3] for b in boxes)), "size": sizes[0], "ruby": len(boxes) > 1}
+
+
+def tagline_places(lines: list[dict], where: str, size: str, center: float, top: float) -> tuple[list, float, str | None]:
+    """把标语图按原有行内布局放进展示卡：首行（注音组为汉字）字号等于版式的 main，整体等比缩放，
+    行距与水平相对位置照标语图；窄版的次要行（非注音组）另放大 NARROW_BOOST；宽度不超过标志框。
+    返回 ([(x, y, 缩放)], 标语总高, 说明)。"""
+    s = SIZES[size]
+    geos = [line_geometry(ln, where, i) for i, ln in enumerate(lines, 1)]
+    marks = [place_of(ln["transform"], f"{where} 第 {i} 行") for i, ln in enumerate(lines, 1)]
+    blocks = [(tx + k * g["bounds"][0], ty + k * g["bounds"][1], tx + k * g["bounds"][2], ty + k * g["bounds"][3])
+              for (tx, ty, k), g in zip(marks, geos)]
+    boost = [NARROW_BOOST if size == "narrow" and i and not g["ruby"] else 1.0 for i, g in enumerate(geos)]
+    S = s["main"] / (geos[0]["size"] * marks[0][2])
+    widest = max((b[2] - b[0]) * f for b, f in zip(blocks, boost)) * S
+    note = None
+    if widest > s["box"][0]:
+        S *= s["box"][0] / widest
+        note = f"标语按展示卡版式宽 {round(widest)}，超出 {s['box'][0]}，已整体缩小"
+    mid = (min(b[0] for b in blocks) + max(b[2] for b in blocks)) / 2
+    places, y = [], top
+    for i, ((tx, ty, k), g, b, f) in enumerate(zip(marks, geos, blocks, boost)):
+        if i:
+            y += (b[1] - blocks[i - 1][3]) * S  # 行距照标语图
+        K = k * S * f
+        cx = center + ((b[0] + b[2]) / 2 - mid) * S
+        x0, y0, x1, _ = g["bounds"]
+        places.append((cx - K * (x0 + x1) / 2, y - K * y0, K))
+        y += (b[3] - b[1]) * S * f
+    return places, y - top, note
 
 
 def starter(p: "logo.Project", ldir: Path, rid: str, size: str, on_ratio: list[dict], canvas: dict, theme: dict,
             dark: bool) -> tuple[str, str | None]:
     """首页头图画幅的起稿：沿用原展示卡版式。有 slogan.svg 时标志分组用它（不再放标语分组与短线），
-    否则主版 + 短线 + 生效标语图的各行。画布高度固定，内容整体垂直居中。theme：background / rule 色值、logo 配色。"""
+    否则主版 + 短线 + 生效标语图（按标语图的行内布局等比缩放，见 tagline_places）。画布高度固定，内容整体垂直居中。
+    theme：background / rule 色值、logo 配色。"""
     import covers  # 延迟导入：covers.py 依赖 logo
     s = SIZES[size]
     W, H = canvas["width"], canvas["height"]
@@ -287,13 +356,11 @@ def starter(p: "logo.Project", ldir: Path, rid: str, size: str, on_ratio: list[d
         if not tf.exists():
             raise logo.LogoError(f"{logo.rel(tf)} 不存在：深色稿需要标语图的深色版（./logo tagline dark 生成）")
         lines = covers.tagline_lines(logo.read_utf8(tf), logo.rel(tf))
-        if len(lines) > len(s["lines"]):
-            raise logo.LogoError(f"{logo.rel(tf)} 有 {len(lines)} 行，展示卡版式最多 {len(s['lines'])} 行；请用常规版式手动排")
-    natural = s["top"] + lh + (s["gap"] + s["lines"][len(lines) - 1][1] + s["bottom"] if lines else s["top"])
+    places, tag_h, note = tagline_places(lines, logo.rel(tf), size, W / 2, 0.0) if lines else ([], 0.0, None)
+    natural = s["top"] + lh + (s["gap"] + s["tag_gap"] + tag_h + s["bottom"] if lines else s["top"])
     dy = (H - round(natural)) / 2
-    note = None
     if round(natural) > H:
-        note = f"按展示卡版式内容高 {round(natural)}，超出画布 {H}，请调整标志或标语的大小"
+        note = "；".join(filter(None, [note, f"按展示卡版式内容高 {round(natural)}，超出画布 {H}，请调整标志或标语的大小"]))
     y0 = dy + s["top"] + lh + s["gap"]
     alt = html.escape(promo_alt(p), quote=True)
     out = [f'<svg xmlns="{logo.SVG_NS}" xmlns:xlink="{logo.XLINK_NS}" viewBox="0 0 {W} {H}" role="img" aria-label="{alt}">',
@@ -306,11 +373,7 @@ def starter(p: "logo.Project", ldir: Path, rid: str, size: str, on_ratio: list[d
                    f'fill="{theme["rule"]}"/>')
     out.append("  </g>")
     if lines:
-        places = []
-        for i, (line, (px, delta)) in enumerate(zip(lines, s["lines"]), 1):
-            fs, x0, x1 = line_box(line, logo.rel(tf), i)
-            scale = px / fs
-            places.append((W / 2 - (x0 + x1) / 2 * scale, y0 + delta, scale))  # 按字形边界居中
+        places = [(x, y + y0 + s["tag_gap"], k) for x, y, k in places]
         out.append("  " + covers.tagline_group(p, source, dark, places).replace("\n", "\n  "))
     out.append("  " + covers.logo_group(p, ldir, rid, layout, mode, (W - lw) / 2, dy + s["top"], lh, box=(lw, lh)))
     out += ["  " + covers.guides_xml(on_ratio, canvas), "</svg>", ""]

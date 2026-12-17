@@ -453,7 +453,8 @@ def top_spans(text: str, where: str) -> list[tuple[str, int, int]]:
 
 def tagline_lines(text: str, where: str) -> list[dict]:
     """标语图的各行：根下每个 <g> 是一行（只能带 translate / scale），行前的转曲注释随行带走。
-    返回 [{"comments": 行前注释文本, "open": 去掉 transform 的开始标签属性, "inner": 行内文本, "print": 指纹}]。"""
+    返回 [{"comments": 行前注释文本, "attrs": 去掉 transform 的开始标签属性, "inner": 行内文本, "print": 指纹,
+    "transform": 标语图里这一行的摆放}]。"""
     lines, comments = [], []
     for kind, a, b in top_spans(text, where):
         piece = text[a:b]
@@ -475,7 +476,7 @@ def tagline_lines(text: str, where: str) -> list[dict]:
         opening = re.match(r"<g\b[^>]*>", piece).group(0)
         attrs = re.sub(r'\s(?:transform|data-line)="[^"]*"', "", opening[2:-1])
         lines.append({"comments": comments, "attrs": attrs.rstrip(), "inner": piece[len(opening):-len("</g>")],
-                      "print": line_print(el)})
+                      "print": line_print(el), "transform": el.get("transform", "")})
         comments = []
     if not lines:
         raise logo.LogoError(f"{where}: 标语图里没有逐行的 <g> 分组")
