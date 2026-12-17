@@ -63,6 +63,165 @@ class TaglineLinesTest(unittest.TestCase):
         self.assertIn("cover select", str(e.exception))
 
 
+RUBY_LINE = {"comments": [], "transform": "translate(5 90)", "inner": (
+    '<!-- outline: font=x size=100 text="甲乙" bbox=4,-80,196,10 -->'
+    '<path d="M0 0h1v1z"/>'
+    '<g transform="translate(30 50)"><!-- outline: font=y size=33.33 text="jiǎ" bbox=-2,-30,40,6 -->'
+    '<path d="M0 0h1v1z"/></g>'
+    '<g transform="translate(130 50)"><!-- outline: font=y size=33.33 text="yǐ" bbox=0,-28,30,9 -->'
+    '<path d="M0 0h1v1z"/></g>')}
+EN_LINE = {"comments": ['<!-- outline: font=z size=48 text="AB  CD" bbox=0,-35,150,1 -->'],
+           "transform": "translate(30 200)", "inner": '<path d="M0 0h1v1z"/>'}
+
+
+class SloganRulesTest(unittest.TestCase):
+    """标语排版规范：中 / 拼 / 英，两句之间 2 个半角空格、不加标点；拼音逐音节注在汉字下方。"""
+
+    def test_field_order(self):
+        self.assertEqual(logo.SLOGAN_FIELDS, ("中文", "拼音", "英文"))
+        text = "## 标语\n- **中文**：甲乙  丙丁\n- **英文**：AB  CD\n- **拼音**：Jiǎ yǐ  bǐng dīng\n"
+        self.assertEqual(list(logo.release_slogan(text)), ["中文", "拼音", "英文"])  # 旧发布的书写顺序不影响显示顺序
+
+    def test_style_warnings(self):
+        good = {"中文": "不止为正  习以成常", "拼音": "Bù zhǐ wéi zhèng  xí yǐ chéng cháng", "英文": "KeepTrue  DayForge"}
+        self.assertEqual(logo.slogan_style_warnings(good, "r"), [])
+        self.assertEqual(logo.slogan_style_warnings({"中文": "用 AI 写作  日日精进", "英文": "Write with AI  every day",
+                                                     "拼音": "Xī’ān  yòng AI"}, "r"), [])  # 西文旁 1 个空格、隔音符都可以
+        cases = {"用了标点“，”": {"中文": "不止为正，习以成常"}, "用了标点“,”": {"英文": "KeepTrue, DayForge"},
+                 "用了标点“.”": {"英文": "Every day."}, "空白不规范（' '）": {"中文": "不止为正 习以成常"},
+                 "空白不规范（'\\u3000'）": {"中文": "不止为正\u3000习以成常"}, "空白不规范（'   '）": {"英文": "A   B"},
+                 "句数对不上": {"中文": "甲乙  丙丁", "英文": "AB"}}
+        for frag, slogan in cases.items():
+            with self.subTest(frag):
+                (w,) = logo.slogan_style_warnings(slogan, "r")
+                self.assertIn(frag, w)
+                self.assertIn("2 个半角空格", w)
+
+    def test_html_keeps_two_spaces(self):
+        self.assertEqual(logo.slogan_html("甲乙  丙丁 <b>"), "甲乙&nbsp; 丙丁 &lt;b&gt;")
+        self.assertEqual(logo.slogan_html("A   B"), "A&nbsp;&nbsp; B")
+
+    def test_ruby_units(self):
+        units, syl = taglines.ruby_units("不止为正  习以成常", "Bù zhǐ wéi zhèng  xí yǐ chéng cháng")
+        self.assertEqual(len(units), 8)
+        self.assertEqual(syl[3:5], ["zhèng", "xí"])
+        units, syl = taglines.ruby_units("用 AI 写作，好", "Yòng AI xiě zuò, hǎo")  # 西文算一个单位，标点不注音
+        self.assertEqual([(a, b) for a, b in units][1], (2, 4))
+        self.assertEqual(syl, ["Yòng", "AI", "xiě", "zuò", "hǎo"])
+        with self.assertRaises(logo.LogoError) as e:
+            taglines.ruby_units("不止为正", "Bùzhǐ wéizhèng")
+        self.assertIn("逐字分写", str(e.exception))
+        self.assertIn("--no-ruby", str(e.exception))
+
+    def test_font_plan(self):
+        self.assertEqual(taglines.font_plan(None, ["a"]), (["a"], {}))
+        self.assertEqual(taglines.font_plan("a,b", ["x"]), (["a", "b"], {}))
+        self.assertEqual(taglines.font_plan("中文=a,拼音=b", []), (["a", "b"], {"中文": "a", "拼音": "b"}))
+        with self.assertRaises(logo.LogoError):
+            taglines.font_plan("日文=a", [])
+
+    def test_line_geometry_composes_nested_places(self):
+        g = cards.line_geometry(RUBY_LINE, "t", 1)
+        self.assertTrue(g["ruby"])
+        self.assertEqual(g["size"], 100)
+        self.assertEqual(g["bounds"], (4, -80, 196, 59))  # 拼音 (130+30, 50+9) 叠加了嵌套平移
+        self.assertFalse(cards.line_geometry(EN_LINE, "t", 2)["ruby"])
+        bad = dict(RUBY_LINE, inner=RUBY_LINE["inner"] + '<rect width="1" height="1"/>')
+        with self.assertRaises(logo.LogoError):
+            cards.line_geometry(bad, "t", 1)
+
+    def test_tagline_places(self):
+        lines = [RUBY_LINE, EN_LINE]
+        wide, h, note = cards.tagline_places(lines, "t", "wide", 640, 0)
+        self.assertIsNone(note)
+        self.assertAlmostEqual(wide[0][2], 0.54)  # 汉字 100 → 54
+        self.assertAlmostEqual(wide[1][2], 0.54)  # 整体等比缩放
+        narrow, _, _ = cards.tagline_places(lines, "t", "narrow", 360, 0)
+        self.assertAlmostEqual(narrow[0][2], 0.64)
+        self.assertAlmostEqual(narrow[1][2], 0.64 * cards.NARROW_BOOST)  # 窄版的英文另放大
+        self.assertAlmostEqual(wide[0][1] + 0.54 * -80, 0)  # 首行上缘对齐给定的 top
+        gap = (200 - 35) - (90 + 59)  # 标语图里英文上缘到注音组下缘
+        self.assertAlmostEqual((wide[1][1] - 0.54 * 35) - (wide[0][1] + 0.54 * 59), gap * 0.54)
+
+
+@unittest.skipUnless(HAS_RENDER and {"Inter-Regular.ttf", "SourceHanSansSC-Bold.otf"} <= {f.name for f in FONT_BINARIES},
+                     "需要 resvg、magick、Inter 与思源黑体")
+class RubyTaglineTest(unittest.TestCase):
+    """注音起稿：按中 / 拼 / 英排，拼音逐音节居中注在汉字下方并与汉字合成一行；check 仍核对得上登记的标语。"""
+
+    @classmethod
+    def setUpClass(cls):
+        ws = cls.ws = Workspace(with_fonts=True)
+        p = cls.p = ws.new_project()
+        ws.new_version()
+        assert ws.commit("projects", "[demo] A-v001").returncode == 0
+        ws.logo("decision", "demo", "finalize-a-v001", "--title", "定稿")
+        fill_doc(next((p / "decisions").glob("*.md")))
+        ws.logo("release", "demo", "--from", "A-v001")
+        r1 = p / "releases" / "r1"
+        (r1 / "layouts" / "primary.svg").write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
+        md = r1 / "release.md"
+        text = md.read_text(encoding="utf-8")
+        for key, value in (("中文", "日日精进  一起向前"), ("拼音", "Rì rì jīng jìn  yì qǐ xiàng qián"),
+                           ("英文", "Better  every day")):
+            text = "\n".join(f"- **{key}**：{value}" if line.startswith(f"- **{key}**：（") else line
+                             for line in text.splitlines()) + "\n"
+        md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
+        fill_doc(md)
+        fill_doc(r1 / "guide.md")
+        meta = ws.projects / "repository.toml"
+        old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
+        meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
+        ws.logo("tagline", "new", "demo", "ruby", "--title", "注音标语")
+        cls.out = ws.logo("tagline", "version", "demo", "001", "--font",
+                          "中文=source-han-sans-sc-bold,拼音=source-han-sans-sc-bold,英文=inter").stdout
+        cls.svg = (p / "taglines" / "001-ruby" / "v001" / "tagline.svg").read_text(encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.ws.cleanup()
+
+    def test_ruby_line_and_order(self):
+        lines = covers.tagline_lines(self.svg, "t")
+        self.assertEqual(len(lines), 2)  # 注音组一行，英文一行
+        texts = re.findall(r'text="([^"]*)"', self.svg)
+        self.assertEqual(texts[0], "日日精进  一起向前")
+        self.assertEqual(texts[1:9], "Rì rì jīng jìn yì qǐ xiàng qián".split())
+        self.assertEqual(texts[9], "Better  every day")
+        self.assertNotIn("不一致", self.out)
+        slogan = {"中文": "日日精进  一起向前", "拼音": "Rì rì jīng jìn  yì qǐ xiàng qián", "英文": "Better  every day"}
+        self.assertEqual(logo.slogan_problems(slogan, self.svg, "t", "tagline"), [])  # 逐音节转曲仍只放登记的标语
+
+    def test_syllables_centered_under_characters(self):
+        tracking = float(re.search(r'text="日日精进  一起向前"', self.svg) and
+                         re.search(r"tracking=([\d.]+)", self.svg).group(1))
+        spans = logo.glyph_spans("source-han-sans-sc-bold", "日日精进  一起向前", 100, tracking)
+        chars = [(a + b) / 2 for cl, a, b in spans if cl not in (4, 5)]
+        marks = re.findall(r'<g transform="translate\(([-\d.]+) [-\d.]+\)">\s*<!-- outline:[^>]*size=33\.33[^>]*'
+                           r'bbox=([-\d.]+),[^,]+,([-\d.]+),', self.svg)
+        self.assertEqual(len(marks), 8)
+        for c, (tx, x0, x1) in zip(chars, marks):
+            self.assertAlmostEqual(float(tx) + (float(x0) + float(x1)) / 2, c, delta=0.02)
+
+    def test_no_ruby_starts_line_by_line(self):
+        self.ws.logo("tagline", "version", "demo", "001", "--draft", "--no-ruby", "--font",
+                     "中文=source-han-sans-sc-bold,拼音=source-han-sans-sc-bold,英文=inter")
+        svg = (self.p / "taglines" / "001-ruby" / "v002" / "tagline.svg").read_text(encoding="utf-8")
+        self.assertEqual(len(covers.tagline_lines(svg, "t")), 3)  # 中 / 拼 / 英各一行
+        self.assertEqual(re.findall(r'text="([^"]*)"', svg),
+                         ["日日精进  一起向前", "Rì rì jīng jìn  yì qǐ xiàng qián", "Better  every day"])
+
+    def test_check_and_readme(self):
+        self.ws.logo("latest", "demo")
+        self.ws.logo("index")
+        out = self.ws.logo("check").stdout
+        self.assertNotIn("标语不合规范", out)
+        self.assertNotIn("对不上", out)
+        readme = (self.ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertIn("<b>日日精进&nbsp; 一起向前</b><br><sub>Rì rì jīng jìn&nbsp; yì qǐ xiàng qián</sub><br>Better&nbsp; every day",
+                      readme)
+
+
 @unittest.skipUnless(HAS_RENDER and any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 resvg、magick 与 Inter")
 class ReadmeCoverTest(unittest.TestCase):
     """首页展示卡是 readme 平台的封面（宣传资料）：起稿沿用原卡片版式，设为首页头图须引用决策记录，

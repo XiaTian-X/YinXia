@@ -193,7 +193,7 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
 - 独立管理：`<slug>/taglines/NNN-名称/`，单独出版本迭代、不出新发布，适合标志已发布后补做，或只调整标语排版。
 
 1. `./logo tagline new <slug> <英文短名> --title "<中文名>"`（标语须已在当前发布登记），与用户填写 `tagline.md` 的“用途”“排版说明”。
-2. 起稿：`./logo tagline version <slug> 001` 按登记的标语逐行转曲、居中（字体默认项目 `[fonts] used`，`--font` 可按顺序指定多个，`--fill` 指定色板颜色）；
+2. 起稿：`./logo tagline version <slug> 001` 按登记的标语起稿，按中 / 拼 / 英排列、居中；同时有中文与拼音时，拼音逐音节居中注在对应汉字下方，与汉字合成一行注音组（封面里整组移动、缩放），汉字字距按“相邻音节不相撞”自动取最小值，英文另成一行。拼音须逐字分写登记，音节数与汉字对不上时报错（已冻结的发布改不了登记时，用 `--no-ruby` 按行起稿）。字体默认项目 `[fonts] used`，`--font` 可按顺序指定多个，或按字段指定（`--font 中文=lxgw-wenkai-medium,拼音=lxgw-pinyin-regular,英文=lxgw-wenkai-medium`），`--fill` 指定色板颜色；标语的纯文字写法见 `references/chinese-typography.md` 第 11 节；
    没有字体能排的行会跳过并提示。之后默认基于最新版本，`--draft` 按登记的标语重新起稿。文字只能是登记的标语，用 `./logo outline --project <slug>` 转曲，颜色用色板。提交后 `tagline.svg` 冻结。
 3. 预览：`./logo tagline preview <slug> 001[/v002]`（各配色、反白放深色底、首页 48px 与 24px 小尺寸），多个版本用 `./logo tagline compare <slug> 001`（附当前发布的 tagline.svg）；**图都发给用户**，notes.md 的“自查”如实填写。
 4. 选定：先 `./logo decision` 记录理由，再 `./logo tagline select <slug> 001 v002 --decision <编号>`。同一项目只选定一个，选定另一个会自动取消原来的并留下记录；

@@ -327,43 +327,144 @@ def todos(p: "logo.Project") -> list[tuple[str, str]]:
 # ---------------------------------------------------------------------------
 # 起稿
 # ---------------------------------------------------------------------------
-def starter_svg(p: "logo.Project", rid: str, fonts: list[str], fill: str) -> tuple[str, list[str], list[str]]:
-    """按发布登记的标语逐行转曲、居中排版：首行为主，其余各行较小。依次尝试 fonts，取第一个包含该行全部文字的字体。
+RUBY_SIZE = 1 / 3      # 注音起稿：拼音字号（相对汉字字号）
+RUBY_GAP = 0.17        # 汉字下缘到拼音上缘（相对汉字字号）
+RUBY_MIN_GAP = 0.85    # 相邻拼音音节之间至少留的空隙（相对拼音字号），不够时加大汉字字距（按习以成常 54 号、字距 8 校准）
+EN_GAP = 0.4           # 注音组下缘到英文上缘（相对汉字字号）
+HAN_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿\U00020000-\U0003134f]")
+
+
+def font_plan(spec: str | None, default: list[str]) -> tuple[list[str], dict[str, str]]:
+    """--font：逗号分隔的候选字体（按顺序尝试），或按字段指定“中文=…,拼音=…,英文=…”，两种可以混写。"""
+    fonts, fields = [], {}
+    for part in filter(None, (x.strip() for x in (spec or "").split(","))):
+        key, sep, fid = part.partition("=")
+        if sep:
+            if key.strip() not in logo.SLOGAN_FIELDS:
+                raise logo.LogoError(f"--font 的字段只能是 {'、'.join(logo.SLOGAN_FIELDS)}，收到 {key.strip()!r}")
+            fields[key.strip()] = fid.strip()
+        else:
+            fonts.append(part)
+    if not spec:
+        fonts = list(default)
+    return fonts or list(dict.fromkeys(fields.values())), fields
+
+
+def pick_font(field: str, text: str, size: float, fonts: list[str], fields: dict[str, str], tracking: float = 0.0):
+    """按字段指定的字体或候选列表转曲一段文字：返回 (字体, outline_text 的结果)；都排不了时为 None。"""
+    for fid in ([fields[field]] if field in fields else fonts):
+        try:
+            return fid, logo.outline_text(fid, text, size, tracking)
+        except logo.LogoError as e:
+            if "不包含这些字符" in str(e) and field not in fields:
+                continue
+            raise
+    return None
+
+
+def ruby_units(han: str, pinyin: str) -> tuple[list[tuple[int, int]], list[str]]:
+    """注音的对应：汉字逐字、连续的西文或数字算一个单位，标点与空白不注音；拼音按空白拆成音节（去掉句末标点）。
+    返回 ([(起, 止) 字符区间], 音节)，数量不一致时报错。"""
+    units = [(m.start(), m.end()) for m in re.finditer(rf"{HAN_RE.pattern}|[A-Za-z0-9]+", han)]
+    syllables = [t for t in (re.sub(r"^[^\w’']+|[^\w’']+$", "", w) for w in pinyin.split()) if t]
+    if len(units) != len(syllables):
+        raise logo.LogoError(f"拼音有 {len(syllables)} 个音节，中文有 {len(units)} 个字，对不上；注音起稿要求拼音逐字分写登记"
+                             f"（如“Bù zhǐ wéi zhèng  xí yǐ chéng cháng”），西文、数字原样写一个音节。"
+                             f"已冻结的发布改不了时，可用 --no-ruby 按行起稿（拼音单独一行、不注音）")
+    return units, syllables
+
+
+def ruby_line(han: str, pinyin: str, base: float, fonts: list[str], fields: dict[str, str], fill: str):
+    """注音组：汉字一行，每个音节居中注在对应汉字下方；字距按“相邻音节不相撞”自动取最小值。
+    返回 (行内 SVG, 字形边界 (x0, y0, x1, y1), 用到的字体)；汉字基线在 y=0。"""
+    units, syllables = ruby_units(han, pinyin)
+    ps = round(base * RUBY_SIZE, 2)  # 写进转曲记录，取两位
+    marks = []
+    for syl in syllables:
+        hit = pick_font("拼音", syl, ps, fonts, fields)
+        if not hit:
+            raise logo.LogoError(f"字体 {', '.join(fonts)} 都排不了拼音“{syl}”；用 --font 拼音=<字体> 指定")
+        marks.append(hit)
+    hit = pick_font("中文", han, base, fonts, fields)
+    if not hit:
+        raise logo.LogoError(f"字体 {', '.join(fonts)} 都排不了“{han}”；用 --font 中文=<字体> 指定")
+    hfid = hit[0]
+
+    def centers(tracking: float) -> tuple[list[float], list[int]]:
+        spans = logo.glyph_spans(hfid, han, base, tracking)
+        out, firsts = [], []
+        for a, b in units:
+            mine = [(i, x0, x1) for i, (cl, x0, x1) in enumerate(spans) if a <= cl < b]
+            out.append((min(x0 for _, x0, _ in mine) + max(x1 for _, _, x1 in mine)) / 2)
+            firsts.append(mine[0][0])
+        return out, firsts
+    c0, firsts = centers(0.0)
+    widths = [m[1][2][2] - m[1][2][0] for m in marks]
+    tracking = 0.0
+    for i in range(len(units) - 1):  # 字距线性地拉开两字中心：差值 = 原差值 + 字距 × 其间的字形数
+        need = (widths[i] + widths[i + 1]) / 2 + RUBY_MIN_GAP * ps - (c0[i + 1] - c0[i])
+        tracking = max(tracking, need / max(firsts[i + 1] - firsts[i], 1))
+    tracking = round(tracking + 0.05, 1) if tracking > 0 else 0.0
+    hfid, (hcomment, hd, hb, _) = pick_font("中文", han, base, fonts, fields, tracking)
+    cs, _ = centers(tracking)
+    top = max(-m[1][2][1] for m in marks)  # 拼音（含声调）在基线以上的最大高度
+    py = hb[3] + RUBY_GAP * base + top
+    n = logo.fmt_num
+    parts = [f"    {hcomment}", f'    <path fill="{fill}" d="{hd}"/>']
+    x0, x1, y1 = hb[0], hb[2], hb[3]
+    for c, (fid, (comment, d, (bx0, by0, bx1, by1), _)) in zip(cs, marks):
+        tx = c - (bx0 + bx1) / 2
+        parts += [f'    <g transform="translate({n(tx)} {n(py)})">', f"      {comment}",
+                  f'      <path fill="{fill}" d="{d}"/>', "    </g>"]
+        x0, x1, y1 = min(x0, tx + bx0), max(x1, tx + bx1), max(y1, py + by1)
+    used = [hfid, *(m[0] for m in marks)]
+    return "\n".join(parts), (x0, hb[1], x1, y1), used
+
+
+def starter_svg(p: "logo.Project", rid: str, fonts: list[str], fill: str,
+                fields: dict[str, str] | None = None, ruby: bool = True) -> tuple[str, list[str], list[str]]:
+    """按发布登记的标语起稿，按中 / 拼 / 英排列、居中。同时有中文与拼音时，拼音逐音节注在汉字下方，
+    和汉字合成一行（注音组，封面里整组移动、缩放）；其余各行较小。fonts 依次尝试，fields 按字段指定字体。
     返回 (SVG, 用到的字体, 没有字体能排的行)。"""
     slogan = slogan_of(p, rid)
+    fields = fields or {}
     if not slogan:
         raise logo.LogoError(f"{rid} 的 release.md 没有登记标语；标语随发布冻结，请在出新发布时登记")
-    if not fonts:
+    if not fonts and not fields:
         raise logo.LogoError("项目 [fonts] used 还没有字体：用 --font 指定登记过的字体（可写多个，逗号分隔）")
     base = 100.0
-    lines, used, skipped = [], [], []
+    rows, used, skipped = [], [], []  # rows: (行内 SVG, 边界, 与上一行的间距)
+    ruby = ruby and "中文" in slogan and "拼音" in slogan
+    if ruby:
+        inner, bounds, fids = ruby_line(slogan["中文"], slogan["拼音"], base, fonts, fields, fill)
+        rows.append((inner, bounds, 0.0))
+        used += fids
     for i, (field, text) in enumerate(slogan.items()):
-        size = base if i == 0 else base * SUB_SIZE
-        for fid in fonts:
-            try:
-                comment, d, bounds, _ = logo.outline_text(fid, text, size)
-            except logo.LogoError as e:
-                if "不包含这些字符" in str(e):
-                    continue
-                raise
-            lines.append((comment, d, bounds))
-            used.append(fid)
-            break
-        else:
+        if ruby and field in ("中文", "拼音"):
+            continue
+        size = base if not rows else base * SUB_SIZE
+        hit = pick_font(field, text, size, fonts, fields)
+        if not hit:
             skipped.append(f"{field}：{text}")
-    if not lines:
-        raise logo.LogoError(f"字体 {', '.join(fonts)} 都排不了登记的标语，用 --font 换一个包含这些字的字体")
+            continue
+        fid, (comment, d, bounds, _) = hit
+        rows.append((f"    {comment}\n    <path fill=\"{fill}\" d=\"{d}\"/>", bounds,
+                     base * (EN_GAP if ruby and len(rows) == 1 else LINE_GAP) if rows else 0.0))
+        used.append(fid)
+    if not rows:
+        raise logo.LogoError(f"字体 {', '.join(fonts or fields.values())} 都排不了登记的标语，用 --font 换一个包含这些字的字体")
     pad = base * 0.1
-    width = max(b[2] - b[0] for _, _, b in lines)
+    width = max(b[2] - b[0] for _, b, _ in rows)
     y, groups = pad, []
-    for comment, d, (x0, y0, x1, y1) in lines:
+    for inner, (x0, y0, x1, y1), gap in rows:
+        y += gap
         tx = pad + (width - (x1 - x0)) / 2 - x0
-        groups.append(f'  <g transform="translate({logo.fmt_num(tx)} {logo.fmt_num(y - y0)})">\n'
-                      f'    {comment}\n    <path fill="{fill}" d="{d}"/>\n  </g>')
-        y += (y1 - y0) + base * LINE_GAP
-    height = y - base * LINE_GAP + pad
+        groups.append(f'  <g transform="translate({logo.fmt_num(tx)} {logo.fmt_num(y - y0)})">\n{inner}\n  </g>')
+        y += y1 - y0
+    height = y + pad
+    note = "汉字与拼音合成一行注音组、英文另成一行" if ruby else "逐行转曲、居中"
     svg = (f'<svg xmlns="{logo.SVG_NS}" viewBox="0 0 {logo.fmt_num(width + 2 * pad)} {logo.fmt_num(height)}">\n'
-           f"  <!-- 标语图起稿：{rid} 登记的标语逐行转曲、居中；按 tagline.md 的排版说明调整 -->\n"
+           f"  <!-- 标语图起稿：{rid} 登记的标语按中 / 拼 / 英排列，{note}；按 tagline.md 的排版说明调整 -->\n"
            + "\n".join(groups) + "\n</svg>\n")
     return svg, list(dict.fromkeys(used)), skipped
 
@@ -448,12 +549,11 @@ def cmd_version(a) -> None:
         vdir = version_dir(tdir, a.based_on) if a.based_on else versions(tdir)[-1]
         svg, based = logo.read_utf8(vdir / "tagline.svg"), vdir.name
     else:
-        fonts = [f.strip() for f in a.font.split(",") if f.strip()] if a.font else \
-            list(p.cfg.get("fonts", {}).get("used", []))
+        fonts, fields = font_plan(a.font, list(p.cfg.get("fonts", {}).get("used", [])))
         fill = (a.fill or min(p.palette.values(), key=logo.luminance, default="")).upper()
         if fill not in set(p.palette.values()):
             raise logo.LogoError(f"--fill {fill or '（空）'} 不在 {p.slug} 的色板中")
-        svg, used, skipped = starter_svg(p, rid, fonts, fill)
+        svg, used, skipped = starter_svg(p, rid, fonts, fill, fields, not a.no_ruby)
         for fid in used:
             if p.add_font(fid):
                 print(f"已将字体 {fid} 写入 {p.slug} 的 [fonts] used")
@@ -678,7 +778,10 @@ def register(sub) -> None:
     c.add_argument("tagline", help="标语图编号，如 001")
     c.add_argument("--from", dest="based_on", help="基于的版本，如 v002")
     c.add_argument("--draft", action="store_true", help="按登记的标语重新转曲起稿（跟进新标语时用）")
-    c.add_argument("--font", help="起稿用的字体 id，逗号分隔、按顺序尝试（默认项目 [fonts] used）")
+    c.add_argument("--font", help="起稿用的字体 id，逗号分隔、按顺序尝试（默认项目 [fonts] used）；"
+                                  "也可按字段指定，如 中文=lxgw-wenkai-medium,拼音=lxgw-pinyin-regular,英文=lxgw-wenkai-medium")
+    c.add_argument("--no-ruby", action="store_true",
+                   help="不把拼音注在汉字下方，按中 / 拼 / 英逐行起稿（拼音没有逐字分写、又改不了登记时用）")
     c.add_argument("--fill", help="起稿的文字颜色（须在色板中，默认色板中最深的颜色）")
     c.set_defaults(fn=cmd_version)
     c = ss.add_parser("preview", help="预览：各配色（反白放深色底）与小尺寸")
