@@ -136,6 +136,8 @@ def cmd_brief(a) -> None:
     lines += [f"- {x}" for x in brief_points(p)] or ["- （项目简报尚未填写）"]
     if (rid := p.cfg["state"].get("current_release")) and (slogan := logo.read_release_slogan(p.release_dir(rid))):
         lines.append("- 标语（当前发布 " + rid + "）：" + " / ".join(f"{k} {v}" for k, v in slogan.items()))
+        if (sub := logo.read_release_subslogan(p.release_dir(rid))):
+            lines.append("- 副标语（可作文案，不进标语图）：" + " / ".join(sub.values()))
     import series  # 延迟导入：series.py 依赖 logo
     if (m := series.membership(p)):
         s = series.load_series(m["id"])

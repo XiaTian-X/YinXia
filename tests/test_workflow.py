@@ -82,7 +82,8 @@ class SloganTest(unittest.TestCase):
         (self.r1 / "layouts" / "primary.svg").write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
         md = self.r1 / "release.md"
         text = md.read_text(encoding="utf-8")
-        for key, value in (("中文", "日日精进"), ("英文", "Better every day"), ("拼音", "无")):
+        for key, value in (("中文", "日日精进"), ("英文", "Better every day"), ("拼音", "无"),
+                           ("副标语", "每天多做一点"), ("副标语拼音", "无")):
             text = "\n".join(f"- **{key}**：{value}" if line.startswith(f"- **{key}**：（") else line
                              for line in text.splitlines()) + "\n"
         md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
@@ -112,13 +113,18 @@ class SloganTest(unittest.TestCase):
         old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
         meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
         ws.logo("index")
-        self.assertIn("<tr><td nowrap><b>标语</b></td><td><b>日日精进</b><br>Better every day</td></tr>", (ws.projects / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("<tr><td nowrap><b>标语</b></td><td><b>日日精进</b><br>Better every day</td></tr>\n"
+                      "<tr><td nowrap><b>副标语</b></td><td>每天多做一点</td></tr>",
+                      (ws.projects / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("- 副标语：每天多做一点", guide)
         self.assertIn("标语（当前发布 r1）：中文 日日精进 / 英文 Better every day", ws.logo("handoff", "brief", "demo").stdout)
         out = ws.logo("release", "demo", "--from", "r1").stdout  # 新发布带上上一版的标语，提交前可改
         self.assertIn("已创建发布：r2", out)
         r2 = (self.p / "releases" / "r2" / "release.md").read_text(encoding="utf-8")
         self.assertIn("- **中文**：日日精进", r2)
         self.assertIn("- **拼音**：（", r2)  # 上一版写“无”的项保留提示，重新确认
+        self.assertIn("- **副标语**：每天多做一点", r2)
+        self.assertIn("- **副标语拼音**：（", r2)
         self.assertTrue((self.p / "releases" / "r2" / "layouts" / "slogan.svg").exists())
 
     def test_slogan_layout_must_match_registered_text(self):
@@ -172,12 +178,26 @@ class SloganTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, ws.blocked(r))
         readme = (ws.projects / "README.md").read_text(encoding="utf-8")
         hero = '<a href="demo/latest/demo-primary-latest.svg"><img src="demo/latest/demo-primary-latest.svg"'
-        line = '<a href="demo/latest/demo-tagline-latest.svg"><img src="demo/latest/demo-tagline-latest.svg" alt="日日精进" height="48"></a>'
+        img = '<img src="demo/latest/demo-tagline-latest.svg" alt="日日精进" height="48">'
+        source = '<source media="(prefers-color-scheme: dark)" srcset="demo/latest/demo-tagline-reversed-latest.svg">'
+        line = f'<a href="demo/latest/demo-tagline-latest.svg"><picture>{source}{img}</picture></a>'
         self.assertLess(readme.index(hero), readme.index(line))  # 标语图紧跟头图
         self.assertLess(readme.index(line), readme.index("<b>标语</b></td><td><b>日日精进"))
         lockup = "demo/latest/demo-slogan-latest.svg"
         self.assertIn(f'<tr><td nowrap><b>标语组合版</b></td><td><a href="{lockup}"><img src="{lockup}" '
                       f'alt="Demo 日日精进" height="64"></a><br><a href="{lockup}">标志与标语</a></td></tr>', readme)
+        # 没有反白版时只放一张；改回单张后提交检查按暂存区判断，与工作区一致
+        toml = self.p / "project.toml"
+        cfg = toml.read_text(encoding="utf-8")
+        self.assertIn('modes = ["color", "mono", "reversed"]', cfg)
+        toml.write_text(cfg.replace('modes = ["color", "mono", "reversed"]', 'modes = ["color", "mono"]'), encoding="utf-8")
+        ws.logo("latest", "demo")
+        self.assertIn("README", ws.logo("check", ok=False).stdout)  # 首页还是带反白版的旧内容
+        r = self.commit("[demo] drop reversed")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f'<a href="demo/latest/demo-tagline-latest.svg">{img}</a>', readme)
+        self.assertNotIn("tagline-reversed", readme)
 
 
 @unittest.skipUnless(HAS_RENDER and any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 resvg、magick 与 Inter")
