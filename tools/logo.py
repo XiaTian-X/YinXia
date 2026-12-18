@@ -1225,7 +1225,8 @@ def cmd_release(a) -> None:
         raise LogoError("--from 需要版本号（A-v004）或发布号（r1）")
     release_text = render_template("release.md", id=rid, based_on=src, date=today(), layouts=RELEASE_LAYOUT_CHECKLIST)
     if RELEASE_RE.fullmatch(src):  # 标语随发布冻结：新发布先带上上一版的标语，提交前可以改
-        for key, value in read_release_slogan(p.release_dir(src)).items():
+        prev = p.release_dir(src)
+        for key, value in {**read_release_slogan(prev), **read_release_subslogan(prev)}.items():
             release_text = re.sub(rf"^- \*\*{key}\*\*：（.*）$", lambda _: f"- **{key}**：{value}", release_text,
                                   count=1, flags=re.M)
     write_new(rdir / "release.md", release_text)
@@ -1787,7 +1788,7 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
     fonts = {f["id"]: f for f in load_fonts()} if font_ids else {}
     font_part = ("\n## 附录：标志所用字体（自动生成）\n\n" + "\n".join(font_line(fid, fonts) for fid in font_ids)
                  + "\n\n标志中的文字已转为图形；字体的授权不延伸到标志本身。\n") if font_ids else ""
-    slogan = read_release_slogan(rdir)
+    slogan = {**read_release_slogan(rdir), **read_release_subslogan(rdir)}
     font_part = ("\n## 附录：标语（自动生成）\n\n" + "\n".join(f"- {k}：{slogan_html(v)}" for k, v in slogan.items())
                  + f"\n\n以发布记录 {rel(rdir / 'release.md')} 为准，随发布冻结。\n" if slogan else "") + font_part
     (dist / "guide.md").write_text(
@@ -2006,31 +2007,75 @@ SLOGAN_FIELDS = ("中文", "拼音", "英文")  # release.md “标语”一节�
 OUTLINE_TEXT_RE = re.compile(r'<!--\s*outline:[^>]*?\btext="([^"]*)"')
 
 
+# 副标语：可选、最多一条，随发布冻结；只作文字用（首页信息表、使用指南、宣传文案），不进标语图，
+# 也不参与标语图核对、起稿与跟进判断，所以不并入 SLOGAN_FIELDS。
+SUBSLOGAN_FIELDS = ("副标语", "副标语拼音")
+
+
+def slogan_values(text: str, key: str) -> list[str]:
+    """“标语”一节某个字段登记的文字；写“无”、留空或仍是模板提示的不计。"""
+    return [v for v in brief_fields(text).get("标语", {}).get(key, []) if v and v != "无" and not v.startswith("（")]
+
+
 def release_slogan(text: str) -> dict[str, str]:
     """release.md 的“标语”一节 {中文/拼音/英文: 文字}（按中 / 拼 / 英排列）；写“无”、留空或仍是模板提示的项不计。"""
-    fields = brief_fields(text).get("标语", {})
-    out = {}
-    for key in SLOGAN_FIELDS:
-        values = [v for v in fields.get(key, []) if v and v != "无" and not v.startswith("（")]
-        if values:
-            out[key] = values[0]
-    return out
+    return {key: values[0] for key in SLOGAN_FIELDS if (values := slogan_values(text, key))}
+
+
+def release_subslogan(text: str) -> dict[str, str]:
+    """release.md 登记的副标语 {副标语/副标语拼音: 文字}；没有副标语（含旧发布没有这两个字段）时为空。"""
+    out = {key: values[0] for key in SUBSLOGAN_FIELDS if (values := slogan_values(text, key))}
+    return out if "副标语" in out else {}
+
+
+def subslogan_warnings(text: str, where: str) -> list[str]:
+    """副标语的登记与写法：最多一条，拼音须有对应的副标语；空格与标点规则同主标语，句数不必与主标语相同。只提醒。"""
+    out = []
+    if (n := len(slogan_values(text, "副标语"))) > 1:
+        out.append(f"{where}: 登记了 {n} 条副标语，最多一条，只有第一条生效")
+    if slogan_values(text, "副标语拼音") and not slogan_values(text, "副标语"):
+        out.append(f"{where}: 只登记了副标语拼音、没有副标语，不会显示")
+    return out + slogan_style_warnings(release_subslogan(text), where)
+
+
+def release_md_text(rdir: Path, read=None) -> str:
+    """发布的 release.md 全文；read(path) 返回文本（提交检查时读暂存区），文件不存在时为空。"""
+    f = rdir / "release.md"
+    try:
+        return (read(f) if read else (read_utf8(f) if f.exists() else "")) or ""
+    except FileNotFoundError:
+        return ""
 
 
 def read_release_slogan(rdir: Path, read=None) -> dict[str, str]:
-    """读取发布的标语；read(path) 返回文本（提交检查时读暂存区），文件不存在时为空。"""
-    f = rdir / "release.md"
-    try:
-        text = read(f) if read else (read_utf8(f) if f.exists() else "")
-    except FileNotFoundError:
-        return {}
-    return release_slogan(text or "")
+    """读取发布的标语；文件不存在时为空。"""
+    return release_slogan(release_md_text(rdir, read))
+
+
+def read_release_subslogan(rdir: Path, read=None) -> dict[str, str]:
+    """读取发布的副标语；文件不存在或没有登记时为空。"""
+    return release_subslogan(release_md_text(rdir, read))
+
+
+def slogan_letters(text: str) -> str:
+    """去掉空白、标点、声调符号与数字（拼音字体以 Xia4 这类写法输入；标语分行转曲时没有标点），保留大小写。"""
+    text = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in text if unicodedata.category(c)[0] not in "MPZC" and not c.isdigit())
 
 
 def slogan_key(text: str) -> str:
-    """比对标语与转曲文字：去掉空白、标点、声调符号与数字（拼音字体以 Xia4 这类写法输入；标语分行转曲时没有标点），不分大小写。"""
-    text = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in text if unicodedata.category(c)[0] not in "MPZC" and not c.isdigit()).casefold()
+    """比对标语与转曲文字：只看字母与汉字（见 slogan_letters），不分大小写。"""
+    return slogan_letters(text).casefold()
+
+
+def slogan_case_warnings(slogan: dict[str, str], svg_text: str, where: str) -> list[str]:
+    """标语图里的拼音与登记的拼音只差大小写（slogan_key 不分大小写，查不出来）。只提醒；英文可以有意排成全大写，不查。"""
+    key = slogan_letters(slogan.get("拼音", ""))
+    outlined = slogan_letters("".join(OUTLINE_TEXT_RE.findall(svg_text)))
+    if key and key not in outlined and key.casefold() in outlined.casefold():
+        return [f"{where}: 标语图里拼音的大小写与登记的“{slogan['拼音']}”不一致；还没提交的按登记的写法重新转曲，"
+                f"已冻结的在下一个版本改正（独立标语图用 ./logo tagline version <项目> <编号> --draft 重新起稿）"]
+    return []
 
 
 SLOGAN_SEP = "  "  # 标语两句之间：2 个半角空格（中、拼、英一致），不用标点
@@ -2038,20 +2083,20 @@ CLAUSE_PUNCT_RE = re.compile(r"[，、；。]|[,;.](?=\s|$)")  # 分句与句末
 
 
 def slogan_style_warnings(slogan: dict[str, str], where: str) -> list[str]:
-    """标语的纯文字规范：两句之间用 2 个半角空格、不加标点，中、拼、英的句数一致。只提醒。"""
+    """标语的纯文字规范：两句之间用 2 个半角空格、不加标点，各项（中、拼、英，或副标语与它的拼音）句数一致。只提醒。"""
     out, counts = [], {}
     for field, text in slogan.items():
         if (m := CLAUSE_PUNCT_RE.search(text)):
             out.append(f"“{field}”用了标点“{m.group(0)}”分句")
         odd = [m.group(0) for m in re.finditer(r"\s+", text) if not (
             m.group(0) == SLOGAN_SEP or (m.group(0) == " " and (  # 中文里 1 个空格只用于与西文、数字之间
-                field != "中文" or re.match(r"[A-Za-z0-9]", text[m.end():m.end() + 1] or "")
+                field not in ("中文", "副标语") or re.match(r"[A-Za-z0-9]", text[m.end():m.end() + 1] or "")
                 or re.match(r"[A-Za-z0-9]", text[m.start() - 1:m.start()] or ""))))]
         if odd:
             out.append(f"“{field}”的空白不规范（{'、'.join(repr(w) for w in dict.fromkeys(odd))}）")
         counts[field] = len(re.split(r" {2,}", text.strip()))
     if len(set(counts.values())) > 1:
-        out.append("中、拼、英的句数对不上（" + "、".join(f"{k} {v} 句" for k, v in counts.items()) + "）")
+        out.append("各项的句数对不上（" + "、".join(f"{k} {v} 句" for k, v in counts.items()) + "）")
     if not out:
         return []
     return [f"{where}: 标语不合规范：{'；'.join(out)}。规范是两句之间用 2 个半角空格、不加标点"
@@ -2395,6 +2440,12 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
             text = (decode_utf8(staged_bytes(rmd) or b"", rmd) if staged else
                     (read_utf8(rmd) if rmd.exists() else ""))
             warnings.extend(slogan_style_warnings(release_slogan(text), rel(rmd)))
+            warnings.extend(subslogan_warnings(text, rel(rmd)))
+            import taglines  # 延迟导入：taglines.py 依赖本模块
+            try:
+                warnings.extend(taglines.case_warnings(p, ldir, staged_bytes if staged else None))
+            except LogoError:
+                pass  # 标语图本身的问题由 check_taglines 报告
         hint = f"不是系统认识的版式（{LAYOUT_NAMES_HINT}），生成时会被忽略"
         if unknown["frozen"] and rd.name == cur_rel:  # 已冻结无法删除；只对当前发布提醒
             warnings.append(f"{rel(ldir)}: {', '.join(unknown['frozen'])} {hint}；"
@@ -2756,6 +2807,9 @@ def template_placeholders(template_name: str) -> tuple[str, ...]:
     if template_name == "release-guide.md":
         # 已创建的指南保留旧模板文字，检查和导出时仍须识别整行占位。
         out.append("（品牌名在文字中的标准写法：中文、英文或拼音，大小写、连写或分写，如“印夏 Yìn Xià”）")
+    if template_name == "release.md":  # 同理：用旧模板起稿、还没填的拼音提示
+        out += ["- **拼音**：（带声调的拼音，如 Yìn Xià；没有写“无”）",
+                "- **拼音**：（带声调的拼音，逐字分写，如 Yìn xià；标语图按音节注在汉字下方；没有写“无”）"]
     return tuple(out)
 
 
@@ -3443,9 +3497,9 @@ def build_readme() -> str | None:
                 layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix())
             lines += [f'<a href="{src}"><img src="{src}" alt="{html.escape(names[p.slug])}" height="200"></a>', ""]
         import taglines  # 延迟导入：taglines.py 依赖本模块
-        if p.slug not in card_cfgs and (tagline := taglines.file_src(p, ldir, exists, raw)):  # 选定的独立标语图优先，否则用发布里的 tagline.svg
-            alt = html.escape(next(iter(slogan.values()), "标语"))
-            lines += [f'<a href="{tagline}"><img src="{tagline}" alt="{alt}" height="48"></a>', ""]
+        if p.slug not in card_cfgs and (  # 选定的独立标语图优先，否则用发布里的 tagline.svg；深色页面用反白版
+                tagline := taglines.readme_image(p, ldir, next(iter(slogan.values()), "标语"), exists, raw)):
+            lines += [tagline, ""]
         m = series.membership(p)
         if m:
             arch = series.ARCHITECTURES.get(groups.get(m["id"], {}).get("architecture"), "")
@@ -3469,6 +3523,9 @@ def build_readme() -> str | None:
                     f"<b>{slogan_html(v)}</b>" if i == 0 else slogan_html(v)
                     for i, (k, v) in enumerate(slogan.items())]
             rows.append(info_row("标语", "<br>".join(text)))
+        if (sub := read_release_subslogan(p.release_dir(rid), read)):
+            rows.append(info_row("副标语", "<br>".join(f"<sub>{slogan_html(v)}</sub>" if k.endswith("拼音") else slogan_html(v)
+                                                     for k, v in sub.items())))
         rows.append(info_row("发布", f'<a href="{rdir}/release.md">{rid}</a> · <a href="{rdir}/guide.md">使用指南</a>'))
         take = [f'<a href="{(p.dir / "latest" / latest_name(p.slug, "primary", mode)).relative_to(PROJECTS).as_posix()}">{title}</a>'
                 for mode, title in MODE_NAMES.items() if exists(p.dir / "latest" / latest_name(p.slug, "primary", mode))]

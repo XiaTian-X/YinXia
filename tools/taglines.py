@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import tempfile
@@ -111,7 +112,9 @@ def slogan_of(p: "logo.Project", rid: str, read=None) -> dict[str, str]:
 
 
 def same_slogan(a: dict[str, str], b: dict[str, str]) -> bool:
-    return {logo.slogan_key(v) for v in a.values()} == {logo.slogan_key(v) for v in b.values()}
+    """两次登记的标语是否相同：空格、标点不计；拼音的大小写算改动（标语图要重新转曲），中文、英文不分大小写。"""
+    return {logo.slogan_key(v) for v in a.values()} == {logo.slogan_key(v) for v in b.values()} \
+        and logo.slogan_letters(a.get("拼音", "")) == logo.slogan_letters(b.get("拼音", ""))
 
 
 def default_read(f: Path) -> bytes | None:
@@ -138,6 +141,22 @@ def effective(p: "logo.Project", ldir: Path, read=None) -> tuple[str, dict] | No
     if data is not None:
         return logo.decode_utf8(data, ldir / "tagline.svg"), {"layout": f"{rdir.name}/tagline.svg"}
     return None
+
+
+def case_warnings(p: "logo.Project", ldir: Path, read=None) -> list[str]:
+    """生效的标语图与该发布登记的拼音只差大小写时提醒。独立标语图依据的是更早的登记、之后标语改过时不在这里报：
+    那由“是否跟进”处理，用户决定不跟进后也不再提醒。"""
+    hit = effective(p, ldir, read)
+    if not hit:
+        return []
+    text, origin = hit
+    slogan = slogan_of(p, ldir.parent.name, read)
+    if "tagline" in origin:
+        tdir = p.dir / "taglines" / origin["tagline"]
+        based = version_release(tdir / origin["version"]) or origin["release"]
+        if not same_slogan(slogan_of(p, based, read), slogan):
+            return []
+    return logo.slogan_case_warnings(slogan, text, f"{p.slug} {describe(origin)}")
 
 
 def describe(origin: dict) -> str:
@@ -172,6 +191,20 @@ def file_src(p: "logo.Project", ldir: Path, exists, read) -> str | None:
     src = p.dir / "taglines" / origin["tagline"] / origin["version"] / "tagline.svg" if "tagline" in origin \
         else ldir / "tagline.svg"
     return src.relative_to(logo.PROJECTS).as_posix()
+
+
+def readme_image(p: "logo.Project", ldir: Path, alt: str, exists, read) -> str | None:
+    """首页头图下的标语图（一行 HTML）：深色页面换用 latest/ 里的反白版，与 ./logo latest 打印的引用片段一致；
+    没有反白版，或彩色版不是来自 latest/ 时只放一张。没有生效的标语图时为 None。"""
+    src = file_src(p, ldir, exists, read)
+    if not src:
+        return None
+    img = f'<img src="{src}" alt="{html.escape(alt)}" height="48">'
+    color, dark = (p.dir / "latest" / logo.latest_name(p.slug, "tagline", m) for m in ("color", "reversed"))
+    if src == color.relative_to(logo.PROJECTS).as_posix() and exists(dark):
+        img = (f'<picture><source media="(prefers-color-scheme: dark)" '
+               f'srcset="{dark.relative_to(logo.PROJECTS).as_posix()}">{img}</picture>')
+    return f'<a href="{src}">{img}</a>'
 
 
 def export_sources(p: "logo.Project", ldir: Path) -> dict[str, dict]:
@@ -369,7 +402,7 @@ def ruby_units(han: str, pinyin: str) -> tuple[list[tuple[int, int]], list[str]]
     syllables = [t for t in (re.sub(r"^[^\w’']+|[^\w’']+$", "", w) for w in pinyin.split()) if t]
     if len(units) != len(syllables):
         raise logo.LogoError(f"拼音有 {len(syllables)} 个音节，中文有 {len(units)} 个字，对不上；注音起稿要求拼音逐字分写登记"
-                             f"（如“Bù zhǐ wéi zhèng  xí yǐ chéng cháng”），西文、数字原样写一个音节。"
+                             f"（如“bù zhǐ wéi zhèng  xí yǐ chéng cháng”），西文、数字原样写一个音节。"
                              f"已冻结的发布改不了时，可用 --no-ruby 按行起稿（拼音单独一行、不注音）")
     return units, syllables
 
@@ -757,7 +790,7 @@ def cmd_follow(a) -> None:
     if a.result == "follow":
         print(f"已记录跟进 {cur} 的标语：./logo tagline version {p.slug} {tdir.name[:3]} --draft 按新标语起稿，选定后跟进完成")
     else:
-        print(f"已记录不跟进：{tdir.name} 的文字与 {cur} 的标语不一致时不会生效（改用发布版式或不显示）")
+        print(f"已记录不跟进：{tdir.name} 的文字与 {cur} 的标语不一致时不会生效（改用发布版式或不显示）；只差大小写时照常使用")
 
 
 def register(sub) -> None:

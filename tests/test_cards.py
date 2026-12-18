@@ -97,6 +97,42 @@ class SloganRulesTest(unittest.TestCase):
                 self.assertIn(frag, w)
                 self.assertIn("2 个半角空格", w)
 
+    def test_subslogan(self):
+        head = "## 标语\n- **中文**：甲乙  丙丁\n- **拼音**：jiǎ yǐ  bǐng dīng\n"
+        both = head + "- **副标语**：一句话说完\n- **副标语拼音**：yī jù huà shuō wán\n"
+        self.assertEqual(logo.release_subslogan(both), {"副标语": "一句话说完", "副标语拼音": "yī jù huà shuō wán"})
+        self.assertEqual(logo.release_slogan(both), logo.release_slogan(head))  # 不并入主标语
+        self.assertEqual(logo.subslogan_warnings(both, "r"), [])  # 句数不必与主标语相同
+        for text in (head, head + "- **副标语**：无\n- **副标语拼音**：无\n",
+                     logo.template_text("release.md")):  # 旧发布没有字段、写“无”、还没填
+            self.assertEqual((logo.release_subslogan(text), logo.subslogan_warnings(text, "r")), ({}, []))
+        for text, frag in ((head + "- **副标语**：甲\n- **副标语**：乙\n", "最多一条"),
+                           (head + "- **副标语拼音**：jiǎ\n", "没有副标语"),
+                           (head + "- **副标语**：甲，乙\n", "用了标点“，”"),
+                           (head + "- **副标语**：甲 乙\n", "空白不规范"),
+                           (head + "- **副标语**：甲  乙\n- **副标语拼音**：jiǎ yǐ\n", "句数对不上")):
+            with self.subTest(frag):
+                (w,) = logo.subslogan_warnings(text, "r")
+                self.assertIn(frag, w)
+
+    def test_pinyin_case(self):
+        svg = '<!-- outline: font=x text="{}" -->'
+        slogan = {"中文": "源于一夏", "拼音": "yuán yú yī Xià", "英文": "Born of summer"}
+        warn = lambda *t: logo.slogan_case_warnings(slogan, "".join(svg.format(x) for x in t), "x")
+        self.assertEqual(warn("源于一夏", "yuan2yu2yi1", "Xia4"), [])  # 拼音字体的数字写法先还原再比
+        self.assertEqual(warn("源于一夏"), [])  # 图里没有拼音
+        self.assertEqual(warn("yuán yú yī Xià", "BORN OF SUMMER"), [])  # 英文可以有意全大写
+        (w,) = warn("Yuan2", "yu2", "yi1", "Xia4")
+        self.assertIn("大小写", w)
+        self.assertEqual(logo.slogan_problems(slogan, svg.format("Yuán yú yī Xià"), "x"), [])  # 只提醒，不算对不上
+
+    def test_template_example_is_lowercase(self):
+        text = logo.template_text("release.md")
+        self.assertIn("“bù zhǐ wéi zhèng  xí yǐ chéng cháng”", text)
+        for old in ("- **拼音**：（带声调的拼音，如 Yìn Xià；没有写“无”）",
+                    "- **拼音**：（带声调的拼音，逐字分写，如 Yìn xià；标语图按音节注在汉字下方；没有写“无”）"):
+            self.assertEqual(logo.unfilled_placeholders("demo/releases/r1/release.md", old), [old])  # 旧模板的提示仍算没填
+
     def test_html_keeps_two_spaces(self):
         self.assertEqual(logo.slogan_html("甲乙  丙丁 <b>"), "甲乙&nbsp; 丙丁 &lt;b&gt;")
         self.assertEqual(logo.slogan_html("A   B"), "A&nbsp;&nbsp; B")
@@ -220,6 +256,40 @@ class RubyTaglineTest(unittest.TestCase):
         readme = (self.ws.projects / "README.md").read_text(encoding="utf-8")
         self.assertIn("<b>日日精进&nbsp; 一起向前</b><br><sub>Rì rì jīng jìn&nbsp; yì qǐ xiàng qián</sub><br>Better&nbsp; every day",
                       readme)
+
+    def test_version_follows_pinyin_case_change(self):
+        """新发布只把拼音改成小写：标语图照常生效，但提醒跟进；跟进后 --draft 按新发布的写法起稿。"""
+        ws, p = self.ws, self.p
+        for f in (p / "taglines").rglob("*.md"):
+            fill_doc(f)
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "001")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        r = ws.commit("projects", "[demo] release r1")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("release", "demo", "--from", "r1")
+        md = p / "releases" / "r2" / "release.md"
+        md.write_text(md.read_text(encoding="utf-8").replace("- **拼音**：Rì rì", "- **拼音**：rì rì"), encoding="utf-8")
+        out = ws.logo("check", ok=False).stdout
+        self.assertIn("当前发布 r2 的标语已改", out)
+        self.assertNotIn("大小写", out)  # 由跟进流程处理，不重复提醒
+        self.assertIn("独立标语图 001-ruby/v001", ws.logo("tagline", "list", "demo").stdout)  # 跟进前旧图照常生效
+        toml = p / "taglines" / "001-ruby" / "tagline.toml"
+        before = toml.read_bytes()
+        ws.logo("tagline", "follow", "demo", "001", "--result", "keep", "--note", "先不改")
+        self.assertNotRegex(ws.logo("check", ok=False).stdout, "大小写|标语已改")  # 用户决定不跟进后不再提醒
+        toml.write_bytes(before)
+        ws.logo("tagline", "follow", "demo", "001", "--result", "follow", "--note", "一起改小写")
+        for args, warned in (((), True), (("--draft", "--font", "中文=source-han-sans-sc-bold,"
+                                           "拼音=source-han-sans-sc-bold,英文=inter"), False)):
+            out = ws.logo("tagline", "version", "demo", "001", "--from", "v001").stdout if not args else \
+                ws.logo("tagline", "version", "demo", "001", *args).stdout
+            vid = re.search(r"001-ruby/(v\d+)", out).group(1)
+            ws.logo("tagline", "select", "demo", "001", vid, "--decision", "001")
+            with self.subTest(vid):
+                (self.assertIn if warned else self.assertNotIn)("大小写", ws.logo("check", ok=False).stdout)
+        svg = (p / "taglines" / "001-ruby" / vid / "tagline.svg").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'text="([^"]*)"', svg)[1:3], ["rì", "rì"])
 
 
 @unittest.skipUnless(HAS_RENDER and any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 resvg、magick 与 Inter")
