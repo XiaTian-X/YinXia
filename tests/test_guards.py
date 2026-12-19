@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import unittest
 
-from helpers import PRIMARY, TRIANGLE, Workspace, fill_doc
+from helpers import HAS_RENDER, PRIMARY, TRIANGLE, Workspace, fill_doc
 
 
 class GuardBase(unittest.TestCase):
@@ -281,6 +281,222 @@ class LegacyDataTest(GuardBase):
             f.write("\n依据：decisions/001-finalize-a-v001.md\n")
         self.ws.logo("index")
         return rid
+
+    def test_missing_legacy_guide_allows_unrelated_commits_but_never_export(self):
+        ws = self.ws
+        self.release("A-v001")
+        guide = self.p / "releases/r1/guide.md"
+        original = guide.read_bytes()
+        guide.unlink()
+        self.bypass("legacy release without guide")
+        with (self.p / "brief.md").open("a", encoding="utf-8") as f:
+            f.write("\n补充使用场景。\n")
+        self.assertCommitted(ws.git("projects", "commit", "--only", "-m", "review", "--", "demo/brief.md", ok=False))
+        self.assertIn("guide.md", ws.logo("check", "demo").stdout)
+        self.assertIn("guide.md", ws.logo("export", "demo", "svg", ok=False).stderr)
+        guide.write_bytes(original)
+        self.assertCommitted(ws.commit("projects", "supply missing guide"))
+        guide.unlink()
+        self.assertBlocked(ws.commit("projects", "remove guide"), "guide.md", "只追加文件不能删除")
+
+    def test_guide_and_decision_need_content_in_index_and_export(self):
+        ws = self.ws
+        self.release("A-v001")
+        guide = self.p / "releases/r1/guide.md"
+        decision = self.p / "decisions/001-finalize-a-v001.md"
+        for path in (guide, decision):
+            original = path.read_bytes()
+            path.write_bytes(b" \n<!-- empty -->\n")
+            ws.git("projects", "add", "-A")
+            self.assertIn(path.name, ws.logo("export", "demo", "svg", ok=False).stderr)
+            self.assertFalse((self.p / "dist").exists())
+            path.write_bytes(original)
+            self.assertBlocked(ws.commit("projects", "blank document", add=False), path.name, "正文")
+        self.assertCommitted(ws.commit("projects", "complete documents"))
+
+    def test_multiline_decision_and_guide_fields_keep_real_content(self):
+        ws = self.ws
+        self.release("A-v001")
+        guide = self.p / "releases/r1/guide.md"
+        decision = self.p / "decisions/001-finalize-a-v001.md"
+        guide.write_text(guide.read_text().replace("- **安全留白**： 测试内容", "- **安全留白**：\n  至少一个字高"))
+        decision.write_text(decision.read_text().replace("1. **选项 A**: 测试内容", "1. **选项 A**:\n   沿用旧方案"))
+        self.assertIn("至少一个字高", guide.read_text())
+        self.assertIn("沿用旧方案", decision.read_text())
+        self.assertCommitted(ws.commit("projects", "multiline fields"))
+        with decision.open("a") as f:
+            f.write("\n## 复审\n- **用户意见**：\n  - 继续沿用现有标志。\n  - 下个发布再调整配色。\n")
+        result = ws.commit("projects", "additional feedback")
+        self.assertCommitted(result)
+        self.assertNotIn("未填完", result.stdout + result.stderr)
+        ws.logo("export", "demo", "svg")
+        self.assertNotIn("无法导出", ws.logo("check", "demo").stdout)
+
+    def test_empty_decision_fields_do_not_borrow_other_items(self):
+        from helpers import logo
+        path = "demo/decisions/001-test.md"
+        for tail in ("", "  <!-- 仅有注释 -->", "  - ", "  ## 标题", "- 下一项", "- **用途**：已填",
+                     " - **用途**：已填"):
+            with self.subTest(tail=tail):
+                field = "- **用户意见**："
+                self.assertIn(field, logo.document_issues(path, f"已有正文\n{field}\n{tail}\n## 之后\n正文\n"))
+        for indent in ("", " ", "  "):
+            self.assertIn("1. **选项 A**:", logo.document_issues(path, f"1. **选项 A**:\n{indent}2. **选项 B**: 已填"))
+        self.assertFalse(logo.document_issues(path, "1. **选项 A**:\n   - 沿用"))
+        self.assertFalse(logo.document_issues(path, "- **色值**：\n  #112233"))
+
+    def test_new_reference_in_committed_release_must_have_staged_content(self):
+        ws = self.ws
+        self.release("A-v001")
+        md = self.p / "releases/r1/release.md"
+        ws.logo("decision", "demo", "extra")
+        old = self.p / "decisions/002-extra.md"
+        old.write_bytes(b"")
+        self.bypass("legacy empty decision")
+        with md.open("a") as f:
+            f.write("\n补记 decisions/002-extra.md\n")
+        old.write_text("已核对，继续沿用。\n")
+        def only():
+            return ws.git("projects", "commit", "--only", "-m", "review", "--", "demo/releases/r1/release.md", ok=False)
+        self.assertBlocked(only(), old.name, "缺少正文")
+        self.assertCommitted(ws.commit("projects", "complete old decision and reference"))
+        ws.logo("decision", "demo", "new")
+        fill_doc(self.p / "decisions/003-new.md")
+        with md.open("a") as f:
+            f.write("\n补记 decisions/003-new.md\n")
+        self.assertBlocked(only(), "003-new.md", "未暂存")
+        self.assertCommitted(ws.commit("projects", "include decision"))
+        # 历史中原有的残缺引用不因无关评审而阻断提交。
+        with md.open("a") as f:
+            f.write("\n历史 decisions/004-missing.md\n")
+        self.bypass("old missing reference")
+        with md.open("a") as f:
+            f.write("\n今天仅核对留白。\n")
+        self.assertCommitted(only())
+
+    def test_merge_only_freeze_violations_and_inherited_updates(self):
+        ws = self.ws
+        def git(*args):
+            return ws.git("projects", *args).stdout.strip()
+        self.release("A-v001")
+        md = self.p / "releases/r1/release.md"
+        md.write_text(md.read_text().replace("- **中文**： 测试内容", "- **中文**：无"))
+        self.assertCommitted(ws.commit("projects", "r1"))
+        git("switch", "-c", "feedback")
+        with md.open("a") as f:
+            f.write("\n评审通过。\n")
+        self.assertCommitted(ws.commit("projects", "review"))
+        git("switch", "main")
+        git("merge", "--no-ff", "--no-edit", "feedback")
+        self.assertNotIn("违反不可变规则", ws.logo("check").stdout)
+        git("switch", "-c", "supplement")
+        with (self.p / "brief.md").open("a") as f:
+            f.write("\n用于小尺寸。\n")
+        self.assertCommitted(ws.commit("projects", "more details"))
+        git("switch", "main")
+        git("merge", "--no-ff", "--no-commit", "supplement")
+        with md.open("a") as f:
+            f.write("\n## 标语\n- **中文**：改写\n")
+        (md.parent / "layouts/primary.svg").write_text(TRIANGLE.format(c="#111111"))
+        self.bypass("legacy merge with extra changes")
+        commit = git("rev-parse", "HEAD")[:7]
+        for _ in range(2):
+            out = ws.logo("check").stdout
+            self.assertIn(f"{commit} 改变了冻结标语 demo/releases/r1/release.md", out)
+            self.assertEqual(out.count(f"{commit} 修改了冻结文件 demo/releases/r1/layouts/primary.svg"), 1)
+
+    def test_history_detects_appended_changes_to_frozen_slogan(self):
+        self.release("A-v001")
+        md = self.p / "releases/r1/release.md"
+        md.write_text(md.read_text().replace("- **中文**： 测试内容", "- **中文**：无"))
+        self.assertCommitted(self.ws.commit("projects", "original slogan"))
+        with md.open("a", encoding="utf-8") as f:
+            f.write("\n## 标语\n- **中文**：改写\n")
+        self.bypass("legacy append")
+        for _ in range(2):  # 包括读取缓存
+            self.assertIn("改变了冻结标语 demo/releases/r1/release.md", self.ws.logo("check").stdout)
+
+    def test_history_refreshes_after_deepening_a_shallow_clone(self):
+        ws = self.ws
+        frozen = self.v1 / "logo.svg"
+        frozen.write_text(TRIANGLE.format(c=PRIMARY).replace("M10 90", "M20 90"))
+        self.bypass("changed frozen version")
+        with (self.v1 / "notes.md").open("a") as f:
+            f.write("\n补充评审\n")
+        self.assertCommitted(ws.commit("projects", "ordinary review"))
+        source = ws.tmp / "original"
+        ws.projects.rename(source)
+        ws.git("system", "clone", "-q", "--depth=1", source.as_uri(), str(ws.projects))
+        expected = "修改了冻结文件 demo/directions/A-mountain/v001/logo.svg"
+        head = ws.git("projects", "rev-parse", "HEAD").stdout
+        self.assertNotIn(expected, ws.logo("check").stdout)
+        ws.git("projects", "fetch", "--deepen=2")
+        self.assertEqual(ws.git("projects", "rev-parse", "--is-shallow-repository").stdout.strip(), "true")
+        self.assertIn(expected, ws.logo("check").stdout)
+        ws.git("projects", "fetch", "--unshallow")
+        self.assertEqual(ws.git("projects", "rev-parse", "HEAD").stdout, head)
+        for _ in range(2):
+            self.assertIn(expected, ws.logo("check").stdout)
+
+    def test_follow_source_and_motion_starter_must_be_present(self):
+        ws = self.ws
+        self.release("A-v001")
+        ws.logo("motion", "new", "demo", "intro")
+        group = self.p / "motions/001-intro"
+        fill_doc(group / "motion.md")
+        self.release("A-v001")
+        layout = self.p / "releases/r2/layouts/horizontal.svg"
+        layout.write_bytes((layout.parent / "primary.svg").read_bytes())
+        ws.logo("motion", "follow", "demo", "001", "--result", "keep", "--note", "继续原方案")
+        ws.logo("motion", "version", "demo", "001", "--layout", "horizontal")
+        notes = group / "v001/notes.md"
+        base = next(line for line in notes.read_text().splitlines() if "**基于**" in line)
+        fill_doc(notes)
+        notes.write_text(notes.read_text().replace("- **基于**: 测试内容", base))
+        ws.logo("motion", "select", "demo", "001", "v001", "--decision", "001")
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        ws.git("projects", "reset", "-q", "demo/releases/r1", str(layout))
+        self.assertBlocked(ws.commit("projects", "omit sources", add=False), "跟进", "r1", "horizontal.svg")
+        self.assertCommitted(ws.commit("projects", "complete sources"))
+
+    @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+    def test_new_references_recheck_legacy_decisions_and_versions(self):
+        ws = self.ws
+        self.release("A-v001")
+        ws.logo("decision", "demo", "blank")
+        decision = self.p / "decisions/002-blank.md"
+        decision.write_bytes(b"")
+        ws.logo("icon", "new", "demo", "app", "--uses", "app")
+        group = self.p / "icons/001-app"
+        fill_doc(group / "icon.md")
+        ws.logo("icon", "version", "demo", "001")
+        notes = group / "v001/notes.md"
+        fill_doc(notes)
+        valid = notes.read_bytes()
+        broken = valid.replace(b"r1", b"r2")
+        notes.write_bytes(broken)
+        self.bypass("legacy incomplete records")
+        rejected = ws.logo("icon", "select", "demo", "001", "v001", "--decision", "002", ok=False)
+        self.assertIn("r2", rejected.stderr)
+        # 仅在隔离仓模拟旧命令已写入选定的结果。恢复旧缺件后，钩子和导出仍须独立拒绝。
+        notes.write_bytes(valid)
+        ws.logo("icon", "select", "demo", "001", "v001", "--decision", "002")
+        notes.write_bytes(broken)
+        self.assertBlocked(ws.commit("projects", "select incomplete version"), "r2", decision.name, "缺少正文")
+        self.assertIn("r2", ws.logo("export", "demo", "ios", ok=False).stderr)
+        self.release("r1")
+        md = self.p / "releases/r2/release.md"
+        md.write_text(md.read_text().replace("001-finalize-a-v001.md", decision.name))
+        self.assertBlocked(ws.commit("projects", "reuse blank decision"), "r2/release.md", decision.name, "缺少正文")
+        decision.write_text("确认上线。\n")
+        self.assertCommitted(ws.commit("projects", "complete records"))
+        ws.logo("export", "demo", "ios")
+        manifest = self.p / "dist/r2/manifest.json"
+        snapshot = manifest.read_bytes()
+        notes.rename(ws.tmp / "removed")
+        self.assertIn("notes.md", ws.logo("export", "demo", "ios", ok=False).stderr)
+        self.assertEqual(manifest.read_bytes(), snapshot)
 
     def test_committed_release_readiness(self):
         ws = self.ws

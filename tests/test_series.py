@@ -406,6 +406,297 @@ class SeriesSyncTest(SeriesBase):
     def sync(self, palette: str, note: str = "用户：跟随", ok: bool = True):
         return self.ws.logo("series", "sync", "food", "--palette", palette, "--note", note, ok=ok)
 
+    def overlap_sync(self, filename, command, expected=0):
+        # 在同步最后一次核对旧字节后、替换文件前启动另一命令，等子进程确认被锁挡住再继续。
+        worker = """
+import fcntl, sys
+sys.path.insert(0, "tools")
+import logo
+lock = fcntl.flock
+def probe(fd, flags):
+    try:
+        lock(fd, flags | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("等待同步", flush=True)
+        lock(fd, flags)
+fcntl.flock = probe
+logo.main(sys.argv[1:])
+"""
+        out = self.ws.py(f"""
+import os, select, subprocess, sys
+from pathlib import Path
+replace = os.replace
+child = None
+def interleave(src, dst):
+    global child
+    if Path(dst).name == {filename!r}:
+        child = subprocess.Popen([sys.executable, "-c", {worker!r}, *{command!r}],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert select.select([child.stdout], [], [], 30)[0], "并发命令未启动"
+        print(child.stdout.readline().strip())
+    replace(src, dst)
+os.replace = interleave
+try:
+    logo.main(["series", "sync", "food", "--palette", "all", "--note", "跟进色板"])
+    print(child.communicate(timeout=30)[0])
+    assert child.returncode == {expected}
+finally:
+    if child and child.poll() is None:
+        child.kill()
+        child.wait()
+""")
+        self.assertIn("等待同步", out)
+        return out
+
+    def test_sync_preserves_concurrent_release_state(self):
+        food = self.family()
+        self.review("pass")
+        self.master_update()
+        self.overlap_sync("project.toml", ["release", "food", "--from", "A-v001"])
+        cfg = self.toml("food")
+        self.assertEqual(cfg["series"]["master_release"], "r2")
+        self.assertEqual(cfg["state"]["current_release"], "r1")
+        self.assertEqual(cfg["state"]["selected_version"], "A-v001")
+        self.assertTrue((food / "releases/r1/layouts/primary.svg").is_file())
+
+    @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+    def test_sync_invalidates_concurrent_import_before_any_writes(self):
+        ws = self.ws
+        food = self.family()
+        self.master_update()
+        src = ws.write("inbox/food/x.svg", SQUARE.replace(PRIMARY, "#FF6600"))
+        command = ["import", "food/x.svg", "--direction", "A", "--resolve", "#FF6600=palette:orange",
+                   "--source", "样例", "--terms", "测试", "--kind", "candidate",
+                   "--series-rule", "exception", "--note", "导入橙色"]
+        ws.logo(*command, "--analyze")
+        self.assertIn("--analyze", self.overlap_sync("project.toml", command, expected=1))
+        self.assertTrue(src.is_file())
+        self.assertFalse((food / "directions/A-paw/v002").exists())
+        self.assertFalse(list((food / "concepts").glob("*.png")))
+        self.assertNotIn("orange", self.toml("food")["palette"])
+        ws.logo(*command, "--analyze")
+        ws.logo(*command)
+        cfg = self.toml("food")
+        self.assertEqual(cfg["palette"]["orange"], "#FF6600")
+        self.assertEqual(cfg["series"]["master_release"], "r2")
+        self.assertEqual((ws.projects / "_series/pets/series.md").read_text().count("导入橙色"), 1)
+        fill_doc(food / "directions/A-paw/v002/notes.md")
+        self.commit_ok("keep sync and rechecked import")
+
+    @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+    def test_sync_invalidates_cover_import_before_skeleton_registers_font(self):
+        ws = self.ws
+        food = self.released_family()
+        brand = ws.projects / "brand"
+        toml = brand / "project.toml"
+        toml.write_text(toml.read_text().replace("used = []", 'used = ["inter"]'))
+        ws.logo("cover", "new", "brand", "main", "--platforms", "x")
+        main = brand / "covers/001-main"
+        fill_doc(main / "cover.md")
+        svg = main / "3x1.svg"
+        svg.write_text(svg.read_text().replace('<g id="content">', '<g id="content">'
+                       '<!-- outline: font=inter size=10 text="SALE" --><path d="M0 0h10v10z"/>'))
+        ws.logo("series", "skeleton", "pets", "--from", "brand", "001", "--note", "使用带文字的骨架")
+        self.master_update()
+        src = ws.root / "inbox/food/hero.png"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["magick", "-size", "900x300", "xc:#E76F51", str(src)], check=True)
+        command = ["cover", "import", "food", "food/hero.png", "--platforms", "x", "--from-skeleton",
+                   "--contains-logo", "no", "--contains-text", "no", "--source", "样例", "--terms", "测试",
+                   "--kind", "candidate"]
+        ws.logo(*command, "--analyze")
+        self.assertIn("--analyze", self.overlap_sync("project.toml", command, expected=1))
+        cover = food / "covers/001-hero"
+        self.assertTrue(src.is_file())
+        self.assertFalse(cover.exists())
+        ws.logo(*command, "--analyze")
+        ws.logo(*command)
+        self.assertEqual(self.toml("food")["fonts"]["used"], ["inter"])
+        self.assertEqual(self.toml("food")["series"]["master_release"], "r2")
+        fill_doc(cover / "cover.md")
+        fill_doc(cover / "assets/001-hero.md")
+        self.commit_ok("keep sync and font from imported cover")
+
+    def test_sync_cannot_overwrite_concurrent_review(self):
+        ws = self.ws
+        food = self.family()
+        self.review("pass", "首轮通过")
+        self.commit_ok("initial acceptance")
+        self.master_update()
+        self.commit_ok("brand r2")
+        md = ws.projects / "_series/pets/series.md"
+        original = md.read_bytes()
+        self.overlap_sync("series.md", ["series", "review", "pets", "--with", "food=A-v001",
+                                        "--result", "revise", "--note", "复审要求修改"])
+        self.assertTrue(md.read_bytes().startswith(original))
+        added = md.read_bytes()[len(original):].decode()
+        self.assertIn("跟进色板", added)
+        self.assertEqual(added.count("复审要求修改"), 1)
+        self.commit_ok("keep sync and latest review")
+        self.assertIn("须先做系列评审", ws.logo("release", "food", "--from", "A-v001", ok=False).stderr)
+        self.assertFalse((food / "releases/r1").exists())
+
+    def test_review_before_sync_lock_rejects_stale_snapshot(self):
+        ws = self.ws
+        cfg = self.family() / "project.toml"
+        self.master_update()
+        before = cfg.read_bytes()
+        out = ws.py("""
+import subprocess
+write = logo.replace_documents
+def interleave(changes):
+    subprocess.run(["./logo", "series", "review", "pets", "--with", "food=A-v001",
+                    "--result", "revise", "--note", "先复审"], check=True, timeout=30)
+    write(changes)
+logo.replace_documents = interleave
+import series
+from types import SimpleNamespace
+try:
+    series.cmd_sync(SimpleNamespace(slug="food", palette="all", note="未成功的跟进"))
+except logo.LogoError as error:
+    print(error)
+""")
+        self.assertIn("series.md 在操作期间发生变化", out)
+        self.assertEqual(cfg.read_bytes(), before)
+        self.sync("all", "重新核对后跟进")
+        md = (ws.projects / "_series/pets/series.md").read_text()
+        self.assertNotIn("未成功的跟进", md)
+        self.assertLess(md.index("先复审"), md.index("重新核对后跟进"))
+        self.commit_ok("retry with current review")
+
+    def test_sync_requires_the_staged_followup_for_this_member_and_release(self):
+        ws = self.ws
+        food = self.released_family()
+        self.commit_ok("initial family")
+        self.master_update()
+        self.commit_ok("brand r2")
+        md = ws.projects / "_series/pets/series.md"
+        before = md.read_bytes()
+        self.sync("none", "暂不跟色")
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        # 即使完整记录已暂存，指定路径的提交也不能漏交它。
+        r = ws.git("projects", "commit", "-q", "--only", "-m", "incomplete", "--",
+                   "food/project.toml", "PROJECTS.md", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("series.md", "\n".join(ws.blocked(r)))
+        added = md.read_bytes()[len(before):].decode()
+        check = ("check", "--scope", "projects", "--staged")
+        for old, new in (("暂不跟色", " "), ("food r1", "food r2"), ("brand r2", "brand r1"),
+                         ("brand r2", "wrong r2"), ("food r1", "other r1")):
+            with self.subTest(old=old, new=new):
+                self.assertIn(old, added)
+                md.write_bytes(before + added.replace(old, new).encode())
+                ws.git("projects", "add", str(md))
+                self.assertIn("series.md", ws.logo(*check, ok=False).stdout)
+        md.write_bytes(before + added.encode())
+        ws.git("projects", "add", str(md))
+        ws.git("projects", "reset", "-q", "--", str(food / "project.toml"))
+        self.assertIn("series.md", ws.logo(*check, ok=False).stdout)
+        ws.git("projects", "add", str(food / "project.toml"))
+        md.write_bytes(before)  # 工作区不完整不能影响暂存树
+        r = ws.commit("projects", "follow r2", add=False)
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.git("projects", "restore", str(md))
+        self.sync("all", "同一发布再补色")
+        r = ws.git("projects", "commit", "-q", "--only", "-m", "only record", "--", str(md), ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("food/project.toml", "\n".join(ws.blocked(r)))
+        self.assertIn("secondary", "\n".join(ws.blocked(r)))
+        self.commit_ok("same release")
+        self.assertIn("food r2 → brand r2", md.read_text(encoding="utf-8"))
+
+    def test_first_member_sync_cannot_commit_only_the_series_record(self):
+        ws = self.ws
+        master = self.released_master("brand")
+        md = self.series("pets", "endorsed") / "series.md"
+        ws.logo("series", "add", "pets", "brand", "--role", "master")
+        cfg = master / "project.toml"
+        cfg.write_text(cfg.read_text().replace('secondary = "#666666"', 'secondary = "#777777"'))
+        self.commit_ok("master without children")
+        ws.new_project("food")
+        ws.logo("series", "add", "pets", "food", "--role", "sub")
+        self.sync("all", "首次加入时统一配色")
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        partial = ws.git("projects", "commit", "--only", "-m", "record only", "--", str(md), ok=False)
+        self.assertNotEqual(partial.returncode, 0)
+        self.assertIn("project.toml", "\n".join(ws.blocked(partial)))
+        self.commit_ok("include first member")
+
+    def test_sync_requires_staged_colors_and_mappings_across_releases(self):
+        ws = self.ws
+        cfg = self.family() / "project.toml"
+        self.commit_ok()
+        self.master_update()
+        self.commit_ok()
+        before = cfg.read_text(encoding="utf-8")
+        self.sync("secondary")
+        self.sync("none", "其余先不跟")
+        self.sync("ink,accent")
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        full = cfg.read_text(encoding="utf-8")
+        for label, partial in (
+            ("secondary", before.replace('master_release = "r1"', 'master_release = "r2"')),
+            ("accent", full.replace('accent = "#ABCDEF"\n', "")),
+            ("ink", full.replace('ink = "#222222"', 'ink = "#333333"')),
+            ("mono.secondary", full.replace('secondary = "#FFFFFF"', 'secondary = "#000000"', 1)),
+        ):
+            with self.subTest(label=label):
+                self.assertNotEqual(partial, full)
+                cfg.write_text(partial, encoding="utf-8")
+                ws.git("projects", "add", str(cfg))
+                cfg.write_text(full, encoding="utf-8")
+                r = ws.commit("projects", "missing colors", add=False)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(label, "\n".join(ws.blocked(r)))
+        ws.git("projects", "add", str(cfg))
+        cfg.write_text(before, encoding="utf-8")  # 提交只看暂存树
+        r = ws.commit("projects", "all colors", add=False)
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.git("projects", "restore", str(cfg))
+        cfg.write_text(full.replace('ink = "#222222"', 'ink = "#333333"'), encoding="utf-8")
+        self.commit_ok("manual edits after sync")
+
+    def test_sync_uses_last_value_for_each_color_and_accepts_previous_format(self):
+        ws = self.ws
+        cfg = self.family() / "project.toml"
+        with cfg.open("a", encoding="utf-8") as f:
+            f.write('\n[color_modes.custom]\nsecondary = "#010101"\n')
+        self.commit_ok()
+        self.master_update()
+        self.sync("secondary,ink")
+        master = ws.projects / "brand/project.toml"
+        master.write_text(master.read_text(encoding="utf-8").replace('secondary = "#777777"', 'secondary = "#888888"')
+                          .replace('secondary = "#FFFFFF"', 'secondary = "#112233"', 1), encoding="utf-8")
+        self.sync("secondary")
+        self.assertEqual(self.toml("food")["color_modes"]["mono"]["secondary"], "#112233")
+        # 子品牌自有映射未被同步覆盖，同一提交可以独立维护。
+        cfg.write_text(cfg.read_text(encoding="utf-8").replace("#010101", "#020202"), encoding="utf-8")
+        ws.logo("check")
+        # 旧版追加的记录没有映射字段，合并提交时仍按最后一次写入的色值核对。
+        md = ws.projects / "_series/pets/series.md"
+        text = md.read_text(encoding="utf-8")
+        legacy, count = re.subn(r"；配色映射：[^；\n]+", "", text, count=1)
+        self.assertEqual(count, 1)
+        for broken in ("新增 ink #222222、ink #111111→#222222", "ink #111111→#gggggg"):
+            md.write_text(legacy.replace("ink #111111→#222222", broken), encoding="utf-8")
+            r = ws.logo("check", "--scope", "projects", ok=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("series.md", r.stdout)
+        md.write_text(legacy, encoding="utf-8")
+        self.commit_ok("two syncs")
+
+    def test_sync_never_updates_configuration_without_series_rules(self):
+        cfg = self.family() / "project.toml"
+        self.master_update()
+        (self.ws.projects / "_series/pets/series.md").unlink()
+        before = cfg.read_bytes()
+        r = self.sync("all", ok=False)
+        self.assertIn("series.md", r.stderr)
+        self.assertEqual(cfg.read_bytes(), before)
+
     def test_follow_all_keeps_frozen_colors(self):
         ws = self.ws
         self.family()
@@ -427,10 +718,149 @@ class SeriesSyncTest(SeriesBase):
         self.assertEqual(cfg["series"]["master_release"], "r2")
         md = (ws.projects / "_series" / "pets" / "series.md").read_text(encoding="utf-8")
         self.assertIn("改版跟进：food r1 → brand r2\n- **色板**：secondary #666666→#777777（旧值仍被已有设计使用，保留为 "
-                      "secondary_r1）、ink #111111→#222222、新增 accent #ABCDEF\n- **用户意见**：用户：全部跟随", md)
+                      "secondary_r1）、ink #111111→#222222、新增 accent #ABCDEF；配色映射："
+                      "mono.secondary #FFFFFF、mono.ink #000000、mono.secondary_r1 #000000、"
+                      "reversed.secondary #FFFFFF、reversed.ink #FFFFFF、reversed.secondary_r1 #FFFFFF\n"
+                      "- **用户意见**：用户：全部跟随", md)
+        config = ws.projects / "food/project.toml"
+        full = config.read_text(encoding="utf-8")
+        config.write_text(full.replace('secondary_r1 = "#000000"\n', ""), encoding="utf-8")
+        self.assertIn("mono.secondary_r1", ws.logo("check", ok=False).stdout)
+        config.write_text(full, encoding="utf-8")
         self.assertNotIn("母品牌 brand 已发布", ws.logo("check").stdout)
         self.commit_ok("[food] 跟进 brand r2")  # 冻结的 A-v002 仍通过检查
         self.assertIn("无需同步", self.sync("all").stdout)
+
+    def frozen_avatar(self, color: str) -> Path:
+        ws = self.ws
+        food = self.released_family()
+        config = food / "project.toml"
+        header = "[color_modes.mono]  # 保留头像专用灰"
+        config.write_text(config.read_text().replace("[color_modes.mono]", header)
+                          .replace('ink = "#000000"', 'ink = "#ACACAC"'))
+        ws.logo("icon", "new", "food", "avatar", "--uses", "avatar")
+        ws.logo("icon", "version", "food", "001")
+        icon = food / "icons/001-avatar"
+        fill_doc(icon / "icon.md")
+        fill_doc(icon / "v001/notes.md")
+        (icon / "v001/icon.svg").write_text(SQUARE.replace(PRIMARY, color))
+        (icon / "v001/small.svg").write_text(SQUARE.replace(PRIMARY, "#acacac"))
+        self.commit_ok("[food] 头像的小尺寸稿只用 ink 的单色映射")
+        return config
+
+    def test_follow_keeps_frozen_icon_and_small_mode_colors(self):
+        ws = self.ws
+        config = self.frozen_avatar("#666666")
+        self.master_update()
+        self.sync("secondary")
+        self.assertEqual(self.toml("food")["palette"].get("secondary_r1"), "#666666")
+        ws.logo("check", "food")
+        self.sync("ink")
+        self.assertEqual(self.toml("food")["color_modes"]["mono"].get("ink_r2"), "#ACACAC")
+        self.assertIn("[color_modes.mono]  # 保留头像专用灰", config.read_text())
+        ws.logo("check", "food")
+        self.commit_ok("[food] 保留冻结头像用色")
+
+    def test_follow_reuses_old_hex_without_shadowing_incoming_mapping(self):
+        self.frozen_avatar("#000000")
+        master = self.ws.projects / "brand" / "project.toml"
+        master.write_text(master.read_text().replace('secondary = "#666666"', 'secondary = "#777777"')
+                          .replace('secondary = "#000000"', 'secondary = "#FFFFFF"')
+                          .replace('ink = "#111111"', 'ink = "#666666"')
+                          .replace('ink = "#000000"', 'ink = "#ACACAC"'))
+        self.release_master_again()
+        self.sync("all")
+        pal = self.toml("food")["palette"]
+        # 头像可直接用纯黑，不能据此保留旧 secondary，挤掉新 ink 对 #666666 的映射。
+        self.assertEqual(pal, {"primary": PRIMARY, "secondary": "#777777", "ink": "#666666"})
+        self.assertEqual(self.ws.py("print(logo.Project('food').mode_map('mono')['#666666'])").strip(), "#ACACAC")
+        self.assertNotIn("重复色值", self.ws.logo("check", "food").stdout)
+        self.commit_ok("[food] 跟进后头像与小尺寸稿仍可用")
+
+    def test_follow_reserves_names_added_in_the_same_sync(self):
+        self.family()
+        self.ws.new_version("food", "A", "paw", svg=SQUARE.replace(PRIMARY, "#666666"))
+        self.commit_ok()
+        master = self.ws.projects / "brand" / "project.toml"
+        master.write_text(master.read_text().replace('secondary = "#666666"',
+                                                    'secondary = "#777777"\nsecondary_r1 = "#ABCDEF"'))
+        self.release_master_again()
+        self.sync("all")
+        pal = self.toml("food")["palette"]
+        self.assertEqual((pal["secondary_r1"], pal["secondary_r1_2"]), ("#ABCDEF", "#666666"))
+        self.ws.logo("check", "food")
+        self.commit_ok()
+
+    def test_incompatible_old_mapping_does_not_write_configuration_or_log(self):
+        config = self.frozen_avatar("#FFFFFF")
+        master = self.ws.projects / "brand" / "project.toml"
+        # 旧 ink 的灰色只在小尺寸稿使用。母品牌的新 secondary 占用了该 HEX，映射为纯黑。
+        master.write_text(master.read_text().replace('secondary = "#666666"', 'secondary = "#111111"')
+                          .replace('ink = "#111111"', 'ink = "#777777"'))
+        self.release_master_again()
+        log = self.ws.projects / "_series/pets/series.md"
+        before = config.read_bytes(), log.read_bytes()
+        # 只跟随 secondary 会与保留的 ink 产生不同映射，全部跟随则无法保留旧灰色。
+        for keys, color in (("secondary", "#111111"), ("all", "#ACACAC")):
+            r = self.sync(keys, ok=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(color, r.stderr)
+            self.assertIn("未写入", r.stderr)
+            self.assertEqual((config.read_bytes(), log.read_bytes()), before)
+        self.sync("ink")  # 只跟随 ink，便可保留旧映射
+        self.ws.logo("check", "food")
+
+    def test_invalid_sync_result_keeps_configuration_and_log(self):
+        config = self.family() / "project.toml"
+        self.master_update()
+        log = self.ws.projects / "_series/pets/series.md"
+        before = config.read_bytes(), log.read_bytes()
+        out = self.ws.py("""
+from types import SimpleNamespace
+from unittest.mock import patch
+import series
+with patch.object(series, 'toml_set', return_value='[palette]\\n[palette]\\n'):
+    try:
+        series.cmd_sync(SimpleNamespace(slug='food', palette='secondary', note='跟随'))
+    except logo.LogoError as e:
+        print(e)
+""")
+        self.assertIn("project.toml", out)
+        self.assertIn("未写入", out)
+        self.assertEqual((config.read_bytes(), log.read_bytes()), before)
+
+    def test_palette_users_includes_derived_versions_and_readme_covers(self):
+        ws = self.ws
+        ws.new_project()
+        for path, color in (("icons/001-app/v001/small.svg", "#000001"),
+                            ("motions/001-open/v002/motion.svg", "#000002"),
+                            ("taglines/001-main/v001/tagline.svg", "#000003"),
+                            ("taglines/001-main/v001/tagline.dark.svg", "#000004"),
+                            ("covers/001-home/readme.svg", "#000005"),
+                            ("covers/001-home/readme-narrow.dark.svg", "#000006"),
+                            ("covers/001-home/3x1.svg", "#000007"),  # 普通封面的颜色不受项目色板约束
+                            ("latest/demo-card-latest.svg", "#000008")):
+            svg = SQUARE.replace(PRIMARY, color)
+            if "readme" in path:
+                svg = svg.replace("</svg>", '<g id="guides" fill="#000009"></g></svg>')
+            ws.write(f"projects/demo/{path}", svg)
+        used = ws.py("import series; print(*sorted(series.palette_users(logo.Project('demo'))))")
+        self.assertEqual(used.split(), [f"#{n:06d}" for n in range(1, 7)])
+
+    def test_follow_uses_only_modes_permitted_for_each_source(self):
+        ws = self.ws
+        food = self.released_family()
+        config = food / "project.toml"
+        config.write_text(config.read_text().replace('ink = "#000000"', 'ink = "#ACACAC"')
+                          .replace('primary = "#FFFFFF"', 'primary = "#ACACAC"'))
+        # 反白模式始终提供同样的灰，但手工单色覆盖稿只能借用单色映射。
+        override = food / "releases/r1/layouts/primary.mono.svg"
+        override.write_text(SQUARE.replace(PRIMARY, "#ACACAC"))
+        self.commit_ok()
+        self.master_update()
+        self.sync("all")
+        self.assertEqual(self.toml("food")["color_modes"]["mono"]["ink_r1"], "#ACACAC")
+        ws.logo("check", "food")
 
     def test_selected_none_and_name_collision(self):
         ws = self.ws

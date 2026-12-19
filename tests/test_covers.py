@@ -298,6 +298,24 @@ class CoverWorkflowTest(unittest.TestCase):
         self.svg().write_text(text.replace('viewBox="0 0 1500 500"', 'viewBox="0 0 1500 600"', 1), encoding="utf-8")
         self.blocked("viewBox 须为 0 0 1500 500")
 
+    def test_invalid_viewbox_cannot_be_used_as_a_cover_source(self):
+        primary = self.p / "releases/r1/layouts/primary.svg"
+        original = primary.read_bytes()
+        primary.write_bytes(original.replace(b"0 0 100 100", b"0 0 0 100"))
+        before = {f.name: f.read_bytes() for f in self.c.glob("*.svg")}
+        for args in (("new", "demo", "bad", "--platforms", "readme"),
+                     ("new", "demo", "bad", "--platforms", "og"), ("sync-logo", "demo", "001")):
+            result = self.ws.logo("cover", *args, ok=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("viewBox", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse((self.p / "covers/002-bad").exists())
+        self.assertEqual({f.name: f.read_bytes() for f in self.c.glob("*.svg")}, before)
+        primary.write_bytes(original)
+        text = self.svg().read_text()
+        self.svg().write_text(text.replace('viewBox="0 0 1500 500"', 'viewBox="0 0 wide 500"', 1))
+        self.blocked("viewBox")
+
     def test_assets_registration(self):
         text = self.svg().read_text(encoding="utf-8")
         img = self.ws.tmp / "photo.png"

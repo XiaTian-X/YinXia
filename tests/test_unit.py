@@ -22,7 +22,259 @@ class SystemNameTest(unittest.TestCase):
         self.assertIn(f'alt="{logo.SYSTEM_DISPLAY_NAME} Logo"', readme)
 
 
+class SloganTest(unittest.TestCase):
+    @staticmethod
+    def svg(*lines):
+        return "".join(f'<!-- outline: text="{line}" -->' for line in lines)
+
+    def test_registered_syllables_and_content_numbers(self):
+        import taglines
+
+        for registered, numeric in (("lǜ", "lü4"), ("yìn xià", "yin4xia4"), ("YìnXià", "Yin4Xia4"),
+                                    ("yíng yè 24 xiǎo shí", "ying2 ye4 24 xiao3 shi2")):
+            field = {"拼音": registered}
+            self.assertTrue(taglines.same_slogan(field, {"拼音": numeric}))
+            for layout in ("tagline", "slogan"):
+                for lines in ((numeric,), numeric.split(), (registered,)):
+                    with self.subTest(lines=lines, layout=layout):
+                        self.assertFalse(logo.slogan_problems(field, self.svg(*lines), "x", layout))
+        self.assertFalse(taglines.same_slogan({"拼音": "xià 2"}, {"拼音": "xià 3"}))
+        self.assertFalse(taglines.same_slogan({"中文": "24", "英文": "12"}, {"中文": "12", "英文": "24"}))
+        for wrong in ("y2inxia", "yin4xi3a", "yin4xia 4"):
+            self.assertTrue(logo.slogan_problems({"拼音": "yìn xià"}, self.svg(wrong), "x"))
+        self.assertTrue(logo.slogan_problems({"中文": "营业", "拼音": "yíng yè 24 xiǎo shí"},
+                                            self.svg("营业", "ying2 ye4 12", "xiao3 shi2"), "x"))
+
+    def test_english_number_is_not_pinyin_even_if_spelling_overlaps(self):
+        fields = {"拼音": "yìn xià", "英文": "YinXia 3"}
+        old = {**fields, "英文": "YinXia4"}
+        for records in (("yin4xia4 YinXia4",), ("yìn xià", "YinXia4")):
+            self.assertTrue(logo.slogan_problems(fields, self.svg(*records), "x", "tagline", previous=old))
+        self.assertFalse(logo.slogan_problems(fields, self.svg("yin4xia4"), "x", "tagline", previous=old))
+        for layout in ("slogan", "tagline"):
+            for wrong in (("YinXia 2",), ("yin4xia4", "YinXia 2"), ("yìn xià", "YinXia", "2"),
+                          ("yìn xià", "YinXia 4"), ("yìn xià", "YinXia2")):
+                with self.subTest(layout=layout, wrong=wrong):
+                    self.assertTrue(logo.slogan_problems(fields, self.svg(*wrong), "x", layout))
+            for right in (("yin4xia4",), ("yin4xia4 YinXia 3",), ("yìn xià", "YinXia 3"),
+                          ("yin4", "xia4", "YinXia", "3")):
+                self.assertFalse(logo.slogan_problems(fields, self.svg(*right), "x", layout))
+
+    def test_lockup_checks_adjacent_records_and_keeps_brand(self):
+        fields = {"中文": "营业", "英文": "Open 12 hours"}
+        for lines in (("Open 24", "hours"), ("Open", "24 hours"), ("O", "pen", "2", "4", "hours")):
+            with self.subTest(lines=lines):
+                self.assertTrue(logo.slogan_problems(fields, self.svg("Demo", "营业", *lines), "x"))
+        self.assertFalse(logo.slogan_problems(fields, self.svg("Demo", "营业", "Open", "12", "hours"), "x"))
+        self.assertTrue(logo.slogan_problems(fields, self.svg("营业 Open 24", "hours"), "x"))
+        self.assertTrue(logo.slogan_problems(fields, self.svg("营业", "Demo Open 24", "hours"), "x", brand="Demo"))
+        self.assertFalse(logo.slogan_problems(fields, self.svg("营业", "Demo Open 12", "hours"), "x", brand="Demo"))
+        self.assertFalse(logo.slogan_problems({"英文": "Studio 24"}, self.svg("Studio 54", "Studio 24"),
+                                             "x", brand="Studio 54"))
+        for layout in ("slogan", "tagline"):
+            got = logo.slogan_problems({"英文": "Demo 24"}, self.svg("Demo", "Demo 24"), "x", layout)
+            self.assertEqual(bool(got), layout == "tagline")
+
+    def test_joined_pinyin_has_real_initials(self):
+        import taglines
+
+        for spelling, numeric, wrong in (("Shànghǎi", "Shang4hai3", "Shan4ghai3"),
+                                         ("zhōnghuá", "zhong1hua2", "zhon1ghua2"),
+                                         ("shēnghuó", "sheng1huo2", "shen1ghuo2"),
+                                         ("guǎngzhōu", "guang3zhou1", "guangz3hou1")):
+            fields = {"拼音": spelling}
+            with self.subTest(spelling=spelling):
+                self.assertTrue(taglines.same_slogan(fields, {"拼音": numeric}))
+                self.assertFalse(taglines.same_slogan(fields, {"拼音": wrong}))
+                for layout in ("tagline", "slogan"):
+                    self.assertFalse(logo.slogan_problems(fields, self.svg(numeric), "x", layout))
+                    self.assertTrue(logo.slogan_problems(fields, self.svg(wrong), "x", layout))
+
+    def test_number_at_start_of_next_language(self):
+        for fields in ({"中文": "上海 24 小时", "英文": "24 hours in Shanghai"},
+                       {"中文": "开门 24", "英文": "24 open"},
+                       {"拼音": "Shànghǎi", "英文": "24 hours in Shanghai"}):
+            for layout in ("tagline", "slogan"):
+                with self.subTest(fields=fields, layout=layout):
+                    for lines in (list(fields.values()), ["  ".join(fields.values())]):
+                        self.assertFalse(logo.slogan_problems(fields, self.svg(*lines), "x", layout))
+                    wrong = "  ".join(fields.values()).replace("24 ", "12 ")
+                    self.assertTrue(logo.slogan_problems(fields, self.svg(wrong), "x", layout))
+        self.assertFalse(logo.slogan_problems({"中文": "营业", "英文": "24 hours"},
+                                              self.svg("营业24 hours"), "x", "tagline"))
+
+    def test_compact_language_separators_keep_numeric_meaning(self):
+        fields = {"拼音": "yíng yè", "英文": "24 hours"}
+        for layout in ("slogan", "tagline"):
+            def check(slogan, line, valid):
+                with self.subTest(layout=layout, slogan=slogan, line=line):
+                    problems = logo.slogan_problems(slogan, self.svg(line), "x", layout)
+                    self.assertEqual(not problems, valid, problems)
+
+            for sep in ("/", ":", "／", "：", "—"):
+                for join in (sep, " " + sep, sep + " ", f" {sep} "):
+                    check(fields, "ying2ye4" + join + "24 hours", True)
+                    check(fields, "ying2ye4" + join + "12 hours", False)
+                    check({"中文": "营业", "英文": "24 hours"}, "营业" + join + "24 hours", True)
+            for bad in ("ying2ye3/24 hours", "ying2ye4/24/7 hours", "ying2ye4− 24 hours",
+                        "ying2ye4−24 hours", "ying2ye4 -24 hours"):
+                check(fields, bad, False)
+            for left, sep, right in (("24", "/", "7"), ("12", ":", "30"), ("3", "-", "6"),
+                                     ("3", "–", "6"), ("3", "−", "6"), ("3", "—", "6")):
+                number = left + sep + right
+                check({"中文": left, "英文": right}, number, False)
+                check({"拼音": "yíng yè " + left, "英文": right + " days"}, "ying2ye4 " + number + " days", False)
+                check({"拼音": "yíng yè", "英文": number}, "ying2ye4/" + number, True)
+            check({"拼音": "yíng yè 4", "英文": "24 hours"}, "ying2ye4 4/24 hours", False)
+            check({"中文": "营业", "英文": "5 degrees"}, "营业−5 degrees", False)
+            check({"中文": "营业", "英文": "-5 degrees"}, "营业−5 degrees", True)
+            for value in ("5 degrees", ".5 degrees"):
+                for sep in ("—", "−"):
+                    for sign in ("", "−"):
+                        slogan = {"拼音": "yíng yè", "英文": sign + value}
+                        for lines in (("ying2ye4", sep, value), ("ying2ye4" + sep + value,)):
+                            with self.subTest(lines=lines, sign=sign, layout=layout):
+                                issues = logo.slogan_problems(slogan, self.svg(*lines), "x", layout)
+                                self.assertEqual(not issues, (sep == "−") == bool(sign), issues)
+
+    def test_lockup_partial_brand_does_not_hide_other_language(self):
+        fields = {"中文": "营业", "英文": "Open 12 hours"}
+        for brand, label in (("演示 Demo", "Demo"), ("Demo", "Demo®"), ("Demo", "Demo™"),
+                             ("演示 Demo", "演示"), ("演示 Demo", "演示 Demo")):
+            with self.subTest(label=label):
+                for number in ("24", "12"):
+                    for space in (" ", ""):
+                        lines = self.svg("营业", f"{label}{space}Open {number}", "hours")
+                        self.assertEqual(bool(logo.slogan_problems(fields, lines, "x", brand=brand)), number != "12")
+                        lines = self.svg("营业", f"Open {number}", f"hours{space}{label}")
+                        self.assertEqual(bool(logo.slogan_problems(fields, lines, "x", brand=brand)), number != "12")
+        for lines in (("Studio 54", "Studio 24"), ("Studio 54 Studio 24",), ("Studio", "54", "Studio 24")):
+            with self.subTest(lines=lines):
+                self.assertFalse(logo.slogan_problems({"英文": "Studio 24"}, self.svg(*lines),
+                                                     "x", brand="工作室 Studio 54"))
+
+    def test_decimal_points_in_content_and_split_number(self):
+        import taglines
+
+        for field, words in (("英文", "Save 1.5 hours"), ("中文", "节省 1.5 小时"), ("拼音", "shěng 1.5 xiǎo shí")):
+            fields = {field: words}
+            with self.subTest(field=field):
+                self.assertFalse(taglines.same_slogan(fields, {field: words.replace("1.5", "15")}))
+                self.assertTrue(taglines.same_slogan(fields, {field: words.replace("1.5", "１．５") + "!"}))
+                for layout in ("tagline", "slogan"):
+                    for number in ("1.5", "15", "1.3"):
+                        text = words.replace("1.5", number)
+                        for lines in ([text], text.split()):
+                            self.assertEqual(bool(logo.slogan_problems(fields, self.svg(*lines), "x", layout)),
+                                             number != "1.5")
+        fields = {"中文": "营业", "英文": "Save 1.5 hours"}
+        self.assertTrue(logo.slogan_problems(fields, self.svg("营业", "Save 15 hours"), "x"))
+        self.assertFalse(logo.slogan_problems(fields, self.svg("Save 1", ".", "5 hours"), "x", "tagline"))
+
+    def test_numeric_symbols_are_part_of_the_slogan(self):
+        import taglines
+
+        for number, alternate, wrong in (("3-6", "３–６", "36"), ("24/7", "２４／７", "247"),
+                                         (".5", "．５", "5"), ("-5", "−５", "5"), ("+5", "＋５", "5"),
+                                         ("-.5", "−．５", ".5"),
+                                         ("15%", "１５％", "15")):
+            for field, label in (("中文", "每天"), ("英文", "Save"), ("拼音", "měi tiān")):
+                fields = {field: f"{label} {number}"}
+                with self.subTest(fields=fields):
+                    self.assertTrue(taglines.same_slogan(fields, {field: f"{label} {alternate}!"}))
+                    self.assertFalse(taglines.same_slogan(fields, {field: f"{label} {wrong}"}))
+                    for layout in ("tagline", "slogan"):
+                        good = self.svg(label, *alternate)
+                        self.assertFalse(logo.slogan_problems(fields, good, "x", layout))
+                        self.assertTrue(logo.slogan_problems(fields, self.svg(label, wrong), "x", layout))
+                        self.assertTrue(logo.slogan_problems({field: f"{label} {wrong}"}, good, "x", layout))
+                    bilingual = {**fields, "中文" if field != "中文" else "英文": "OK"}
+                    self.assertTrue(logo.slogan_problems(bilingual, self.svg("OK", f"{label} {wrong}"), "x"))
+            self.assertTrue(logo.slogan_problems({"英文": wrong}, self.svg(number), "x"))
+        self.assertTrue(taglines.same_slogan({"英文": "Same-day delivery!"}, {"英文": "Same day delivery"}))
+        for number in ("5°C", "0.5", ".5", "15%"):
+            fields = {"英文": "Temperature −\u2009" + number}
+            positive = "Temperature " + number
+            self.assertFalse(taglines.same_slogan(fields, {"英文": positive}))
+            self.assertTrue(logo.slogan_problems(fields, self.svg(positive), "x", "tagline"))
+            self.assertFalse(logo.slogan_problems(fields, self.svg("Temperature -" + number), "x", "tagline"))
+        self.assertFalse(logo.slogan_problems({"英文": "Ages 3-6"}, self.svg("Ages 3 – 6"), "x", "tagline"))
+        self.assertFalse(logo.slogan_problems({"中文": "营业", "英文": "24 hours"},
+                                             self.svg("营业 — 24 hours"), "x", "tagline"))
+        for field, registered, text in (("中文", "开门 24", "开门 24"), ("拼音", "yíng yè", "ying2 ye4")):
+            for sep in (" / ", " — ", " : "):
+                fields = {field: registered, "英文": "24 hours"}
+                for layout in ("slogan", "tagline"):
+                    self.assertFalse(logo.slogan_problems(fields, self.svg(text + sep + "24 hours"), "x", layout))
+                    self.assertTrue(logo.slogan_problems(fields, self.svg(text + sep + "12 hours"), "x", layout))
+        for mark in ("-5", ".5"):
+            for field, registered, text in (("中文", "营业", "营业"), ("拼音", "yíng yè", "ying2 ye4")):
+                fields = {field: registered, "英文": mark + " degrees"}
+                self.assertFalse(logo.slogan_problems(fields, self.svg(text + fields["英文"]), "x", "tagline"))
+        for number in ("-5", ".5", "-.5", "3-6", "24/7", "15%"):
+            fields = {"拼音": f"yìn xià {number}"}
+            with self.subTest(fields=fields):
+                text = f"yin4 xia4 {number}"
+                self.assertTrue(taglines.same_slogan(fields, {"拼音": text}))
+                for lines in ((text,), ("yin4", "xia4", *number)):
+                    self.assertFalse(logo.slogan_problems(fields, self.svg(*lines), "x", "tagline"))
+
+    def test_lockup_handles_numeric_and_multiple_word_brand_boundaries(self):
+        fields = {"中文": "营业", "英文": "Studio 24"}
+        for name in ("Demo Studio", "365", "演示 Demo Studio", "工作室 365"):
+            for records in ((name, "营业"), ("营业", name), (*name.split(), "营业"),
+                            (name + "营业",), ("营业" + name,), (name, "营业", "Studio 24")):
+                with self.subTest(records=records):
+                    self.assertFalse(logo.slogan_problems(fields, self.svg(*records), "x", brand=name))
+                    self.assertTrue(logo.slogan_problems(fields, self.svg(*records, "Studio 12"), "x", brand=name))
+        fields = {"中文": "营业", "英文": "Open 12 hours"}
+        for brand in ("Studio 54", "24 Seven", "365", "Demo Studio"):
+            for label in (brand, brand + "®"):
+                for text in (f"{label}Open {{}} hours", f"Open {{}} hours{label}"):
+                    for number in ("12", "24"):
+                        with self.subTest(text=text, number=number):
+                            self.assertEqual(bool(logo.slogan_problems(fields, self.svg("营业", text.format(number)),
+                                                                       "x", brand=brand)), number != "12")
+        self.assertTrue(logo.slogan_problems(fields, self.svg("营业", "Open 365 hours"), "x", brand="365"))
+        fields = {"中文": "24", "英文": "24 open"}
+        self.assertFalse(logo.slogan_problems(fields, self.svg("Open 24", "24"), "x", brand="Open 24"))
+        self.assertTrue(logo.slogan_problems(fields, self.svg("Open 24", "24", "12 open"), "x", brand="Open 24"))
+        self.assertFalse(logo.slogan_problems({"英文": "Open 24 hours"}, self.svg("Open 24 hours"),
+                                             "x", brand="Open 24"))
+        for name in ("Yin", "4"):
+            self.assertFalse(logo.slogan_problems({"拼音": "yìn xià"}, self.svg(name, "yin4xia4"), "x", brand=name))
+
+
 class ReleaseMetaTest(unittest.TestCase):
+    def test_slogan_numbers_are_content_except_for_pinyin_tones(self):
+        import covers
+        import taglines
+
+        def svg(text):
+            return f'<!-- outline: font=x text="{text}" -->'
+
+        for field, before, after in (("英文", "Open 24 hours", "Open 12 hours"), ("中文", "每天 24 小时", "每天 12 小时"),
+                                     ("英文", "Brand24", "Brand2"), ("中文", "001", "002")):
+            with self.subTest(field=field, text=before):
+                self.assertFalse(taglines.same_slogan({field: before}, {field: after}))
+                for layout in ("tagline", "slogan"):
+                    self.assertTrue(logo.slogan_problems({field: after}, svg(before), "x", layout))
+                    self.assertFalse(logo.slogan_problems({field: before}, svg(before), "x", layout))
+        slogan = {"拼音": "yìn xià", "英文": "Open 12 hours"}
+        self.assertTrue(taglines.same_slogan(slogan, {**slogan, "拼音": "yin4xia4"}))
+        self.assertFalse(logo.slogan_problems(slogan, svg("yin4xia4") + svg("OPEN 12 hours"), "x", "tagline"))
+        self.assertTrue(logo.slogan_problems(slogan, svg("yin4xia4") + svg("Open 24 hours"), "x", "tagline"))
+        self.assertEqual(covers.outside_slogan(svg("yin4xia4") + svg("Open 24 hours"), slogan), ["yin4xia4"])
+        for fields, lines in (({"英文": "Open 24"}, ["Open", "24"]),
+                              ({"中文": "开门 24", "英文": "24 open"}, ["开门 24", "24 open"]),
+                              ({"拼音": "yìn xià", "英文": "2 hours"}, ["yìn xià", "2 hours"]),
+                              ({"拼音": "yìn xià", "英文": "24 hours"}, ["yin4", "xia4", "24 hours"])):
+            for layout in ("slogan", "tagline"):
+                self.assertFalse(logo.slogan_problems(fields, "".join(map(svg, lines)), "x", layout))
+        self.assertTrue(logo.slogan_problems({"英文": "Open"}, svg("Open 24"), "x"))
+        self.assertTrue(logo.slogan_problems({"中文": "营业", "英文": "Open 12 hours"},
+                                             svg("营业") + svg("Open 24 hours"), "x"))
+
     def parse(self, text: str) -> dict:
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "release.md").write_text(text, encoding="utf-8")
@@ -225,6 +477,19 @@ class SvgRulesTest(unittest.TestCase):
         self.assertEqual(self.errors_for('<path fill="#00897B" d="M0 0h1v1z"/>'), [])
         self.assertEqual(self.errors_for('<defs><linearGradient id="g"><stop stop-color="#00897B"/></linearGradient>'
                                          '</defs><path fill="url(#g)" d="M0 0h1v1z"/>'), [])
+
+    def test_viewbox_requires_four_finite_numbers_and_positive_dimensions(self):
+        for vb in ("0 0 100 40", "-10.5,+4,.5,2.", "  -1e-2, 0  2.5E+2,4.0  "):
+            with self.subTest(vb=vb):
+                self.assertEqual(self.errors_for("", f'viewBox="{vb}"'), [])
+        for vb in ("  ", "0 0 100", "0 0 100 40 50", "0 0 -1 40", "0 0 0 40", "0 0 40 -0",
+                   "0 0 40 1e-999", "1e999 0 100 40", "NaN 0 100 40", "0 0 inf 40",
+                   "0 0 4_0 20", "0 0 10px 20", "0,,0,10,20", "0 0 100 20,", ",0 0 10 20"):
+            with self.subTest(vb=vb):
+                self.assertIn("viewBox", " ".join(self.errors_for("", f'viewBox="{vb}"')))
+        self.assertIn("viewBox", " ".join(self.errors_for('<svg viewBox="0 0 0 1"/>')))
+        self.assertIn("width/height", " ".join(self.errors_for("", 'viewBox="0 0 10 10" width=""')))
+        self.assertEqual(self.errors_for("<svg/>"), [])
 
     def test_violations(self):
         cases = {

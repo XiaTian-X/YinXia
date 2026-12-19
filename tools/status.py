@@ -13,17 +13,22 @@ import logo
 KINDS = ("暂停", "访谈", "未提交", "设计", "系列", "交付", "图标", "动态", "标语", "封面", "收件箱")
 
 
-def uncommitted(p: "logo.Project") -> list[str]:
-    """项目目录中未提交的改动（相对项目仓库的路径）。"""
-    r = logo.git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", p.slug, check=False,
-                 repo="projects")
-    return [x[3:] for x in r.stdout.decode("utf-8").split("\0") if len(x) > 3] if r.returncode == 0 else []
+def uncommitted(p: "logo.Project") -> list[str] | None:
+    """项目内未提交的路径。读取失败返回 None，不能当作工作区干净。"""
+    r = logo.git("--no-optional-locks", "status", "--porcelain", "-z", "--no-renames",
+                 "--untracked-files=all", "--", p.slug, check=False, repo="projects")
+    if r.returncode:
+        return None
+    return [x[3:] for x in r.stdout.decode("utf-8").split("\0") if len(x) > 3]
 
 
 def project_todo(p: "logo.Project") -> list[dict]:
     import covers  # 延迟导入：均依赖 logo
+    import icons
     import importer
+    import motions
     import series
+    import taglines
     out: list[dict] = []
 
     def add(kind: str, text: str, command: str = "") -> None:
@@ -40,12 +45,24 @@ def project_todo(p: "logo.Project") -> list[dict]:
         sid = series.membership(p)["id"]
         add("访谈", f"系列规则 {series.rules_path(sid)} 还有 {len(rh)} 处未填写", "与用户确定系列规则")
     # -- 未提交 --
-    if (changed := uncommitted(p)):
-        docs = [c for c in changed if (logo.PROJECTS / c).is_file()
-                and logo.document_issues(c, (logo.PROJECTS / c).read_text(encoding="utf-8", errors="ignore"))]
+    changed = uncommitted(p)
+    review = f"{logo.projects_git_prefix()} --no-optional-locks status --short --untracked-files=all"
+    if changed is None:
+        add("未提交", "Git 状态读取失败，改动范围待确认", review)
+    elif changed:
+        docs = []
+        for c in changed:
+            path = logo.PROJECTS / c
+            try:
+                if path.suffix == ".md" and path.is_file() and logo.document_issues(
+                        c, path.read_text(encoding="utf-8", errors="ignore")):
+                    docs.append(c)
+            except OSError as e:
+                add("未提交", f"{c} 无法读取（{e.strerror}），改动内容待确认", review)
         text = f"有 {len(changed)} 个文件改动未提交" + (f"，其中 {len(docs)} 份文档缺失内容或仍有模板占位：{', '.join(docs[:3])}" if docs else "")
-        git = logo.projects_git_prefix()
-        add("未提交", text, f"填完后 ./logo index && ./logo check && {git} add -A && {git} commit -m \"[{p.slug}] …\"")
+        add("未提交", text, "先看 ./logo index --preview，核对后运行 ./logo index && ./logo check。"
+            f"用 {review} 确认范围，分别审查工作区、未跟踪文件和暂存区。"
+            "按路径暂存获准改动，复核全部暂存内容并获准后提交。")
     # -- 设计 --
     sel, cur = st.get("selected_version"), st.get("current_release")
     try:
@@ -86,14 +103,22 @@ def project_todo(p: "logo.Project") -> list[dict]:
         guide = p.dir / "releases" / cur / "guide.md"
         if guide.exists() and logo.unfilled_placeholders(f"{p.slug}/releases/{cur}/guide.md", logo.read_utf8(guide)):
             add("交付", f"当前发布 {cur} 的 guide.md 未填完，无法导出", "未提交时填完；已提交则 ./logo release --from 新建发布")
-        import icons  # 延迟导入：icons.py 依赖 logo
+        # 交付清单只能判定来源可读的目标是否过期。即使尚未导出，也要逐项报告选定后丢失的依据。
+        for kind, label, groups in (("icon", "应用图标", icons.project_icons(p)),
+                                    ("motion", "动态标志", motions.project_motions(p)),
+                                    ("tagline", "标语图", taglines.project_taglines(p))):
+            for group in groups:
+                try:
+                    cfg = logo.asset_config(group, kind)
+                    if vdir := logo.selected_asset(group, kind, cfg):
+                        logo.checked_asset_release(vdir)
+                except (logo.LogoError, OSError) as e:
+                    add("交付", f"{label}选定来源无法核对：{e}", f"先核对并恢复原件，再运行 ./logo check {p.slug}")
         if (stale := icons.stale_delivery(p)):
             add("交付", f"dist/{cur} 中的 {'、'.join(stale)} 不是用当前的应用图标生成的",
                 f"./logo export {p.slug} {' '.join(stale)} 重新生成后再交付")
-        import motions  # 延迟导入：motions.py 依赖 logo
         if motions.stale_delivery(p):
             add("交付", f"dist/{cur}/motion 不是用当前选定的动态标志生成的", f"./logo export {p.slug} motion 重新生成后再交付")
-        import taglines  # 延迟导入：taglines.py 依赖 logo
         if taglines.stale_delivery(p):
             add("交付", f"dist/{cur}/svg 中的标语图不是当前生效的那份", f"./logo export {p.slug} svg 重新生成后再交付")
         terms: list[str] = []
@@ -101,15 +126,12 @@ def project_todo(p: "logo.Project") -> list[dict]:
         for w in terms:
             add("交付", w.split(": ", 1)[-1], "与用户确认版权与商用权")
     # -- 应用图标 --
-    import icons  # 延迟导入：icons.py 依赖 logo
     for text, command in icons.todos(p):
         add("图标", text, command)
     # -- 动态标志 --
-    import motions  # 延迟导入：motions.py 依赖 logo
     for text, command in motions.todos(p):
         add("动态", text, command)
     # -- 标语图 --
-    import taglines  # 延迟导入：taglines.py 依赖 logo
     for text, command in taglines.todos(p):
         add("标语", text, command)
     # -- 封面 --
@@ -148,7 +170,8 @@ def global_todo() -> list[dict]:
                 out.append({"kind": "封面", "text": w, "command": f"./logo cover sync-logo {fam.slug} {cdir.name[:3]}"})
     backup: list[str] = []
     logo.check_backup(backup)
-    out += [{"kind": "备份", "text": w.split("：", 1)[0], "command": "添加私有远程并定期推送"} for w in backup]
+    out += [{"kind": "备份", "text": w.split("：", 1)[0],
+             "command": "告知用户并核对备份目标，未经授权不添加远程或推送"} for w in backup]
     for item in out:
         item["command"] = logo.scope_hint(item["command"])
     return out
@@ -185,7 +208,7 @@ def cmd_status(a) -> None:
         print("全局：")
         for t in data["global"]:
             print(f"  - [{t['kind']}] {t['text']}" + (f"（{t['command']}）" if t["command"] else ""))
-    print("以上不含渲染类检查；完整检查：./logo check。请把待办讲给用户，问从哪一项开始。")
+    print(f"以上不含渲染类检查。完整检查请运行 {logo.cli_prefix()} check。请把待办讲给用户，问从哪一项开始。")
 
 
 def register(sub) -> None:

@@ -13,6 +13,7 @@ import html
 import re
 import tomllib
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 
 import logo
@@ -63,14 +64,8 @@ def selected(p: "logo.Project", read=None) -> list[tuple[Path, dict]]:
     read = read or default_read
     out = []
     for cdir in covers.project_covers(p):
-        data = read(cdir / "cover.toml")
-        if data is None:
-            continue
-        try:
-            cfg = tomllib.loads(data.decode("utf-8"))
-        except (UnicodeError, tomllib.TOMLDecodeError):
-            continue  # 格式问题由封面检查报告
-        if cfg.get("state", {}).get("readme"):
+        cfg = covers.cover_cfg(cdir, read)
+        if cfg["state"].get("readme"):
             out.append((cdir, cfg))
     return out
 
@@ -105,21 +100,119 @@ def strip_guides(text: str) -> str:
     return text[:g0] + text[g1:]
 
 
+def check_transitions(p: "logo.Project", hits: list[tuple[Path, dict]], read, *, check_decisions=False) -> None:
+    """从 HEAD 的实际选定出发，只核对本次追加的操作。旧卡漏记撤下不能使它重新生效。"""
+    import covers
+    previous = {}
+    current = {c: cfg["state"]["readme"] for c, cfg in hits}
+    for name in logo.projects_paths("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", f"{p.slug}/covers/"):
+        path = logo.PROJECTS / name
+        if path.name != "cover.toml":
+            continue
+        try:
+            state = tomllib.loads((logo.head_bytes(path) or b"").decode()).get("state")
+        except (UnicodeError, tomllib.TOMLDecodeError):
+            continue  # 可修复旧配置
+        if isinstance(state, dict) and state.get("readme"):
+            previous[path.parent] = state["readme"]
+
+    # 每张卡按追加顺序选定、撤下。每次直接换卡都得在目的卡上找到同一决策的选定记录。
+    # 单独取消以后可以再次选定，且一次提交可多次使用同一决策，故按次数核对。
+    choices, switches = Counter(), Counter()
+    dropped = set()
+    cleared = False
+    for cdir in sorted(set(covers.project_covers(p)) | previous.keys()):
+        md = cdir / "cover.md"
+        old = logo.head_bytes(md) or b""
+        data = read(md) or b""
+        active = previous.get(cdir)
+        added = data[len(old):] if data.startswith(old) else b""  # 改写历史另由只追加检查拦截
+        lines = logo.decode_utf8(added, md).splitlines()
+        for i, line in enumerate(lines):
+            event = re.fullmatch(r"### \d{4}-\d\d-\d\d ((?:设为首页头图|不再作为首页头图).*)", line)
+            if not event:
+                continue
+            detail = lines[i + 1] if i + 1 < len(lines) else ""
+            ref = detail.removeprefix("- **决策**：")
+            if detail == ref or not logo.DECISION_REF_RE.fullmatch(ref):
+                raise logo.LogoError(f"{logo.rel(md)}: {line} 须引用首页头图决策")
+            if check_decisions:
+                if issue := logo.decision_content_issue(p.dir / ref, logo.STAGED_CHECK):
+                    raise logo.LogoError(f"{logo.rel(md)}: {issue}")
+            elif read(p.dir / ref) is None:
+                raise logo.LogoError(f"{logo.rel(md)}: 缺少首页头图决策 {ref}")
+            if event[1] == "设为首页头图" and not active:
+                active = ref
+                choices[cdir, ref] += 1
+            elif active and (drop := re.fullmatch(r"不再作为首页头图（(?:取消|改用 (\d{3}-[a-z0-9-]+))）", event[1])):
+                active = None
+                dropped.add(cdir)
+                if drop[1]:
+                    switches[cdir.parent / drop[1], ref] += 1
+                else:
+                    cleared = True
+            else:
+                raise logo.LogoError(f"{logo.rel(md)}: 首页头图操作与此前选定不符：{line}")
+        if active != current.get(cdir):
+            raise logo.LogoError(f"{logo.rel(cdir)}/cover.toml: 首页头图选定与 {logo.rel(md)} 本次追加记录不一致；"
+                                 f"请核对并一起提交配置和记录。要取消请恢复选定后用 "
+                                 f"{logo.cli_prefix()} cover select {p.slug} --readme --clear --decision <编号>")
+    if choices and (unchanged := previous.keys() - dropped):
+        # 中途选定另一张卡又取消时，不能只交这张卡的记录、漏掉原卡的撤下。
+        raise logo.LogoError(f"{logo.rel(min(unchanged))}/cover.md: 选定新头图前缺少原头图的撤下记录")
+    if missing := switches - choices:
+        cdir, ref = next(iter(missing))
+        raise logo.LogoError(f"{logo.rel(cdir)}/cover.md: 换卡两端须一起记录，缺少引用 {ref} 的首页头图选定记录")
+    # 新起稿尚未提交时，封面整个消失也不能视为明确取消。旧版自动排版卡没有封面 Logo 分组。
+    if not current and not cleared and not check_decisions:
+        copies = (read(p.dir / "latest" / card_name(p.slug, size, dark)) or b""
+                  for size in covers.README_SIZES for dark in (False, True))
+        if any(re.search(rb"\bdata-release\s*=", data) for data in copies):
+            raise logo.LogoError(f"{p.slug}/covers/*/cover.toml: 首页头图选定记录缺失，请先恢复配置再取消")
+
+
 def files(p: "logo.Project", read=None) -> dict[str, bytes]:
     """latest/ 中应有的展示卡 {文件名: 内容}：选定封面的首页头图设计稿去掉参考线。没有选定时为空。"""
+    import covers
     read = read or default_read
     hit = the_cover(p, read)
+    if not logo.STAGED_CHECK:  # 提交时由 check_cards 核对，即使从未创建 latest/ 也检查
+        check_transitions(p, [hit] if hit else [], read)
     if not hit:
         return {}
     cdir, cfg = hit
+    problems = platform_problems(p, cdir, cfg)
+    if problems:
+        raise logo.LogoError("；".join(problems))
     out = {}
+    missing_dark = []
+    has_dark = False
+    ratios = covers.load_config().get("ratios", {})
     for size, dark, name in designs(cfg):
-        data = read(cdir / name)
+        svg = cdir / name
+        data = read(svg)
         if data is None:
             if not dark:
-                raise logo.LogoError(f"{logo.rel(cdir / name)} 不存在，首页头图需要它")
+                raise logo.LogoError(f"{logo.rel(svg)} 不存在，首页头图需要它")
+            missing_dark.append(name)
             continue
-        out[card_name(p.slug, size, dark)] = strip_guides(logo.decode_utf8(data, cdir / name)).encode("utf-8")
+        has_dark |= dark
+        text = logo.decode_utf8(data, svg)
+        where = logo.rel(svg)
+        try:
+            root = ET.fromstring(text)
+        except (ET.ParseError, LookupError, ValueError) as e:
+            raise logo.LogoError(f"{where}: XML 解析失败：{e}") from e
+        ratio, _ = covers.design_ratio(svg)
+        if ratio not in ratios:
+            raise logo.LogoError(f"{where}: 画幅 {ratio} 未在 [ratios] 中定义")
+        covers.validate_cover_canvas(root, where, ratios[ratio])
+        problems = covers.logo_errors(p, root, where, read) + covers.tagline_errors(p, root, where, read)
+        if problems:
+            raise logo.LogoError("；".join(problems))
+        out[card_name(p.slug, size, dark)] = strip_guides(text).encode("utf-8")
+    if has_dark and missing_dark:
+        raise logo.LogoError(f"{logo.rel(cdir)}: 首页头图有深色稿时，每个首页头图画幅都要有（缺少 {', '.join(missing_dark)}）")
     return out
 
 
@@ -140,33 +233,49 @@ def card_fonts(p: "logo.Project", read=None) -> list[str]:
 # ---------------------------------------------------------------------------
 # 检查
 # ---------------------------------------------------------------------------
-def selection_problems(p: "logo.Project", cdir: Path, cfg: dict, read=None) -> list[str]:
-    """封面能否作为首页头图：目标含宽屏首页头图平台并已上线、Logo 与标语来自当前发布。"""
-    import covers  # 延迟导入：covers.py 依赖 logo
-    read = read or default_read
-    where = logo.rel(cdir)
+def platform_problems(p: "logo.Project", cdir: Path, cfg: dict) -> list[str]:
+    """目标中须有宽屏首页头图平台且已上线，误填平台不能导致删掉固定副本。"""
+    import covers
+    where = logo.rel(cdir / "cover.toml")
     plats = covers.readme_platforms()
     wide = plats.get("wide", {}).get("id")
-    c, st = cfg.get("cover", {}), cfg.get("state", {})
+    c, st = cfg["cover"], cfg["state"]
     out = []
-    if not wide or wide not in c.get("platforms", []):
+    if unknown := set(c["platforms"]) - set(covers.platforms_by_id()):
+        return [f"{where}: 未登记的平台 {', '.join(sorted(unknown))}"]
+    if not wide or wide not in c["platforms"]:
         return [f"{where}: 目标平台没有首页头图 {wide or 'readme'}（./logo cover retarget 加入，起稿后给用户看）"]
     if st.get("status") != "live" or wide not in st.get("live_on", []):
         out.append(f"{where}: 首页头图须已上线：给用户看过后 ./logo cover status {p.slug} {cdir.name[:3]} live；"
                    f"不再用作首页头图时 ./logo cover select {p.slug} --readme --clear --decision <编号>")
+    return out
+
+
+def selection_problems(p: "logo.Project", cdir: Path, cfg: dict, read=None) -> list[str]:
+    """封面能否作为首页头图：目标含宽屏首页头图平台并已上线、Logo 与标语来自当前发布。"""
+    import covers
+    read = read or default_read
+    where = logo.rel(cdir)
+    out = platform_problems(p, cdir, cfg)
+    c = cfg["cover"]
     cur = p.cfg.get("state", {}).get("current_release")
     if c.get("release") != cur:
         out.append(f"{where}: 首页头图的 Logo 来自 {c.get('release')}，不是当前发布 {cur}；"
                    f"./logo cover sync-logo {p.slug} {cdir.name[:3]} 后给用户看")
     elif cur:
-        want = covers.effective_source(p, cur)
+        want = covers.effective_source(p, cur, read)
         for _, _, name in designs(cfg):
             data = read(cdir / name)
-            m = re.search(r'<g\b[^>]*\bid="tagline"[^>]*>', data.decode("utf-8", errors="ignore")) if data else None
-            src = re.search(r'\bdata-source="([^"]*)"', m.group(0)) if m else None
-            if src and src.group(1) != want:
-                out.append(f"{where}/{name}: 标语分组用的是 {src.group(1)}，当前生效的标语图是 {want or '（没有）'}；"
-                           f"./logo cover sync-logo {p.slug} {cdir.name[:3]} 后给用户看")
+            if data is None:
+                continue
+            try:
+                root = ET.fromstring(data)
+            except ET.ParseError:
+                continue  # check_cover 已报告设计稿解析错误
+            for group in root.iter(f"{{{logo.SVG_NS}}}g"):
+                if group.get("id") == "tagline" and (src := group.get("data-source")) != want:
+                    out.append(f"{where}/{name}: 标语分组用的是 {src}，当前生效的标语图是 {want or '（没有）'}；"
+                               f"./logo cover sync-logo {p.slug} {cdir.name[:3]} 后给用户看")
     return out
 
 
@@ -174,15 +283,24 @@ def check_cards(p: "logo.Project", errors: list[str], warnings: list[str], stage
     """首页头图的选定（只能一个、须引用决策记录、与 [readme.hero] 不能并存）与 latest/ 中展示卡的规范和体积。
     latest/ 是否与封面一致由 check_latest 核对。"""
     read = logo.staged_bytes if staged else default_read
-    hits = selected(p, read)
+    import covers
+    try:
+        hits = selected(p, read)
+        check_transitions(p, hits, read, check_decisions=True)
+    except logo.LogoError as e:
+        errors.append(str(e))
+        return
     if len(hits) > 1:
         errors.append(f"{logo.rel(p.dir / 'covers')}: 只能有一个封面设为首页头图，现在有 "
                       f"{'、'.join(c.name for c, _ in hits)}；用 ./logo cover select 重新选定")
     for cdir, cfg in hits:
         ref = cfg["state"]["readme"]
-        if not re.fullmatch(r"decisions/\d{3}-[^/]+\.md", ref) or not logo.present(p.dir / ref, staged):
+        if not logo.present(p.dir / ref, staged):
             errors.append(f"{logo.rel(cdir)}/cover.toml: 首页头图引用的决策记录 {ref} 不存在" + ("（或未暂存）" if staged else ""))
-        errors.extend(selection_problems(p, cdir, cfg, read))
+        try:
+            errors.extend(selection_problems(p, cdir, cfg, read))
+        except logo.LogoError as e:
+            errors.append(str(e))
     try:
         rcfg = logo.readme_config() or {}
     except logo.LogoError:
@@ -192,7 +310,7 @@ def check_cards(p: "logo.Project", errors: list[str], warnings: list[str], stage
         errors.append(f"repository.toml [readme.hero] {p.slug} 与首页头图封面 {hits[0][0].name} 冲突：头图只记一处，"
                       f"删掉 [readme.hero] 中的 {p.slug}，或 ./logo cover select {p.slug} --readme --clear --decision <编号>")
     d = p.dir / "latest"
-    if not d.is_dir():
+    if not staged and not d.is_dir():
         return
     allowed = set(p.palette.values())
     for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
@@ -200,7 +318,7 @@ def check_cards(p: "logo.Project", errors: list[str], warnings: list[str], stage
             allowed |= set(p.mode_map(mode).values())
         except logo.LogoError:
             pass
-    for f in sorted(d.glob("*-latest.svg")):
+    for f in covers.cover_files(d, staged, "-latest.svg"):
         if not is_card(p.slug, f.name):
             continue
         data = logo.staged_bytes(f) if staged else f.read_bytes()
@@ -345,8 +463,8 @@ def starter(p: "logo.Project", ldir: Path, rid: str, size: str, on_ratio: list[d
     f = logo.fmt_num
     layout = "slogan" if (ldir / "slogan.svg").exists() else "primary"
     mode = theme.get("logo", "color")
-    vb = [float(v) for v in re.split(r"[\s,]+", ET.fromstring(logo.layout_mode_text(p, ldir, layout, mode))
-                                     .get("viewBox").strip())]
+    root = ET.fromstring(logo.layout_mode_text(p, ldir, layout, mode))
+    vb = logo.svg_viewbox(root, f"{rid}/{layout}（{mode}）")
     k = min(s["box"][0] / vb[2], s["box"][1] / vb[3])
     lw, lh = vb[2] * k, vb[3] * k
     source = covers.effective_source(p, rid) if layout == "primary" else None

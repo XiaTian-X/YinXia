@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import difflib
-import fcntl
 import hashlib
 import json
 import os
@@ -34,8 +33,16 @@ def _inputs(board_only: bool) -> dict[str, str | None]:
     repo = logo.PROJECTS
     home = not board_only and logo.readme_config() is not None
     result = {}
+
+    def track(path: Path) -> bytes | None:
+        data = _read(path)
+        result[path.relative_to(repo).as_posix()] = _digest(data)
+        return data
+
     files = [repo / "repository.toml"]
     if home:
+        import cards
+        import covers
         result["fonts"] = _digest(_read(logo.FONTS_TOML))
     # 列表查询会跳过坏记录。写入时不能因此从成品中悄悄移除一个系列或品牌。
     for d in (repo / "_series").glob("*/"):
@@ -58,50 +65,30 @@ def _inputs(board_only: bool) -> dict[str, str | None]:
         rid = state.get("current_release", "")
         if not isinstance(rid, str) or (rid and not logo.RELEASE_RE.fullmatch(rid)):
             raise logo.LogoError(f"{logo.rel(p.toml_path)} 的 current_release 无效")
+        # 和 latest 共用选定与源稿核对。track 同时绑定每份封面配置、设计稿及其引用的源文件。
+        if home and cards.files(p, track):
+            if "cover-platforms" not in result:
+                result["cover-platforms"] = _digest(_read(covers.PLATFORMS_TOML))
         if home and rid:
             import icons
-            layouts = p.release_dir(rid) / "layouts"
+            release = p.release_dir(rid)
+            if track(release / "release.md") is None:
+                raise logo.LogoError(f"{logo.rel(release)} 缺少发布记录 release.md")
+            layouts = release / "layouts"
             if not (layouts / "primary.svg").is_file():
                 raise logo.LogoError(f"{logo.rel(layouts)} 缺少主版 primary.svg")
             files.extend(layouts.glob("*.svg"))
             files.extend((p.dir / "latest").glob("*.svg"))
-            for idir in icons.project_icons(p):
-                files.append(idir / "icon.toml")
-                selected = icons.icon_cfg(idir)["state"].get("selected", "")
-                if selected == "":
-                    continue
-                if not isinstance(selected, str) or not icons.VERSION_RE.fullmatch(selected):
-                    raise logo.LogoError(f"{logo.rel(idir)} 的选定版本无效")
-                svg = idir / selected / "icon.svg"
-                if not svg.is_file():
-                    raise logo.LogoError(f"选定图标缺失：{logo.rel(svg)}")
-                files.append(svg)
             import motions
-            for mdir in motions.project_motions(p):  # 选定的动态标志在首页播放，也可用作头图
-                files.append(mdir / "motion.toml")
-                selected = motions.motion_cfg(mdir)["state"].get("selected", "")
-                if selected == "":
-                    continue
-                if not isinstance(selected, str) or not motions.VERSION_RE.fullmatch(selected):
-                    raise logo.LogoError(f"{logo.rel(mdir)} 的选定版本无效")
-                svg = mdir / selected / "motion.svg"
-                if not svg.is_file():
-                    raise logo.LogoError(f"选定的动态标志缺失：{logo.rel(svg)}")
-                files.append(svg)
             import taglines
-            for tdir in taglines.project_taglines(p):  # 选定的独立标语图显示在首页头图下方
-                files.append(tdir / "tagline.toml")
-                selected = taglines.tagline_cfg(tdir)["state"].get("selected", "")
-                if selected == "":
-                    continue
-                if not isinstance(selected, str) or not taglines.VERSION_RE.fullmatch(selected):
-                    raise logo.LogoError(f"{logo.rel(tdir)} 的选定版本无效")
-                svg = tdir / selected / "tagline.svg"
-                if not svg.is_file():
-                    raise logo.LogoError(f"选定的标语图缺失：{logo.rel(svg)}")
-                files.append(svg)
+            # 选定配置和稿件通过同一读取器校验并绑定，不能把空稿或损坏的 XML 写进首页。
+            for _, version in icons.selected_icons(p, read=track) + motions.selected_motions(p, read=track):
+                logo.checked_asset_release(version, read=track)
+            taglines.selected_taglines(p, read=track)
+            # 与成品共用读取路径，把跨发布、跨版本的全部用字依据纳入预览摘要。
+            taglines.effective(p, layouts, track)
     for f in files:
-        result[f.relative_to(repo).as_posix()] = _digest(_read(f))
+        track(f)
     return result
 
 
@@ -213,17 +200,6 @@ def _describe(plan: Plan, preview: bool) -> None:
         print(f"预览摘要：{plan.token}")
 
 
-@contextmanager
-def _lock():
-    # 直接锁定工作树目录，跨系统安装共用，不与 repo new 的登记锁互等。
-    fd = os.open(logo.PROJECTS, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)
-
-
 def _replace(path: Path, expected: bytes | None, content: bytes) -> None:
     """临时文件与目标同盘。首次创建用排他链接，避免覆盖刚出现的文件。"""
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".index-")
@@ -247,15 +223,41 @@ def _replace(path: Path, expected: bytes | None, content: bytes) -> None:
             print(f"⚠ 请手动清理临时文件 {logo.rel(tmp)}")
 
 
+@contextmanager
+def replace_group(before: dict[Path, bytes | None], after: dict[Path, bytes | None]):
+    """调用者持有目录锁。写入或最终复核失败时回滚，不覆盖外部编辑。"""
+    written = []
+    try:
+        for path, new in after.items():
+            if new is not None and before[path] != new:
+                written.append(path)
+                _replace(path, before[path], new)
+        yield
+    except BaseException as error:
+        failed = []
+        for path in reversed(written):
+            try:
+                old = before[path]
+                actual = _read(path)
+                if actual == old:  # 替换前已失败，原件还在
+                    continue
+                if actual != after[path]:
+                    failed.append(logo.rel(path))  # 不覆盖并发编辑
+                elif old is None:
+                    path.unlink()
+                else:
+                    _replace(path, after[path], old)
+            except (OSError, logo.LogoError):
+                failed.append(logo.rel(path))
+        if failed:
+            raise logo.LogoError(f"写入失败，以下文件无法安全恢复，请人工核对：{'、'.join(failed)}") from error
+        raise
+
+
 def _apply(plan: Plan, board_only: bool) -> None:
     if _plan(board_only) != plan:
         raise logo.LogoError("生成输入或目标已变化，请重新预览")
-    written = []
-    try:
-        for path, new in plan.after.items():
-            if new is not None and plan.before[path] != new:
-                _replace(path, plan.before[path], new)
-                written.append(path)
+    with replace_group(plan.before, plan.after):
         if _inputs(board_only) != plan.inputs:
             raise logo.LogoError("生成期间输入已变化，请重新预览")
         if any(_read(p) != data for p, data in plan.after.items() if data is not None):
@@ -263,26 +265,10 @@ def _apply(plan: Plan, board_only: bool) -> None:
         cache = logo.CACHE / "index-outputs.json"
         if logo.load_cache(cache) != plan.receipt:
             logo.write_atomic(cache, json.dumps(plan.receipt, sort_keys=True))
-    except Exception as error:  # 包括输入复核失败，回滚后仍报告原错误
-        failed = []
-        for path in reversed(written):
-            try:
-                old = plan.before[path]
-                if _read(path) != plan.after[path]:
-                    failed.append(path.name)  # 不覆盖并发编辑
-                elif old is None:
-                    path.unlink()
-                else:
-                    _replace(path, plan.after[path], old)
-            except (OSError, logo.LogoError):
-                failed.append(path.name)
-        if failed:
-            raise logo.LogoError(f"写入失败，以下文件无法安全恢复，请人工核对：{'、'.join(failed)}") from error
-        raise
 
 
 def generate(*, preview=False, confirm=None, board_only=False) -> None:
-    with _lock():
+    with logo.project_lock():
         if board_only and logo.PROJECTS_MD.exists():
             return  # setup 仅初始化缺少的看板
         plan = _plan(board_only)

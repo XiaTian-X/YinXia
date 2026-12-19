@@ -202,6 +202,137 @@ with patch.object(indexing, '_replace', changed):
             self.assertEqual(p.read_bytes(), before[p][0])
         self.assertIn("另一个进程更新", self.meta.read_text())
 
+    def test_release_edit_after_home_write_rolls_back_confirmed_plan(self):
+        ws = self.ws
+        project = ws.new_project()
+        ws.new_version()
+        ws.logo("release", "demo", "--from", "A-v001")
+        release = project / "releases/r1/release.md"
+        release.write_text(re.sub(r"- \*\*英文\*\*：.*", "- **英文**：Open 24 hours", release.read_text()))
+        token = self.preview()
+        before = self.snapshot()
+        result = ws.py(f"""
+import indexing
+from unittest.mock import patch
+original = indexing._replace
+def changed(path, expected, content):
+    original(path, expected, content)
+    if path == logo.README_MD and b"Open 24 hours" in content:
+        release = logo.PROJECTS / "demo/releases/r1/release.md"
+        release.write_text(release.read_text().replace("Open 24 hours", "Open 12 hours"))
+with patch.object(indexing, "_replace", changed):
+    try:
+        indexing.generate(confirm="{token}")
+    except logo.LogoError as e:
+        print(e)
+""")
+        self.assertIn("输入已变化", result)
+        for p in (self.home, self.board, self.cache):
+            self.assertEqual(p.read_bytes(), before[p][0])
+        self.assertIn("Open 12 hours", release.read_text())
+        ws.logo("index", "--confirm", self.preview())
+        self.assertIn("Open 12 hours", self.home.read_text())
+
+    def test_preview_tracks_cover_selection_and_card_font_sources(self):
+        ws = self.ws
+        project = ws.new_project()
+        ws.new_version()
+        ws.logo("release", "demo", "--from", "A-v001")
+        ws.logo("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow", "--dark-background", "ink")
+        ws.logo("decision", "demo", "home", "--title", "首页头图")
+        ws.logo("cover", "status", "demo", "001", "live")
+        ws.logo("cover", "select", "demo", "001", "--readme", "--decision", "001")
+        ws.logo("latest", "demo")
+        token = self.preview()
+        before = self.snapshot()
+        cover = project / "covers/001-home"
+        for f in (cover / "cover.toml", cover / "readme-narrow.dark.svg", ws.root / "config/cover-platforms.toml"):
+            with self.subTest(source=f.name):
+                data = f.read_bytes()
+                f.write_bytes(data + b"\n")  # 不影响可见文字，也应重新预览
+                result = ws.logo("index", "--confirm", token, ok=False)
+                f.write_bytes(data)
+                self.assertIn("失效", result.stderr)
+                self.assertEqual(before, self.snapshot())
+        ws.logo("index", "--confirm", token)
+        self.assertIn("demo-card-narrow-dark-latest.svg", self.home.read_text())
+
+    def test_broken_card_inputs_never_clear_the_home_or_latest(self):
+        ws = self.ws
+        project = ws.new_project()
+        ws.new_version()
+        ws.logo("release", "demo", "--from", "A-v001")
+        ws.logo("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow", "--dark-background", "ink")
+        ws.logo("decision", "demo", "home", "--title", "首页头图")
+        ws.logo("cover", "status", "demo", "001", "live")
+        ws.logo("cover", "select", "demo", "001", "--readme", "--decision", "001")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        cover = project / "covers/001-home"
+        cfg = cover / "cover.toml"
+        data = cfg.read_bytes()
+        latest = project / "latest"
+        self.assertEqual(len(list(latest.glob("demo-card*"))), 4)
+        ws.logo("new", "second")  # 看板也有待更新的内容
+        token = self.preview()
+        before = self.snapshot()
+        copies = {f.name: f.read_bytes() for f in latest.iterdir()}
+        for f, replacement in ((cfg, b"[broken"), (cfg, None), (cfg, b"[cover]\n[state]\n"),
+                               (cfg, re.sub(rb"readme = .*", b"readme = false", data)),
+                               (cfg, re.sub(rb"readme = .*", b"", data)),
+                               (cfg, re.sub(rb"platforms = .*", b"platforms = []", data)),
+                               (cover / "readme.svg", None), (cover / "readme-narrow.svg", None),
+                               (cover / "readme-narrow.dark.svg", None)):
+            old = f.read_bytes()
+            try:
+                if replacement is None:
+                    f.unlink()
+                else:
+                    f.write_bytes(replacement)
+                for args in (("index", "--preview"), ("index",), ("index", "--confirm", token), ("latest", "demo")):
+                    with self.subTest(source=f.name, command=args, invalid=replacement):
+                        result = ws.logo(*args, ok=False)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(f.name, result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(before, self.snapshot())
+                        self.assertEqual(copies, {x.name: x.read_bytes() for x in latest.iterdir()})
+            finally:
+                f.write_bytes(old)
+        moved = ws.tmp / "hidden-cover"
+        cover.rename(moved)
+        try:
+            for args in (("index",), ("latest", "demo")):
+                self.assertIn("cover.toml", ws.logo(*args, ok=False).stderr)
+                self.assertEqual(before, self.snapshot())
+                self.assertEqual(copies, {x.name: x.read_bytes() for x in latest.iterdir()})
+        finally:
+            moved.rename(cover)
+        ws.logo("cover", "new", "demo", "draft", "--platforms", "readme")  # 未选定稿不要求配套深色稿
+        ws.logo("cover", "status", "demo", "002", "live")
+        ws.logo("cover", "select", "demo", "002", "--readme", "--decision", "001")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        self.assertEqual([f.name for f in latest.glob("demo-card*")], ["demo-card-latest.svg"])
+        ws.logo("cover", "select", "demo", "--readme", "--clear", "--decision", "001")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        self.assertFalse(list(latest.glob("demo-card*")))
+        self.assertNotIn("demo-card-", self.home.read_text())
+        self.assertIn("second", self.board.read_text())
+
+    def test_legacy_auto_card_has_no_cover_selection_to_clear(self):
+        ws = self.ws
+        project = ws.new_project()
+        ws.new_version()
+        ws.logo("release", "demo", "--from", "A-v001")
+        ws.logo("latest", "demo")
+        card = project / "latest/demo-card-latest.svg"
+        card.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 600">'
+                        '<!-- card: format=1 layout=center size=wide theme=light --></svg>\n')
+        ws.logo("latest", "demo")
+        self.assertFalse(card.exists())
+
     def test_private_permissions_are_preserved(self):
         self.home.unlink()
         self.board.chmod(0o640)
@@ -217,15 +348,18 @@ with patch.object(indexing, '_replace', changed):
         ws.new_version()
         ws.logo("release", "demo", "--from", "A-v001")
         ws.logo("series", "new", "group", "--architecture", "independent")
-        icon = ws.write("projects/demo/icons/001-app/icon.toml", '[icon]\ntitle="示例"\n[state]\nselected="v001"\n')
-        svg = ws.write("projects/demo/icons/001-app/v001/icon.svg", "<svg/>")
+        icon = ws.write("projects/demo/icons/001-app/icon.toml",
+                        '[icon]\ntitle="示例"\nuses=["app"]\n[state]\nselected="v001"\n')
+        svg = ws.write("projects/demo/icons/001-app/v001/icon.svg",
+                       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>')
+        notes = ws.write("projects/demo/icons/001-app/v001/notes.md", "- **依据的标志发布**: r1\n")
         ws.logo("index")
         self.assertIn("001-app", self.home.read_text())
         ws.logo("new", "another")
         token = self.preview()
         before = self.snapshot()
-        for f in (project / "project.toml", ws.projects / "_series/group/series.toml",
-                  project / "releases/r1/layouts/primary.svg", icon, svg):
+        for f in (project / "project.toml", ws.projects / "_series/group/series.toml", project / "releases/r1/release.md",
+                  project / "releases/r1/layouts/primary.svg", icon, svg, notes):
             with self.subTest(source=f.name):
                 data = f.read_bytes()
                 f.unlink()
