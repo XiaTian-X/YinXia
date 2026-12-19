@@ -10,6 +10,7 @@ import copy
 import json
 import re
 import shutil
+import struct
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -22,7 +23,6 @@ LEGACY_LAYOUTS = {"app": "app-icon", "avatar": "avatar"}  # 旧发布中的手�
 ADOPT_USES = {"app-icon": "app", "avatar": "avatar"}
 ICON_DIR_RE = re.compile(r"^\d{3}-[a-z0-9-]+$")
 VERSION_RE = re.compile(r"^v\d{3}$")
-NOTES_RELEASE_RE = re.compile(r"^- \*\*依据的标志发布\*\*: (r\d+)\s*$", re.M)
 ICON_REF_RE = re.compile(r"^icon:(\d{3}(?:-[a-z0-9-]+)?)(?:/(v\d{3}))?$")
 FOLLOW_RESULTS = {"follow": "跟进", "keep": "不跟进"}
 LAYER_IDS = ("background", "foreground")  # Android 自适应图标的背景层与前景层分组
@@ -33,8 +33,7 @@ IOS_CORNER = 0.2237  # iOS 图标圆角半径与边长之比（预览用）
 # 读取
 # ---------------------------------------------------------------------------
 def project_icons(p: "logo.Project") -> list[Path]:
-    d = p.dir / "icons"
-    return sorted(c for c in d.iterdir() if c.is_dir() and ICON_DIR_RE.match(c.name)) if d.exists() else []
+    return p.asset_groups("icon", ICON_DIR_RE)
 
 
 def icon_dir(p: "logo.Project", ref: str) -> Path:
@@ -46,10 +45,7 @@ def icon_dir(p: "logo.Project", ref: str) -> Path:
 
 
 def icon_cfg(idir: Path) -> dict:
-    cfg = logo.load_toml(idir / "icon.toml")
-    if not isinstance(cfg.get("icon"), dict) or not isinstance(cfg.get("state"), dict):
-        raise logo.LogoError(f"{logo.rel(idir / 'icon.toml')} 缺少 [icon] 或 [state]")
-    return cfg
+    return logo.asset_config(idir, "icon")
 
 
 def write_icon_cfg(idir: Path, cfg: dict) -> None:
@@ -65,7 +61,7 @@ def write_icon_cfg(idir: Path, cfg: dict) -> None:
 
 
 def versions(idir: Path) -> list[Path]:
-    return sorted(v for v in idir.iterdir() if v.is_dir() and VERSION_RE.match(v.name)) if idir.exists() else []
+    return logo.project_subdirs(idir, VERSION_RE)
 
 
 def version_dir(idir: Path, vid: str) -> Path:
@@ -76,10 +72,7 @@ def version_dir(idir: Path, vid: str) -> Path:
 
 
 def version_release(vdir: Path) -> str:
-    """版本说明里记录的“依据的标志发布”。"""
-    notes = vdir / "notes.md"
-    m = NOTES_RELEASE_RE.search(logo.read_utf8(notes)) if notes.exists() else None
-    return m.group(1) if m else ""
+    return logo.asset_version_release(vdir)
 
 
 def parse_uses(spec: str) -> list[str]:
@@ -90,17 +83,28 @@ def parse_uses(spec: str) -> list[str]:
     return [u for u in USES if u in uses]
 
 
-def selected(p: "logo.Project", use: str) -> tuple[Path, Path] | None:
-    """负责某个用途的选定图标 (图标目录, 版本目录)；没有时为 None。配置损坏的图标跳过（由 check 报告）。"""
+def selected_icons(p: "logo.Project", use: str | None = None, read=None) -> list[tuple[Path, Path]]:
+    """仅核对所需用途的图稿；读取失败或归属不明时不能擅自改用自动排版。"""
+    chosen, owners = [], {}
     for idir in project_icons(p):
-        try:
-            cfg = icon_cfg(idir)
-        except logo.LogoError:
+        cfg = logo.asset_config(idir, "icon", read, use=use)
+        uses = cfg["icon"].get("uses")
+        if not isinstance(uses, list) or not uses or any(not isinstance(u, str) or u not in USES for u in uses):
+            raise logo.LogoError(f"{logo.rel(idir / 'icon.toml')} 的用途无效")
+        if use is not None and use not in uses:
             continue
-        sel = cfg["state"].get("selected", "")
-        if use in cfg["icon"].get("uses", []) and sel and (idir / sel / "icon.svg").exists():
-            return idir, idir / sel
-    return None
+        if vdir := logo.selected_asset(idir, "icon", cfg, read):
+            for u in (use,) if use else uses:
+                if u in owners:
+                    raise logo.LogoError(f"用途 {u} 同时由 {owners[u]}、{idir.name} 选定")
+                owners[u] = idir.name
+            chosen.append((idir, vdir))
+    return chosen
+
+
+def selected(p: "logo.Project", use: str) -> tuple[Path, Path] | None:
+    chosen = selected_icons(p, use)
+    return chosen[0] if chosen else None
 
 
 def resolve_ref(p: "logo.Project", ref: str) -> tuple[str, Path]:
@@ -119,28 +123,46 @@ def resolve_ref(p: "logo.Project", ref: str) -> tuple[str, Path]:
 # ---------------------------------------------------------------------------
 # 导出用的图形来源
 # ---------------------------------------------------------------------------
+def render_square(text: str, out: Path, size: int, background: str | None = None, *, padding: str | None = None) -> Path:
+    """先按原 SVG 等比渲染，保留根节点的变换、透明度与裁切。只在 PNG 未铺满方形时居中补边。"""
+    logo.render_text(text, out, size, background)
+    with out.open("rb") as f:
+        w, h = struct.unpack_from(">II", f.read(24), 16)
+    if (w, h) != (size, size):
+        # Copy 只给新增区域上色，保留原画布上的透明像素。去掉时间戳等元数据以便重复导出。
+        logo.run(["magick", str(out), "-gravity", "center", "-background", padding or background or "none",
+                  "-compose", "Copy", "-extent", f"{size}x{size}", "-strip", f"PNG32:{out}"])
+    return out
+
+
 def source(p: "logo.Project", ldir: Path, use: str) -> tuple[str, dict]:
     """某用途在导出时使用的 SVG 与来源记录：选定的图标 → 旧发布中的手工覆盖 → 按标志自动排版。"""
     if (hit := selected(p, use)):
         idir, vdir = hit
-        return logo.read_utf8(vdir / "icon.svg"), {"icon": idir.name, "version": vdir.name,
-                                                   "release": icon_cfg(idir)["state"].get("release", "")}
+        release = logo.checked_asset_release(vdir)
+        return logo.read_utf8(vdir / "icon.svg"), {"icon": idir.name, "version": vdir.name, "release": release}
     legacy = LEGACY_LAYOUTS.get(use)
-    if legacy and (ldir / f"{legacy}.svg").exists():
-        return logo.read_utf8(ldir / f"{legacy}.svg"), {"layout": f"{ldir.parent.name}/{legacy}.svg"}
-    mark = logo.mark_layout(ldir)
+    if legacy:
+        path = ldir / f"{legacy}.svg"
+        if (data := p.optional_artwork(path)) is not None:
+            return logo.decode_utf8(data, path), {"layout": f"{ldir.parent.name}/{legacy}.svg"}
+    mark = logo.mark_layout(ldir, p.optional_artwork)
     origin = {"auto": f"{ldir.parent.name}/{mark}.svg"}
+    mode = "color" if use == "favicon" else logo.icon_mode(p)
+    text = logo.layout_mode_text(p, ldir, mark, mode, read=p.optional_artwork)
     if use == "favicon":  # 网站图标沿用透明底的彩色图形
-        return logo.layout_mode_text(p, ldir, mark, "color"), origin
+        return text, origin
     comp = logo.load_targets()["compose"]
     content = comp["app_icon_content"] if use == "app" else comp["avatar_content"]
-    return logo.compose_svg(logo.layout_mode_text(p, ldir, mark, logo.icon_mode(p)), content, logo.app_background(p)), origin
+    return logo.compose_svg(text, content, logo.app_background(p)), origin
 
 
 def small_source(p: "logo.Project", ldir: Path) -> str:
     """16/32px 网站图标用的图形：选定图标的 small.svg（简化稿），没有时与大尺寸相同。"""
-    if (hit := selected(p, "favicon")) and (hit[1] / "small.svg").exists():
-        return logo.read_utf8(hit[1] / "small.svg")
+    if hit := selected(p, "favicon"):
+        small = hit[1] / "small.svg"
+        if (data := p.optional_artwork(small)) is not None:
+            return logo.decode_utf8(data, small)
     return source(p, ldir, "favicon")[0]
 
 
@@ -205,7 +227,7 @@ def stale_delivery(p: "logo.Project") -> list[str]:
         for use in TARGET_USES[target]:
             try:
                 now = source(p, ldir, use)[1]
-            except logo.LogoError:
+            except (OSError, logo.LogoError):
                 continue
             if (recorded.get(use) != now) if isinstance(recorded, dict) else "icon" in now:
                 out.append(target)
@@ -213,14 +235,24 @@ def stale_delivery(p: "logo.Project") -> list[str]:
     return out
 
 
+def _check_version(p: "logo.Project", vdir: Path, favicon: bool, errors: list[str]) -> None:
+    palette = icon_palette(p)
+    logo.check_svg(vdir / "icon.svg", palette, errors, [])
+    small = vdir / "small.svg"
+    if favicon and (data := p.optional_artwork(small)) is not None:
+        logo.check_svg(small, palette, errors, [], data=data)
+
+
 def validate_selected(p: "logo.Project", targets: list[str]) -> None:
     """导出前检查这次要用到的选定图标（与发布版式一样，不合规范就不导出）。"""
+    validate_uses(p, [u for u in USES if any(u in TARGET_USES.get(t, ()) for t in targets)])
+
+
+def validate_uses(p: "logo.Project", uses: list[str]) -> None:
     errors: list[str] = []
-    for use in USES:
-        if any(use in TARGET_USES.get(t, ()) for t in targets) and (hit := selected(p, use)):
-            for name in ("icon.svg", "small.svg"):
-                if (hit[1] / name).exists():
-                    logo.check_svg(hit[1] / name, icon_palette(p), errors, [])
+    for use in uses:
+        if hit := selected(p, use):
+            _check_version(p, hit[1], use == "favicon", errors)
     if errors:
         raise logo.LogoError("选定的应用图标未通过检查：\n  " + "\n  ".join(dict.fromkeys(errors)))
 
@@ -251,15 +283,7 @@ def check_icons(p: "logo.Project", errors: list[str], warnings: list[str], stage
             continue
         c, st = cfg["icon"], cfg["state"]
         md = idir / "icon.md"
-        raw = logo.staged_bytes(md) if staged else (md.read_bytes() if md.exists() else None)
-        try:
-            refs = logo.DECISION_REF_RE.findall(logo.decode_utf8(raw, md)) if raw is not None else []
-        except logo.LogoError as e:
-            errors.append(str(e))
-            refs = []
-        for ref in refs:  # 选定记录引用的决策须在同一次提交里，追溯链才完整
-            if not logo.present(p.dir / "decisions" / ref, staged):
-                errors.append(f"{logo.rel(md)}: 引用的决策记录不存在 decisions/{ref}" + ("（或未暂存）" if staged else ""))
+        logo.check_selection_record(p, md, st, errors, staged)
         uses = c.get("uses", [])
         if not uses or not isinstance(uses, list) or any(u not in USES for u in uses):
             errors.append(f"{where}: 用途须为 {', '.join(USES)} 中的一个或多个，当前：{uses!r}")
@@ -332,7 +356,7 @@ def selected_warnings(p: "logo.Project", vdir: Path, uses: list[str]) -> list[st
         if fg:
             ap = logo.load_targets()["android"]
             with tempfile.TemporaryDirectory() as td:
-                png = logo.render_text(fg, Path(td) / "fg.png", ap["adaptive_size"])
+                png = render_square(fg, Path(td) / "fg.png", ap["adaptive_size"])
                 if (w := logo.android_safe_warning(png, ap)):
                     out.append(f"{logo.rel(svg)}: {w}")
     if "avatar" in uses and (w := logo.avatar_safe_warning(svg, logo.load_targets()["avatar"])):
@@ -403,7 +427,8 @@ def create_version(p: "logo.Project", idir: Path, svg: str, based_on: str) -> Pa
 def starter_svg(p: "logo.Project", ldir: Path, use: str) -> str:
     """新图标的起稿：品牌底色与标志图形分成 background / foreground 两组，方便 Android 拆层。"""
     comp = logo.load_targets()["compose"]
-    mark = logo.layout_mode_text(p, ldir, logo.mark_layout(ldir), logo.icon_mode(p))
+    name = logo.mark_layout(ldir, p.optional_artwork)
+    mark = logo.layout_mode_text(p, ldir, name, logo.icon_mode(p), read=p.optional_artwork)
     content = comp["avatar_content"] if use == "avatar" else comp["app_icon_content"]
     inner = ET.fromstring(logo.compose_svg(mark, content, None))[0]  # 已定好位置与大小的标志图形
     outer = ET.Element(f"{{{logo.SVG_NS}}}svg", {"viewBox": "0 0 1000 1000"})
@@ -491,9 +516,9 @@ def masked(png: Path, shape: str, out: Path, size: int) -> Path:
     r = size * IOS_CORNER
     draw = f"roundrectangle 0,0 {size - 1},{size - 1} {r},{r}" if shape == "rounded" else \
         f"circle {size / 2},{size / 2} {size / 2},0"
-    logo.run(["magick", "-size", f"{size}x{size}", "xc:black", "-fill", "white", "-draw", draw, str(mask)])
-    # 铺底前切回 Over：否则 CopyOpacity 会沿用到 -flatten，只剩灰底
-    logo.run(["magick", str(png), str(mask), "-alpha", "off", "-compose", "CopyOpacity", "-composite",
+    logo.run(["magick", "-size", f"{size}x{size}", "xc:none", "-fill", "white", "-draw", draw, str(mask)])
+    # 遮罩内保留原图透明度（含补边），铺底前切回 Over。
+    logo.run(["magick", str(png), "-alpha", "set", str(mask), "-compose", "DstIn", "-composite",
               "-compose", "Over", "-background", "#E8E8E8", "-flatten", str(out)])
     return out
 
@@ -503,7 +528,8 @@ def cmd_preview(a) -> None:
     idir, vdir = preview_target(p, a.target)
     uses = icon_cfg(idir)["icon"].get("uses", [])
     text = logo.read_utf8(vdir / "icon.svg")
-    small = logo.read_utf8(vdir / "small.svg") if (vdir / "small.svg").exists() else text
+    data = p.optional_artwork(vdir / "small.svg")
+    small = logo.decode_utf8(data, vdir / "small.svg") if data is not None else text
     ap = logo.load_targets()["android"]
     out = logo.CACHE / p.slug / "icons" / f"{idir.name}-{vdir.name}.png"
     cells: list[str] = []
@@ -515,22 +541,32 @@ def cmd_preview(a) -> None:
             logo.run(["magick", str(png), "-background", bg, "-gravity", "center", "-extent", box, str(c)])
             cells.extend(["-label", label, str(c)])
 
-        base = logo.render_text(text, t / "base.png", 260)
-        cell("ios", masked(base, "rounded", t / "ios.png", 260), "iOS 圆角")
-        cell("round", masked(base, "circle", t / "round.png", 260), "Android 圆形 / 头像圆形裁切")
-        cell("mono", logo.render_text(logo.recolor_text(text, p.mode_map("mono")), t / "mono.png", 260), "单色")
+        padding = logo.app_background(p) if "app" in uses else None
+        base = render_square(text, t / "base.png", 260, padding=padding)
+        ios = render_square(text, t / "opaque.png", 260, padding) if padding else base
+        cell("ios", masked(ios, "rounded", t / "ios.png", 260), "iOS 圆角")
+        # Android 启动图标按品牌色补边，头像按透明补边。两者画面相同时共用一格。
+        avatar = render_square(text, t / "avatar.png", 260) if padding and "avatar" in uses else base
+        split = avatar != base and avatar.read_bytes() != base.read_bytes()
+        label = "Android 圆形" if padding else "头像圆形裁切"
+        if padding and "avatar" in uses and not split:
+            label += " / 头像圆形裁切"
+        cell("round", masked(base, "circle", t / "round.png", 260), label)
+        if split:
+            cell("avatar", masked(avatar, "circle", t / "avatar-round.png", 260), "头像圆形裁切")
+        cell("mono", render_square(logo.recolor_text(text, p.mode_map("mono")), t / "mono.png", 260), "单色")
         for s, zoom in ((16, 12), (32, 6), (64, 3)):
-            png = logo.render_text(small if s <= 32 else text, t / f"s{s}.png", s)
+            png = render_square(small if s <= 32 else text, t / f"s{s}.png", s)
             logo.run(["magick", str(png), "-filter", "point", "-resize", f"{zoom * 100}%", str(png)])
             cell(f"s{s}", png, f"{s}px（放大 {zoom} 倍）" + ("，用 small.svg" if s <= 32 and small is not text else ""))
-        dark = logo.render_text(small, t / "dark.png", 32)
+        dark = render_square(small, t / "dark.png", 32)
         logo.run(["magick", str(dark), "-filter", "point", "-resize", "600%", str(dark)])
         cell("dark", dark, "32px 深色底", bg=logo.dark_background(p))
         if "app" in uses:
             bg, fg = layer(text, "background"), layer(text, "foreground")
             if bg and fg:
-                cell("bg", logo.render_text(bg, t / "bg.png", 260), "Android 背景层")
-                fpng = logo.render_text(text, t / "fg.png", 260)  # 前景叠在背景上看，浅色图形也看得清
+                cell("bg", render_square(bg, t / "bg.png", 260, padding=padding), "Android 背景层")
+                fpng = base  # 前景叠在背景上看，浅色图形也看得清
                 radius = 130 * ap.get("adaptive_safe_zone", 66 / 108)
                 logo.run(["magick", str(fpng), "-fill", "none", "-stroke", "#E53935", "-strokewidth", "2",
                           "-draw", f"circle 130,130 130,{130 - radius}", str(fpng)])
@@ -566,6 +602,7 @@ def cmd_compare(a) -> None:
     print(f"顺序：{', '.join(vids)}")
 
 
+@logo.project_lock()
 def cmd_select(a) -> None:
     p = logo.Project(a.slug)
     idir = icon_dir(p, a.icon)
@@ -575,15 +612,17 @@ def cmd_select(a) -> None:
     hits = sorted((p.dir / "decisions").glob(f"{a.decision}-*.md")) if re.fullmatch(r"\d{3}", a.decision) else []
     if len(hits) != 1:
         raise logo.LogoError(f"决策记录不存在：{a.decision}（先用 ./logo decision {p.slug} … 记下为什么选定这个版本，再传编号如 003）")
+    based = logo.checked_asset_release(vdir)
     cfg = icon_cfg(idir)
     uses = cfg["icon"]["uses"]
+    errors: list[str] = []
+    _check_version(p, vdir, "favicon" in uses, errors)
+    if errors:
+        raise logo.LogoError("不能选定：\n  " + "\n  ".join(dict.fromkeys(errors)))
     for other in project_icons(p):
         if other == idir:
             continue
-        try:
-            oc = icon_cfg(other)
-        except logo.LogoError:
-            continue
+        oc = icon_cfg(other)
         clash = [u for u in uses if u in oc["icon"].get("uses", [])]
         if clash and oc["state"].get("selected"):
             raise logo.LogoError(f"用途 {'、'.join(clash)} 已由 {other.name}（{oc['state']['selected']}）负责；"
@@ -591,7 +630,7 @@ def cmd_select(a) -> None:
     # 应用图标是标志的延伸，风格可以与标志和系列不同，选定不要求系列评审；需要时可用 series compare --with <项目>=icon:<编号> 对比
     st = cfg["state"]
     st["selected"] = vdir.name
-    if st.get("pending") and version_release(vdir) == st["pending"]:
+    if st.get("pending") and based == st["pending"]:
         st["pending"] = ""  # 已按新标志出版本并选定，跟进完成
     write_icon_cfg(idir, cfg)
     logo.append_text(idir / "icon.md", f"\n\n### {logo.today()} 选定 {vdir.name}\n- **决策**：decisions/{hits[0].name}\n")
@@ -601,6 +640,7 @@ def cmd_select(a) -> None:
     print("仓库首页会列出选定的图标：运行 ./logo index 后一起提交")
 
 
+@logo.project_lock()
 def cmd_follow(a) -> None:
     p = logo.Project(a.slug)
     idir = icon_dir(p, a.icon)

@@ -30,6 +30,10 @@ class StatusTest(unittest.TestCase):
         self.assertIn("brief.md 还有", items[0]["text"])
         self.assertIn("未提交", texts(items))
         self.assertIn("文档缺失内容或仍有模板占位：solo/brief.md", texts(items))
+        hint = next(t["command"] for t in items if t["kind"] == "未提交")
+        self.assertIn("./logo index --preview", hint)
+        self.assertIn("git -C projects --no-optional-locks status --short", hint)
+        self.assertNotIn("add -A", hint)
         self.assertNotIn("还没有设计方向", texts(items))  # 访谈没做完不提示开始设计
         fill_doc(ws.projects / "solo" / "brief.md")
         ws.logo("index")
@@ -43,6 +47,54 @@ class StatusTest(unittest.TestCase):
         out = ws.logo("status").stdout
         self.assertIn("请把待办讲给用户，问从哪一项开始", out)
         self.assertIn("项目仓库没有配置远程仓库", out)  # 全局：备份
+        self.assertIn("未经授权不添加远程或推送", out)
+
+    def test_backup_without_upstream_does_not_suggest_a_push(self):
+        self.ws.git("projects", "remote", "add", "origin", "https://example.org/studio.git")
+        data = json.loads(self.ws.logo("status", "--json").stdout)
+        item = next(t for t in data["global"] if "项目仓库当前分支没有设置上游" in t["text"])
+        self.assertIn("未经授权", item["command"])
+        self.assertNotIn("push", item["text"] + item["command"])
+
+    def test_named_repo_review_keeps_other_staged_changes(self):
+        ws = self.ws
+        ws.logo("repo", "new", "studio", "--kind", "workspace")
+        for slug in ("solo", "other"):
+            ws.logo("--repo", "studio", "new", slug)
+        ws.git("system", "-C", "repositories/studio", "add", "--", "other/brief.md")
+        index = ws.root / "repositories/studio/.git/index"
+        before = index.read_bytes()
+        data = json.loads(ws.logo("--repo", "studio", "status", "solo", "--json").stdout)
+        self.assertEqual(index.read_bytes(), before)
+        item = next(t for t in data["projects"][0]["todo"] if t["kind"] == "未提交")
+        self.assertEqual(set(item), {"kind", "text", "command"})
+        hint = item["command"]
+        self.assertLess(hint.index("./logo --repo studio index --preview"), hint.index("./logo --repo studio check"))
+        self.assertIn("git -C repositories/studio --no-optional-locks status --short", hint)
+        self.assertIn("分别审查工作区、未跟踪文件和暂存区", hint)
+        self.assertIn("获准后提交", hint)
+        for unsafe in ("add -A", " commit ", " push ", "git -C projects"):
+            self.assertNotIn(unsafe, hint)
+
+    def test_git_failure_reports_unknown_changes_without_hiding_project(self):
+        self.ws.logo("new", "solo")
+        raw = self.ws.py("""
+import subprocess
+original = logo.git
+def git(*args, **kwargs):
+    if "status" in args:
+        assert args[:2] == ("--no-optional-locks", "status")
+        return subprocess.CompletedProcess(args, 1, b"", b"internal diagnostics")
+    return original(*args, **kwargs)
+logo.git = git
+logo.main(["status", "solo", "--json"])
+""")
+        project = json.loads(raw)["projects"][0]
+        self.assertEqual(project["stage"], "briefing")
+        item = next(t for t in project["todo"] if t["kind"] == "未提交")
+        self.assertIn("改动范围待确认", item["text"])
+        self.assertNotIn("internal diagnostics", raw)
+        self.assertNotIn("index", item["command"])
 
     def test_broken_project_does_not_hide_others(self):
         ws = self.ws

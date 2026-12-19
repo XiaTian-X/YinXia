@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import logo
@@ -21,8 +23,8 @@ INHERITING = ("unified", "endorsed")  # 子品牌继承母品牌色板、需要�
 def all_series() -> dict[str, dict]:
     """全部系列 {系列名: series.toml 内容}；读取失败的跳过（由 check_series 报告）。"""
     out = {}
-    for d in sorted(SERIES_DIR.iterdir()) if SERIES_DIR.exists() else []:
-        if d.is_dir() and (d / "series.toml").exists():
+    for d in logo.project_subdirs(SERIES_DIR):
+        if logo.present(d / "series.toml", logo.STAGED_CHECK):
             try:
                 out[d.name] = logo.load_toml(d / "series.toml").get("series", {})
             except logo.LogoError:
@@ -253,6 +255,8 @@ def compare_set(sid: str, with_: list[str] | None) -> list[tuple["logo.Project",
 def rules_lines(sid: str) -> list[str]:
     """series.md 的各行；文件缺失时为空（缺失由 check_series 报错，这里不中断检查与命令）。"""
     md = SERIES_DIR / sid / "series.md"
+    if logo.STAGED_CHECK:
+        return logo.decode_utf8(logo.staged_bytes(md) or b"", md).splitlines()
     return logo.read_utf8(md).splitlines() if md.exists() else []
 
 
@@ -441,30 +445,155 @@ def pending_update(p: "logo.Project") -> tuple[str, "logo.Project", str, str] | 
     return (m["id"], master, based, latest) if latest and based != latest else None
 
 
-def palette_users(p: "logo.Project") -> set[str]:
-    """子品牌受色板约束的 SVG（各版本与发布版式）中用到的颜色。"""
-    files = [v / "logo.svg" for d in p.directions() for v in p.versions_in(d)]
-    files += [f for rd in p.releases() for f in (rd / "layouts").glob("*.svg")]
-    return {c.upper() for f in files if f.exists() for c in logo.HEX_IN_TEXT_RE.findall(logo.read_utf8(f))}
+def palette_users(p: "logo.Project") -> dict[str, set[tuple[str, ...]]]:
+    """原稿颜色 → 各用途额外允许的映射模式。空元组表示该处必须直接使用色板色。"""
+    import covers
+
+    used: dict[str, set[tuple[str, ...]]] = {}
+    modes = tuple(p.cfg.get("color_modes", {}).get("modes", []))
+
+    def collect(svg: Path, allowed=(), *, black_white=False, cover=False, motion=False) -> None:
+        if not svg.exists():
+            return
+        try:
+            root = ET.parse(svg).getroot()
+        except ET.ParseError as e:
+            raise logo.LogoError(f"{logo.rel(svg)} 无法解析用色，未写入配置和系列记录：{e}") from e
+
+        def walk(el: ET.Element, mask=False) -> None:
+            if cover and el.get("id") == "guides":
+                return
+            tag = el.tag.split("}")[-1]
+            mask = mask or (motion and tag == "mask")
+            values = [v for k, v in el.attrib.items() if k.split("}")[-1] in logo.COLOR_ATTRS]
+            values += [v for _, v in logo.STYLE_COLOR_RE.findall(el.get("style", ""))]
+            if tag == "style":
+                values += [v for _, v in logo.STYLE_COLOR_RE.findall(el.text or "")]
+            for value in values:
+                color = value.strip().upper()
+                if (black_white or mask) and color in ("#000000", "#FFFFFF"):
+                    continue
+                if logo.HEX6_RE.fullmatch(color):
+                    used.setdefault(color, set()).add(allowed)
+            for child in el:
+                walk(child, mask)
+
+        walk(root)
+
+    for d in p.directions():
+        for v in p.versions_in(d):
+            collect(v / "logo.svg")
+    for rd in p.releases():
+        for svg in (rd / "layouts").glob("*.svg"):
+            m = re.fullmatch(r"(.+)\.([a-z]+)", svg.stem)
+            if m and m[2] != "color":
+                collect(svg, (m[2],), black_white=True)
+            else:
+                collect(svg)
+    for kind in ("icons", "motions", "taglines"):
+        for svg in (p.dir / kind).glob("*/v[0-9][0-9][0-9]/*.svg"):  # 含 small.svg、tagline.dark.svg
+            collect(svg, modes if kind == "icons" else (), black_white=kind == "icons", motion=kind == "motions")
+    if cdirs := covers.project_covers(p):
+        ratios = covers.readme_ratios()
+        for cdir in cdirs:
+            for svg in cdir.glob("*.svg"):
+                if covers.design_ratio(svg)[0] in ratios:
+                    collect(svg, modes, cover=True)
+    return used
 
 
 def toml_set(text: str, table: str, key: str, literal: str) -> str:
     """在 TOML 文本的 [table] 中设置 key（已有则替换该行，否则加到表末尾；表不存在则新建），保留其余内容与注释。"""
-    m = re.search(rf"^\[{re.escape(table)}\]\s*$", text, re.M)
+    m = re.search(rf"^[ \t]*\[[ \t]*{re.escape(table)}[ \t]*\][ \t]*(?:#.*)?$", text, re.M)
     line = f"{key} = {literal}"
     if not m:
         return text.rstrip("\n") + f"\n\n[{table}]\n{line}\n"
     start = m.end()
-    nxt = re.search(r"^\[", text[start:], re.M)
+    nxt = re.search(r"^[ \t]*\[", text[start:], re.M)
     end = start + nxt.start() if nxt else len(text)
     section = text[start:end]
-    pat = re.compile(rf"^{re.escape(key)}\s*=.*$", re.M)
+    pat = re.compile(rf"^[ \t]*{re.escape(key)}[ \t]*=.*$", re.M)
     if pat.search(section):
         section = pat.sub(lambda _: line, section, count=1)
     else:
         body = section.rstrip("\n")
         section = body + "\n" + line + "\n" + ("\n" if nxt else "")
     return text[:start] + section + text[end:]
+
+
+def sync_palette(p: "logo.Project", text: str, keys: list[str], changed: dict, based: str) -> tuple[str, dict]:
+    """母品牌选中的颜色已全部写到内存，按最终色名和实际生效的映射保护旧稿。"""
+    def conflict(reason: str) -> logo.LogoError:
+        return logo.LogoError(f"同步后的 {logo.rel(p.toml_path)} {reason}，未写入配置和系列记录")
+
+    def parse(candidate: str) -> dict:
+        try:
+            return tomllib.loads(candidate)
+        except tomllib.TOMLDecodeError as e:
+            raise conflict(f"格式无效（{e}）") from e
+
+    cfg = parse(text)
+    if not keys:
+        return text, {}
+    modes = set(cfg.get("color_modes", {}).get("modes", [])) | {"color"}
+    original = p.cfg
+    before = {mode: logo.palette_mode_map(original, mode) for mode in modes}
+    after = {mode: logo.palette_mode_map(cfg, mode) for mode in modes}
+    palette = {k: v.upper() for k, v in cfg["palette"].items()}
+    selected = {palette[name] for name in keys}
+    for k, color in palette.items():
+        if color in selected:
+            # 同一 HEX 最终只能有一种映射，不能让后出现的名称静默覆盖前面的配色。
+            single = {**cfg, "palette": {k: color}}
+            if any(logo.palette_mode_map(single, mode)[color] != after[mode][color] for mode in modes):
+                raise conflict(f"{k} 与其他色名共用 {color}，配色映射冲突")
+
+    if not any(k in changed for k in keys):
+        return text, {}
+    used = palette_users(p)
+
+    def missing(maps):
+        return {(color, allowed) for color, groups in used.items() for allowed in groups
+                if color not in maps["color"] and not any(color in maps.get(mode, {}).values() for mode in allowed)}
+
+    # 仅保护本次跟进前合法的用色。手工版式只能借用相应模式，图标和展示卡可借用全部模式。
+    previous = missing(before)
+    lost = missing(after) - previous
+    retained = set(after["color"])
+    occupied = set(palette)
+    for table in cfg.get("color_modes", {}).values():
+        if isinstance(table, dict):
+            occupied.update(table)
+    preserved = {}
+    for k in keys:
+        if k not in changed:
+            continue
+        old = changed[k][0]
+        if old in retained:
+            continue
+        if old not in used and not any(before.get(mode, {}).get(old) == color
+                                       for color, allowed in lost for mode in allowed):
+            continue
+        legacy, n = f"{k}_{based}", 2
+        while legacy in occupied:
+            legacy, n = f"{k}_{based}_{n}", n + 1
+        occupied.add(legacy)
+        retained.add(old)
+        preserved[k] = legacy
+        text = toml_set(text, "palette", legacy, toml_value(old))
+        for mode, table in original.get("color_modes", {}).items():
+            if isinstance(table, dict) and k in table:
+                value = before.get(mode, {}).get(old, table[k])
+                text = toml_set(text, f"color_modes.{mode}", legacy, toml_value(value))
+    final = parse(text)
+    effective = {mode: logo.palette_mode_map(final, mode) for mode in modes}
+    for color in sorted(used.keys() & before["color"].keys()):
+        if any(before[mode][color] != effective[mode].get(color) for mode in modes):
+            raise conflict(f"无法保留已有设计使用的 {color} 的原配色映射")
+    lost = missing(effective) - previous
+    if lost:
+        raise conflict("无法保留已有设计的用色 " + "、".join(sorted({color for color, _ in lost})))
+    return text, preserved
 
 
 def cmd_sync(a) -> None:
@@ -491,43 +620,51 @@ def cmd_sync(a) -> None:
     elif a.palette == "none":
         keys = []
     else:
-        keys = [k.strip() for k in a.palette.split(",") if k.strip()]
+        keys = list(dict.fromkeys(k.strip() for k in a.palette.split(",") if k.strip()))
         bad = [k for k in keys if k not in offered]
         if bad:
             raise logo.LogoError(f"不是母品牌有变化的颜色：{', '.join(bad)}（可选：{', '.join(offered) or '无'}）")
-    text = logo.read_utf8(p.toml_path)
-    cfg_modes = p.cfg.get("color_modes", {})
+    md = SERIES_DIR / m["id"] / "series.md"
+    if not md.is_file():
+        raise logo.LogoError(f"缺少系列规则 {rules_path(m['id'])}，无法记录跟进，未写入配置")
+    history = md.read_bytes()
+    logo.decode_utf8(history, md)
+    original = p.toml_path.read_bytes()
+    text = logo.decode_utf8(original, p.toml_path).replace("\r\n", "\n").replace("\r", "\n")
     master_modes = master.cfg.get("color_modes", {})
-    used, palette = palette_users(p), p.palette
+    copied = set()
     based = m.get("master_release") or "旧版"
-    report = []
     for k in keys:
-        new = offered[k]
-        if k in changed and changed[k][0] in used:  # 旧值仍被冻结的设计使用：换个名字保留下来
-            old, legacy, n = changed[k][0], f"{k}_{based}", 2
-            while legacy in palette and palette[legacy] != old:
-                legacy, n = f"{k}_{based}_{n}", n + 1
-            text = toml_set(text, "palette", legacy, toml_value(old))
-            for mode, table in cfg_modes.items():
-                if isinstance(table, dict) and k in table:
-                    text = toml_set(text, f"color_modes.{mode}", legacy, toml_value(table[k]))
-            report.append(f"{k} {old}→{new}（旧值仍被已有设计使用，保留为 {legacy}）")
-        else:
-            report.append(f"{k} {changed[k][0]}→{new}" if k in changed else f"新增 {k} {new}")
-        text = toml_set(text, "palette", k, toml_value(new))
+        text = toml_set(text, "palette", k, toml_value(offered[k]))
         for mode, table in master_modes.items():
             if isinstance(table, dict) and k in table:
                 text = toml_set(text, f"color_modes.{mode}", k, toml_value(table[k]))
+                copied.add((mode, k))
     text = toml_set(text, "series", "master_release",
                     toml_value(latest) + "  # 继承母品牌色板与起稿所依据的发布")
-    p.toml_path.write_text(text, encoding="utf-8")
+    text, preserved = sync_palette(p, text, keys, changed, based)
+    report = []
+    for k in keys:
+        item = f"{k} {changed[k][0]}→{offered[k]}" if k in changed else f"新增 {k} {offered[k]}"
+        if k in preserved:
+            item += f"（旧值仍被已有设计使用，保留为 {preserved[k]}）"
+        report.append(item)
+    # 母品牌可能在提交前再次改色。将本次写入的显式映射与色值记在同一行，不约束子品牌自有映射。
+    names = [*keys, *preserved.values()]
+    mappings = [f"{mode}.{name} {str(table[name]).upper()}"
+                for mode, table in tomllib.loads(text).get("color_modes", {}).items() if isinstance(table, dict)
+                for name in names if name in table and ((mode, name) in copied or name in preserved.values())]
+    summary = "、".join(report) or "不改"
+    if mappings:
+        summary += "；配色映射：" + "、".join(mappings)
     skipped = [k for k in offered if k not in keys]
-    md = SERIES_DIR / m["id"] / "series.md"
-    if md.exists():
-        logo.append_text(md, (
-            f"\n\n### {logo.today()} 改版跟进：{p.slug} {based} → {master.slug} {latest}\n"
-            f"- **色板**：{'、'.join(report) or '不改'}" + (f"；未跟随：{'、'.join(skipped)}" if skipped else "") + "\n"
-            f"- **用户意见**：{note}\n"))
+    if skipped:
+        summary += "；未跟随：" + "、".join(skipped)
+    sync_values(summary)  # 写入前确认生成的记录可以完整读取
+    record = (f"\n\n### {logo.today()} 改版跟进：{p.slug} {based} → {master.slug} {latest}\n"
+              f"- **色板**：{summary}\n"
+              f"- **用户意见**：{note}\n")
+    logo.replace_documents({p.toml_path: (original, text.encode()), md: (history, history + record.encode())})
     print(f"{p.slug} 已跟进母品牌 {master.slug} {latest}：" + ("；".join(report) or "色板不改"))
     if skipped:
         print(f"未跟随：{'、'.join(skipped)}")
@@ -537,13 +674,109 @@ def cmd_sync(a) -> None:
 # ---------------------------------------------------------------------------
 # 检查与看板
 # ---------------------------------------------------------------------------
+def sync_values(summary: str) -> dict[str, str]:
+    """读取一次跟进明确写入的色名与“模式.色名”。兼容未记录配色映射的旧格式。"""
+    colors, sep, mappings = summary.partition("；未跟随：")[0].partition("；配色映射：")
+    if colors == "不改" and not sep:
+        return {}
+    values = {}
+
+    def add(key: str, color: str) -> None:
+        if key in values:
+            raise logo.LogoError(f"跟进记录中重复的色名或配色映射 {key}")
+        values[key] = color.upper()
+
+    for item in colors.split("、"):
+        added = re.fullmatch(r"新增 ([\w-]+) (#[0-9A-Fa-f]{6})", item)
+        changed = re.fullmatch(r"([\w-]+) (#[0-9A-Fa-f]{6})→(#[0-9A-Fa-f]{6})"
+                               r"(?:（旧值仍被已有设计使用，保留为 ([\w-]+)）)?", item)
+        if added:
+            name, color = added.groups()
+        elif changed:
+            name, old, color, legacy = changed.groups()
+            if legacy:
+                add(legacy, old)
+        else:
+            raise logo.LogoError(f"无法识别跟进的色板记录 {item!r}")
+        add(name, color)
+    if sep:
+        for item in mappings.split("、"):
+            match = re.fullmatch(r"([\w-]+)\.([\w-]+) (#[0-9A-Fa-f]{6})", item)
+            if not match or match[2] not in values:
+                raise logo.LogoError(f"无法识别跟进的配色映射 {item!r}")
+            add(f"{match[1]}.{match[2]}", match[3])
+    return values
+
+
+def check_sync_records(sid: str, master: str | None, children: dict[str, str], errors: list[str]) -> None:
+    """只核对此次追加的跟进。首次加入系列可以直接登记依据，随后按各子品牌分别追溯。"""
+    staged = logo.STAGED_CHECK
+    md = SERIES_DIR / sid / "series.md"
+    data = logo.staged_bytes(md) if staged else md.read_bytes() if md.is_file() else None
+    prior = logo.head_bytes(md) or b""
+    if data is None or not data.startswith(prior):
+        return  # 缺文件、改写历史另有检查
+    based = {}
+    for slug in children:
+        raw = logo.head_bytes(logo.PROJECTS / slug / "project.toml")
+        try:
+            old = tomllib.loads((raw or b"").decode()).get("series")
+        except (UnicodeError, tomllib.TOMLDecodeError):
+            continue  # 允许修复旧配置
+        if isinstance(old, dict) and old.get("id") == sid and old.get("role") == "sub" and old.get("master_release"):
+            based[slug] = old["master_release"]
+
+    lines = logo.decode_utf8(data[len(prior):], md).splitlines()
+    where = logo.rel(md)
+    # 同一次提交可多次跟进，各子品牌的每个色名和映射分别以最后一次写入为准。
+    expected: dict[str, dict[str, str]] = {}
+    for i, line in enumerate(lines):
+        if not re.match(r"### \d{4}-\d\d-\d\d 改版跟进", line):
+            continue
+        if not master or not children:
+            errors.append(f"{where}: 跟进记录缺少对应的母品牌或子品牌，请一起提交成员的 project.toml：{line}")
+            continue
+        match = re.fullmatch(r"### \d{4}-\d\d-\d\d 改版跟进：(\S+) (r\d+|旧版) → (\S+) (r\d+)", line)
+        if not match or match[1] not in children or match[3] != master:
+            errors.append(f"{where}: 跟进记录须写明本系列的子品牌、母品牌 {master} 与前后发布：{line}")
+            continue
+        slug, source, _, target = match.groups()
+        if slug in based and source != based[slug]:
+            errors.append(f"{where}: {slug} 的跟进记录从 {source} 开始，与此前依据 {based[slug]} 不一致")
+        for rid in (source, target):
+            if rid != "旧版" and not logo.present(logo.PROJECTS / master / "releases" / rid / "release.md", staged):
+                errors.append(f"{where}: {slug} 跟进的母品牌 {master} 发布 {rid} 不存在或未暂存")
+        if (i + 2 >= len(lines) or not (palette := re.fullmatch(r"- \*\*色板\*\*[:：]\s*(\S.*)", lines[i + 1]))
+                or not re.fullmatch(r"- \*\*用户意见\*\*[:：]\s*\S.*", lines[i + 2])):
+            errors.append(f"{where}: {slug} 跟进 {target} 须记录色板和用户意见")
+        else:
+            try:
+                expected.setdefault(slug, {}).update(sync_values(palette[1].strip()))
+            except logo.LogoError as e:
+                errors.append(f"{where}: {slug} 跟进 {target}，{e}")
+        based[slug] = target
+    for slug, rid in based.items():
+        if rid != children[slug]:
+            errors.append(f"{where}: {slug}/project.toml 依据 {master} {children[slug]}，与跟进记录的 {rid} 不一致；"
+                          "请将 series sync 追加的用户意见与项目配置一起提交")
+    for slug, values in expected.items():
+        cfg = logo.Project(slug).cfg
+        missing = []
+        for key, color in values.items():
+            mode, _, name = key.rpartition(".")
+            table = cfg.get("color_modes", {}).get(mode) if mode else cfg.get("palette")
+            if not isinstance(table, dict) or str(table.get(name)).upper() != color:
+                missing.append(f"{key} {color}")
+        if missing:
+            errors.append(f"{where}: {slug}/project.toml 与跟进记录的色板或配色映射不一致（{'、'.join(missing)}）；"
+                          "请将 series sync 更新的项目配置和跟进记录一起提交")
+
+
 def check_series(errors: list[str], warnings: list[str]) -> None:
     """系列记录与成员关系：系列须有效、角色合法、一个系列最多一个母品牌、继承型子品牌须有母品牌及其发布。"""
     valid: dict[str, dict] = {}
     staged = logo.STAGED_CHECK  # 提交检查以暂存区为准：未暂存的系列不在提交中，引用它的成员会被报出
-    for d in sorted(SERIES_DIR.iterdir()) if SERIES_DIR.exists() else []:
-        if not d.is_dir() or (staged and not logo.staged_dir(d)):
-            continue
+    for d in logo.project_subdirs(SERIES_DIR):
         where = logo.rel(d)
         if not logo.SLUG_RE.fullmatch(d.name):
             errors.append(f"{where}: 系列名只能使用小写英文、数字和短横线")
@@ -566,6 +799,7 @@ def check_series(errors: list[str], warnings: list[str]) -> None:
                 errors.append(f"{where}/series.toml: {problem}（重新 ./logo series skeleton 登记）")
         valid[d.name] = s
     masters: dict[str, list[str]] = {}
+    children: dict[str, dict[str, str]] = {}
     for p in logo.all_projects():
         m = membership(p)
         if not m:
@@ -595,6 +829,7 @@ def check_series(errors: list[str], warnings: list[str]) -> None:
             errors.append(f"{r}: 子品牌所属的{ARCHITECTURES[valid[m['id']]['architecture']]}系列 {m['id']} 没有母品牌")
             continue
         rid = m.get("master_release")
+        children.setdefault(m["id"], {})[p.slug] = rid
         try:
             logo.Project(slugs[0]).release_dir(rid or "")
         except logo.LogoError:
@@ -612,6 +847,10 @@ def check_series(errors: list[str], warnings: list[str]) -> None:
             warnings.append(f"{logo.rel(p.dir)}: 母品牌 {master.slug} 已发布 {latest}（子品牌依据 {based}），"
                             f"{diff_text(*palette_diff(p, master))}；请向用户确认是否跟进：./logo series sync {p.slug} "
                             "--palette all|none|色名,… --note \"用户的决定\"")
+    # 首个成员的配置也可能漏交，不能靠本次提交中已经存在子品牌才发现跟进记录。
+    for sid, info in valid.items():
+        if info.get("architecture") in INHERITING:
+            check_sync_records(sid, next(iter(masters.get(sid, [])), None), children.get(sid, {}), errors)
 
 
 def index_groups() -> list[tuple[str, list[tuple["logo.Project", str, str]]]]:

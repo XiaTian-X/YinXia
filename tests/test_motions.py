@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -47,6 +48,24 @@ class SmilSubsetTest(unittest.TestCase):
         late = FADE.replace('dur="1s"', 'dur="1s" begin="0.5s"')
         self.assertIsNone(frame(late, 0.2)[0].get("opacity"))  # 还没开始
         self.assertEqual(motions.timeline(motions.parse_animations(motions.parse_svg(late))[0]), (1.5, False))
+
+    @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+    def test_gif_holds_exact_end_only_for_one_shot(self):
+        # 25 fps，最后 1% 时间才显示标志。0.81 秒若只采到 0.80 秒，整张 GIF 会是白底。
+        late = FADE.replace('values="0;1"', 'values="0;0;1" keyTimes="0;0.99;1"')
+        cfg = dict(motions.motion_config(), fps=25, gif_size=64, gif_background="#FFFFFF", hold=1.5)
+        with tempfile.TemporaryDirectory() as td:
+            gif = Path(td) / "intro.gif"
+            for duration in (0.79, 0.80, 0.81):
+                with self.subTest(duration):
+                    text = late.replace('dur="1s"', f'dur="{duration}s"')
+                    self.assertEqual(motions.build_gif(text, gif, cfg), (duration, False, 21))
+                    # 优化后的帧可能是局部图像，先还原完整画布再核对最后停留的颜色和时长。
+                    frames = subprocess.run(["magick", str(gif), "-coalesce", "-format", "%T %[hex:p{32,32}]\n", "info:"],
+                                            capture_output=True, text=True, check=True).stdout.splitlines()
+                    self.assertTrue(frames[-1].upper().startswith("154 " + PRIMARY[1:]), frames[-1])
+            loop = FADE.replace('dur="1s"', 'dur="0.81s" repeatCount="indefinite"')
+            self.assertEqual(motions.build_gif(loop, gif, cfg), (0.81, True, 20))
 
     def test_easing_discrete_transform_and_morph(self):
         spline = FADE.replace('dur="1s"', 'dur="1s" calcMode="spline" keySplines="0.42 0 1 1"')

@@ -7,7 +7,7 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
 
 > 所有 `./logo` 命令都在仓库根目录执行。首次使用前核对 [安装条件和写入范围](../../../README.md#安装)，再运行 `./logo setup`。重跑前保留自定义钩子与忽略规则。
 > 先用 `./logo repo list` 确认目标设计仓库。`default` 在 `projects/`，其他仓库独立保存于 `repositories/<名称>/` 或登记路径；下文以 default 为例。操作其他仓库时统一使用 `./logo --repo <名称> …`，路径与 Git 提交位置替换为该仓库目录。`single` 每库一个独立品牌，系列须放在支持多品牌的 `workspace` 中。
-> 设计工作一律提交到对应的**设计仓库**；根目录的系统仓库只在修改系统本身时提交。
+> 设计工作只在对应的**设计仓库**内保存。按[设计仓提交检查](../../../README.md#核对设计仓库的提交)限定路径并复核暂存内容，提交、推送须分别获准。
 > 任何中间产物（描摹、调试图、脚本）都放 `.cache/<slug>/`，不要放到根目录或项目目录。缓存内不允许符号链接；临时 Python 虚拟环境例外，放 `.cache/<名称>/` 或 `.cache/<slug>/<名称>/`（名称不与项目、系统缓存目录相同）。
 > 设计仓库的 `repository.toml` 有 `[readme]` 时，`./logo index` 还会生成首页 `README.md`（品牌导航、品牌标志优先引用 latest/、每个品牌一张信息表（含标语、取用、应用图标与动态标志）、系列表、所用字体、使用声明；每个品牌标题前有固定锚点 `#brand-<slug>`）。头图默认是静态主版，`[readme.hero]` 可按项目短名改用选定的动态标志（`"motion:<编号>"`），生效的标语图（选定的独立标语图，否则发布的 `tagline.svg`）显示在头图下方、`slogan.svg` 列在信息表中。品牌有封面设为首页头图（展示卡，宣传资料）时，由它取代头图和标语图（见 4.8 节）。
 > 可按项目短名在 `[readme.usage]` 填单行纯文本用途，在 `[readme.links]` 用数组按展示顺序列出主仓库、模板仓库或社交主页，每项填写单行 `label` 和完整的公开 HTTP/HTTPS 地址 `url`。
@@ -91,8 +91,8 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
 7. 用户反馈：以“日期 + 原话/要点”的形式**追加**到该版本 `notes.md` 的“评审与反馈”段。
 8. 选定方向时：`./logo decision <slug> select-direction-<x> --title "选定方向 X"`，写明取舍理由；
    然后 `./logo state <slug> selected_version=<字母>-vNNN`（方向会自动对齐）。
-9. `./logo index && ./logo check`
-10. 提交：`git -C projects add -A && git -C projects commit -m "[<slug>] <字母>-vNNN: <说明>"`。提交后该版本冻结。
+9. 按开头说明先预览，再更新看板和已启用的首页，运行同仓 `check`。
+10. 核对本次版本、项目记录与生成文件，保留其他改动。获准后按上方提交检查保存，提交说明可用 `[<slug>] <字母>-vNNN: <说明>`。提交后该版本冻结。
 
 ## 3.5 系列评审（系列项目）
 子品牌（统一型 / 背书型）定稿前必须与用户做系列评审，否则 `./logo release` 拒绝：
@@ -132,7 +132,7 @@ description: 印夏 YìnXià 的核心操作流，包括需求访谈、独立/�
 5. 预览：`./logo preview <slug> rN`（全部版式 + 自动排版的 App 图标与头像）或 `./logo preview <slug> rN/icon`。
 6. 需要给外部（README、其他项目）固定地址时，先核对引用和迁移安排，刷新会删除已不再生成的固定副本。`./logo latest <slug>` 把当前发布的各标志版式（彩色/单色/反白）写入 `<slug>/latest/<slug>-<版式>[-<配色>]-latest.svg`，并打印“标志 + 标语”的引用片段，**发给用户**供其他项目的 README 使用。
    latest/ 一旦存在，之后每次发布都须重新运行并与发布同一次提交（check 与钩子核对它与当前发布逐字节一致）；不得手改。
-7. 按开头说明预览后运行 `./logo index && ./logo check`。确认工作区与暂存区差异，按路径暂存本次发布、相应看板及已启用的首页等变动，获准后再在目标设计仓库提交。
+7. 按开头说明预览、更新并检查。核对本次发布、声明、固定副本及对应生成文件，获准后在目标设计仓库提交。
 8. 按需生成交付物（不提交）：
    - `./logo export <slug>`：生成项目 `[export] targets` 声明的目标（svg、favicon、ios、android、avatar、motion）；
    - `./logo export <slug> ios avatar`：只生成点名的目标；`--list` 查看可用与已声明的目标；
@@ -156,8 +156,8 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
 4. 选定：先 `./logo decision <slug> …` 记下为什么选这个版本，再 `./logo icon select <slug> 001 v002 --decision <编号>`。
    每个用途（app / favicon / avatar）同时只能由一个图标负责。图标是标志的延伸，风格可以与标志和系列不同，
    选定不要求系列评审；用户想和系列放在一起看时，可用 `./logo series compare <系列> --with <子品牌>=icon:001 [--with <母品牌>=icon:001]`。
-5. 选定后：有 `latest/` 的项目运行 `./logo latest <slug>`（图标固定地址 `<slug>-icon-<编号-名称>-latest.svg`），`./logo index` 更新首页，一起提交；
-   设计仓库首页的使用声明逐项列出授权图样时，check 会提醒新图标还没写进声明：问用户（许可人）是否纳入，确认后再补写；
+5. 选定后，有 `latest/` 的项目运行 `./logo latest <slug>`（图标固定地址 `<slug>-icon-<编号-名称>-latest.svg`）。按开头说明预览、更新并检查。
+   若使用声明逐项列出授权图样，check 会提醒尚未列入的新图标。询问许可人是否纳入，获准变更声明后更新配置并重新预览、生成、检查。获准提交时一并核对图标、固定副本和生成文件。
    `./logo export <slug> ios android favicon avatar` 改用选定的图标，manifest 记录每个用途来自哪个图标版本。
 6. 标志出新发布后：`check` / `status` 会持续提醒，问用户后 `./logo icon follow <slug> 001 --result follow|keep --note "…"`；
    选择跟进时按新标志出新版本并选定，跟进才算完成。

@@ -126,6 +126,12 @@ class SloganRulesTest(unittest.TestCase):
         self.assertIn("大小写", w)
         self.assertEqual(logo.slogan_problems(slogan, svg.format("Yuán yú yī Xià"), "x"), [])  # 只提醒，不算对不上
 
+    def test_numeric_slogan_and_tone_numbers(self):
+        self.assertTrue(taglines.same_slogan({"拼音": "yìn Xià"}, {"拼音": "yin4 Xia4"}))
+        self.assertFalse(taglines.same_slogan({"拼音": "yìn Xià"}, {"拼音": "yin4 xia4"}))
+        for field, text in (("中文", "每天 24 小时"), ("英文", "Open 24 hours")):
+            self.assertFalse(taglines.same_slogan({field: text}, {field: text.replace("24", "12")}))
+
     def test_template_example_is_lowercase(self):
         text = logo.template_text("release.md")
         self.assertIn("“bù zhǐ wéi zhèng  xí yǐ chéng cháng”", text)
@@ -178,6 +184,254 @@ class SloganRulesTest(unittest.TestCase):
         self.assertAlmostEqual(wide[0][1] + 0.54 * -80, 0)  # 首行上缘对齐给定的 top
         gap = (200 - 35) - (90 + 59)  # 标语图里英文上缘到注音组下缘
         self.assertAlmostEqual((wide[1][1] - 0.54 * 35) - (wide[0][1] + 0.54 * 59), gap * 0.54)
+
+
+@unittest.skipUnless(HAS_RENDER and any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 resvg、magick 与 Inter")
+class TaglineLifecycleTest(unittest.TestCase):
+    """从带英文标语和已选独立标语图的 r1 出发，检查发布切换与部分暂存。"""
+
+    def setUp(self):
+        ws = self.ws = Workspace(with_fonts=True)
+        self.addCleanup(ws.cleanup)
+        self.p = ws.new_project()
+        ws.new_version()
+        self.assertEqual(ws.commit("projects", "[demo] A-v001").returncode, 0)
+        ws.logo("decision", "demo", "final", "--title", "定稿和标语图")
+        fill_doc(self.p / "decisions" / "001-final.md")
+        meta = ws.projects / "repository.toml"
+        old = meta.read_text(encoding="utf-8") if meta.exists() else '[repository]\nkind = "workspace"\n'
+        meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\n', encoding="utf-8")
+        self.release("r1", "A-v001", "Open 24 hours")
+        ws.logo("tagline", "new", "demo", "hours")
+        ws.logo("tagline", "version", "demo", "001", "--font", "inter")
+        self.t = self.p / "taglines" / "001-hours"
+        fill_doc(self.t / "tagline.md")
+        fill_doc(self.t / "v001" / "notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "001")
+        self.commit("r1")
+
+    def release(self, rid, source, english):
+        self.ws.logo("release", "demo", "--from", source)
+        release = self.p / "releases" / rid
+        md = release / "release.md"
+        text = md.read_text(encoding="utf-8")
+        for key in (*logo.SLOGAN_FIELDS, *logo.SUBSLOGAN_FIELDS):
+            value = english if key == "英文" else "无"
+            text = re.sub(rf"^- \*\*{key}\*\*：.*$", f"- **{key}**：{value}", text, flags=re.M)
+        md.write_text(text + "\n依据：decisions/001-final.md\n", encoding="utf-8")
+        fill_doc(md)
+        fill_doc(release / "guide.md")
+
+    def commit(self, rid):
+        self.ws.logo("latest", "demo")
+        self.ws.logo("index")
+        r = self.ws.commit("projects", f"[demo] {rid}")
+        self.assertEqual(r.returncode, 0, self.ws.blocked(r))
+
+    def test_number_change_retires_previous_graphic(self):
+        ws = self.ws
+        latest = self.p / "latest"
+        self.assertIn("Open 24 hours", (latest / "demo-tagline-latest.svg").read_text(encoding="utf-8"))
+        self.release("r2", "r1", "Open 12 hours")
+        self.commit("r2")
+        ws.logo("export", "demo", "svg")
+        self.assertIn("当前发布 r2 的标语已改", ws.logo("status", "demo").stdout)
+        self.assertIn("当前发布 r2 的标语已改", ws.logo("check", "demo").stdout)
+        self.assertFalse(list(latest.glob("demo-tagline-*.svg")))
+        dist = self.p / "dist" / "r2"
+        self.assertFalse(list((dist / "svg").glob("demo-tagline-*.svg")))
+        self.assertIn("Open 12 hours", (dist / "guide.md").read_text(encoding="utf-8"))
+        readme = (ws.projects / "README.md").read_text(encoding="utf-8")
+        self.assertIn("Open 12 hours", readme)
+        self.assertNotIn("demo-tagline-", readme)
+
+    def test_previous_english_number_cannot_be_reinterpreted_as_a_tone(self):
+        ws = self.ws
+        self.release("r2", "r1", "YinXia4")
+        md = self.p / "releases/r2/release.md"
+        md.write_text(md.read_text().replace("**拼音**：无", "**拼音**：yìn xià"))
+        ws.logo("tagline", "follow", "demo", "001", "--result", "follow", "--note", "重新排版")
+        ws.logo("tagline", "version", "demo", "001", "--draft", "--font", "inter")
+        fill_doc(self.t / "v002/notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v002", "--decision", "001")
+        self.commit("bilingual")
+        self.release("r3", "r2", "YinXia3")
+        md = self.p / "releases/r3/release.md"
+        md.write_text(md.read_text().replace("**拼音**：无", "**拼音**：yìn xià"))
+        self.commit("new number")
+        self.assertFalse((self.p / "latest/demo-tagline-latest.svg").exists())
+        self.assertIn("不能选定", ws.logo("tagline", "select", "demo", "001", "v002",
+                                         "--decision", "001", ok=False).stderr)
+        ws.logo("export", "demo", "svg", "--release", "r2")
+        self.assertIn("YinXia4", (self.p / "dist/r2/svg/demo-tagline-color.svg").read_text())
+
+    def test_removed_slogan_can_be_acknowledged_and_restored(self):
+        import json
+        ws = self.ws
+        self.release("r2", "r1", "无")
+        self.commit("r2")
+        follow = ("tagline", "follow", "demo", "001", "--result")
+        self.assertIn("没有登记标语", ws.logo(*follow, "follow", "--note", "跟进", ok=False).stderr)
+        for command in ("status", "check"):
+            out = ws.logo(command, "demo").stdout
+            self.assertIn("--result keep", out)
+            self.assertNotIn("--result follow", out)
+        ws.logo(*follow, "keep", "--note", "本次取消标语")
+        self.assertIn("本次取消标语", (self.t / "tagline.md").read_text(encoding="utf-8"))
+        for name in ("tagline.toml", "tagline.md"):
+            ws.git("projects", "add", str(self.t / name))
+            r = ws.commit("projects", "partial keep", add=False)
+            self.assertIn("跟进", "\n".join(ws.blocked(r)))
+            ws.git("projects", "reset", "-q", str(self.t / name))
+        self.commit("keep")
+        for command in ("status", "check"):
+            self.assertNotRegex(ws.logo(command, "demo").stdout, "tagline follow|tagline version|标语已改")
+        self.assertIn("没有登记标语", ws.logo("tagline", "version", "demo", "001", ok=False).stderr)
+        self.assertFalse((self.t / "v002").exists())
+        self.release("r3", "r2", "Open 24 hours")
+        self.commit("r3")
+        self.assertIn("当前发布 r3 的标语已改", ws.logo("status", "demo").stdout)
+        self.assertIn("当前生效（r3）：独立标语图 001-hours/v001", ws.logo("tagline", "list", "demo").stdout)
+        for rid in ("r1", "r3"):
+            ws.logo("export", "demo", "svg", "--release", rid)
+            doc = json.loads((self.p / "dist" / rid / "manifest.json").read_bytes())
+            self.assertEqual(doc["targets"]["svg"]["sources"]["tagline"]["release"], "r1")
+
+    def test_corrupt_selection_is_not_an_automatic_fallback(self):
+        ws = self.ws
+        groups = {"tagline": (self.t, "svg")}
+        for kind, target in (("icon", "ios"), ("motion", "motion")):
+            g = self.p / f"{kind}s/001-intro"
+            groups[kind] = (g, target)
+            ws.logo(kind, "new", "demo", "intro", *(["--uses", "app"] if kind == "icon" else []))
+            ws.logo(kind, "version", "demo", "001")
+            fill_doc(g / f"{kind}.md")
+            fill_doc(g / "v001/notes.md")
+            ws.logo(kind, "select", "demo", "001", "v001", "--decision", "001")
+        self.commit("selected derived designs")
+        ws.logo("export", "demo", "svg", "ios", "motion")
+
+        def outputs():
+            return {f: f.read_bytes() for name in ("dist/r1", "latest")
+                    for f in (self.p / name).rglob("*") if f.is_file()}
+
+        before = outputs()
+        for kind, (group, target) in groups.items():
+            config = group / f"{kind}.toml"
+            original = config.read_bytes()
+            for broken in (b"bad = [", original.replace(b'selected = "v001"', b'selected = false'),
+                           original.replace(b'selected = "v001"', b'')):
+                config.write_bytes(broken)
+                for args in (("latest", "demo"), ("export", "demo", target), ("index", "--preview")):
+                    with self.subTest(kind=kind, cmd=args, broken=broken[:10]):
+                        self.assertIn(config.name, ws.logo(*args, ok=False).stderr)
+                        self.assertEqual(before, outputs())
+                config.write_bytes(original)
+            svg = group / "v001" / f"{kind}.svg"
+            source_bytes = svg.read_bytes()
+            if kind in ("icon", "motion"):
+                # 保留可解析的 SVG，验证固定副本也会拒绝不在色板内的颜色。
+                svg.write_bytes(source_bytes.replace(b"<svg ", b'<svg fill="#ABCDEF" ', 1))
+                self.assertIn("#ABCDEF", ws.logo("latest", "demo", ok=False).stderr)
+                if kind == "icon":
+                    self.assertIn("#ABCDEF", ws.logo("render", "demo", "app-icon", "--format", "svg", ok=False).stderr)
+                self.assertEqual(before, outputs())
+            svg.write_bytes(b"")
+            for args in (("latest", "demo"), ("export", "demo", target), ("index", "--preview")):
+                self.assertIn(svg.name, ws.logo(*args, ok=False).stderr)
+                self.assertEqual(before, outputs())
+            svg.write_bytes(source_bytes)
+            for source in (group / "v001" / f"{kind}.svg", group):
+                away = ws.tmp / "moved"
+                source.rename(away)
+                try:
+                    for args in (("latest", "demo"), ("export", "demo", target), ("index", "--preview")):
+                        with self.subTest(kind=kind, cmd=args, source=source.name):
+                            self.assertNotEqual(ws.logo(*args, ok=False).returncode, 0)
+                            self.assertEqual(before, outputs())
+                finally:
+                    away.rename(source)
+        # 不涉及图标的导出不应要求它能被解析。
+        (groups["icon"][0] / "icon.toml").write_text("bad = [")
+        ws.logo("export", "demo", "svg")
+
+    def test_failed_switch_restores_both_records_and_selections(self):
+        ws = self.ws
+        ws.logo("tagline", "new", "demo", "other")
+        ws.logo("tagline", "version", "demo", "002", "--font", "inter")
+        other = self.p / "taglines/002-other"
+        fill_doc(other / "tagline.md")
+        notes = other / "v001/notes.md"
+        fill_doc(notes)
+        cmd = ("tagline", "select", "demo", "002", "v001", "--decision", "001")
+        def snapshot():
+            return {f: f.read_bytes() for d in (self.t, other) for f in d.glob("tagline.*")}
+        before = snapshot()
+        notes.rename(ws.tmp / "missing")
+        failed = ws.logo(*cmd, ok=False)
+        self.assertIn("notes.md", failed.stderr)
+        self.assertNotIn("已选定", failed.stdout)
+        self.assertEqual(before, snapshot())
+        (ws.tmp / "missing").rename(notes)
+        out = ws.py("""
+import indexing, taglines
+from types import SimpleNamespace
+save = indexing._replace
+def fail(path, expected, content):
+    save(path, expected, content)
+    if path.parent.name == "002-other" and path.name == "tagline.md" and b"v001" in content:
+        raise OSError("模拟最后一个文件替换后失败")
+indexing._replace = fail
+try:
+    taglines.cmd_select(SimpleNamespace(slug="demo", tagline="002", version="v001", release=False, decision="001"))
+except (OSError, logo.LogoError) as e:
+    print(e)
+""")
+        self.assertIn("模拟", out)
+        self.assertNotIn("已选定", out)
+        self.assertEqual(before, snapshot())
+        ws.logo(*cmd)
+        self.commit("successful switch")
+        ws.logo("tagline", "select", "demo", "--release", "--decision", "001")
+        self.commit("back to release")
+
+    def test_complete_unstaged_group_does_not_block_a_commit(self):
+        ws = self.ws
+        ws.logo("tagline", "new", "demo", "draft")
+        logo.append_text(self.p / "brief.md", "\n补充说明。\n")
+        ws.git("projects", "add", "demo/brief.md")
+        r = ws.commit("projects", "[demo] update brief", add=False)
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.git("projects", "add", "demo/taglines/002-draft/tagline.toml")
+        r = ws.commit("projects", "[demo] incomplete draft", add=False)
+        self.assertIn("缺少 tagline.md", "\n".join(ws.blocked(r)))
+
+    def test_switch_needs_both_selection_records(self):
+        ws = self.ws
+        ws.logo("tagline", "new", "demo", "other")
+        ws.logo("tagline", "version", "demo", "002", "--font", "inter")
+        other = self.p / "taglines/002-other"
+        fill_doc(other / "tagline.md")
+        fill_doc(other / "v001/notes.md")
+        self.commit("other draft")
+        ws.logo("tagline", "select", "demo", "002", "v001", "--decision", "001")
+        ws.git("projects", "add", "demo/taglines/001-hours")
+        r = ws.commit("projects", "partial switch", add=False)
+        self.assertIn("缺少改用 002-other/v001", "\n".join(ws.blocked(r)))
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "001")
+        self.commit("round trip")
+
+    def test_version_uses_its_staged_release_reference(self):
+        ws = self.ws
+        ws.logo("tagline", "version", "demo", "001")
+        notes = self.t / "v002" / "notes.md"
+        fill_doc(notes)
+        valid = notes.read_text(encoding="utf-8")
+        notes.write_text(valid.replace("**标语登记于**: r1", "**标语登记于**: r9"), encoding="utf-8")
+        ws.git("projects", "add", "demo/taglines/001-hours/v002")
+        notes.write_text(valid, encoding="utf-8")
+        r = ws.commit("projects", "[demo] wrong reference", add=False)
+        self.assertIn("依据 r9 登记的标语", "\n".join(ws.blocked(r)))
 
 
 @unittest.skipUnless(HAS_RENDER and {"Inter-Regular.ttf", "SourceHanSansSC-Bold.otf"} <= {f.name for f in FONT_BINARIES},
@@ -313,7 +567,7 @@ class ReadmeCoverTest(unittest.TestCase):
         (r1 / "layouts" / "primary.svg").write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
         md = r1 / "release.md"
         text = md.read_text(encoding="utf-8")
-        for key, value in (("中文", "无"), ("英文", "Better every day"), ("拼音", "Rì rì jīng jìn")):
+        for key, value in (("中文", "无"), ("英文", "Open 24 hours"), ("拼音", "Rì rì jīng jìn")):
             text = "\n".join(f"- **{key}**：{value}" if line.startswith(f"- **{key}**：（") else line
                              for line in text.splitlines()) + "\n"
         md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
@@ -420,6 +674,51 @@ class ReadmeCoverTest(unittest.TestCase):
         f.write_text(f.read_text(encoding="utf-8").replace("#666666", "#111111", 1), encoding="utf-8")
         self.blocked("demo-card-latest.svg", "首页头图的封面")
 
+    def test_invalid_card_canvas_stops_index_and_latest_before_writing(self):
+        ws = self.ws
+        latest = self.p / "latest"
+        readme = ws.projects / "README.md"
+
+        def outputs():
+            return {f: f.read_bytes() for f in (readme, ws.projects / "PROJECTS.md", *latest.glob("*"))}
+
+        before = outputs()
+        # 两处都有待更新内容，最后一份深色稿损坏也不能先写入其他成品。
+        self.meta.write_text(self.meta.read_text().replace("演示仓库", "新标题"))
+        wide = self.c / "readme.svg"
+        wide.write_text(self.design().replace("0 0 1280 600", "0,0,1280,600", 1))
+        for name, old, new, reason in (
+            ("readme", "0,0,1280,600", "0 0 0 600", "viewBox"),
+            ("readme-narrow", "0 0 720 608", "0 0 720 600", "viewBox 须为 0 0 720 608"),
+            ("readme.dark", "<svg ", '<svg width="1280" ', "width/height"),
+            ("readme-narrow.dark", '<g id="content">', '<g id="content"><svg viewBox="0 0 1 -1"/>', "viewBox"),
+        ):
+            path = self.c / f"{name}.svg"
+            original = self.design(name)
+            self.assertIn(old, original)
+            path.write_text(original.replace(old, new, 1))
+            for args in (("index",), ("latest", "demo")):
+                with self.subTest(name=name, args=args):
+                    result = ws.logo(*args, ok=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(path.name, result.stderr)
+                    self.assertIn(reason, result.stderr)
+                    self.assertEqual(outputs(), before)
+            path.write_text(original)
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        self.assertIn("新标题", readme.read_text())
+        self.assertEqual((latest / "demo-card-latest.svg").read_text(), cards.strip_guides(self.design()))
+
+    def test_committed_dark_variant_cannot_be_overwritten(self):
+        dark = self.t / "v001" / "tagline.dark.svg"
+        before = dark.read_bytes()
+        r = self.ws.logo("tagline", "dark", "demo", "001", "v001", "--map", "ink=primary", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("提交后冻结", r.stderr)
+        self.assertEqual(dark.read_bytes(), before)
+        self.assertEqual(self.ws.git("projects", "diff", "--name-only").stdout, "")
+
     def test_tagline_lines_move_but_do_not_change(self):
         good = self.design()
         moved = re.sub(r'(data-line="2" transform=")[^"]*"', r'\1translate(100 500) scale(0.3)"', good, count=1)
@@ -447,7 +746,9 @@ class ReadmeCoverTest(unittest.TestCase):
         cases = {
             "只能用矢量": good.replace(content, content + '<image href="assets/001-x.png" width="1" height="1"/>', 1),
             "#123456": good.replace(content, content + '<rect width="1" height="1" fill="#123456"/>', 1),
-            "只能来自标语分组": good.replace(content, content + '<!-- outline: font=inter size=10 text="Better every day" -->', 1),
+            "只能来自标语分组": good.replace(content, content + '<!-- outline: font=inter size=10 text="Open 24 hours" -->', 1),
+            "不能自排": good.replace(content, content + '<!-- outline: font=inter size=10 text="Open 24" -->'
+                                             '<!-- outline: font=inter size=10 text="hours" -->', 1),
         }
         for msg, text in cases.items():
             with self.subTest(msg=msg):
@@ -489,6 +790,254 @@ class ReadmeCoverTest(unittest.TestCase):
         self.assertIn("标语图 001-stacked/v001", out)  # 标语图属于品牌识别，提醒是否纳入授权
         self.assertNotIn("001-home", out)  # 宣传资料不提醒补授权
         self.assertNotIn("封面", out)
+
+    def test_effective_card_source_only_uses_the_staged_release(self):
+        ws = self.ws
+        ws.logo("release", "demo", "--from", "r1")
+        md = self.p / "releases/r2/release.md"
+        logo.append_text(md, "\n依据：decisions/001-finalize-a-v001.md\n")
+        fill_doc(md)
+        fill_doc(md.parent / "guide.md")
+        ws.logo("cover", "sync-logo", "demo", "001")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        check = ("check", "--scope", "projects", "--staged")
+        tree = lambda: ws.git("projects", "write-tree").stdout
+        valid = tree()
+        ws.logo(*check)
+        original = md.read_text(encoding="utf-8")
+        md.write_text(original.replace("Open 24 hours", "Open 12 hours"), encoding="utf-8")
+        with self.subTest(staged=24, worktree=12):
+            ws.logo(*check)
+            self.assertEqual(tree(), valid)
+
+        # 调整登记并刷新固定副本和首页，展示卡的旧标语分组仍指向原来的冻结稿。
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        self.assertIn("Open 12 hours", (ws.projects / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("Open 24 hours", self.design())
+        ws.git("projects", "add", "-A")
+        stale = tree()
+        self.assertIn("当前生效的标语图", ws.logo(*check, ok=False).stdout)
+        md.write_text(original, encoding="utf-8")
+        self.assertEqual(tree(), stale)
+        r = ws.commit("projects", "stale tagline", add=False)
+        if r.returncode == 0:
+            ws.git("projects", "reset", "-q", "--soft", "HEAD~1")
+        self.assertIn("当前生效的标语图", "\n".join(ws.blocked(r)))
+        self.assertEqual(tree(), stale)
+
+    def test_card_fingerprints_only_use_staged_artwork(self):
+        ws = self.ws
+        logo.append_text(self.p / "brief.md", "\n追加说明。\n")
+        ws.git("projects", "add", "demo/brief.md")
+        tree = ws.git("projects", "write-tree").stdout
+        check = ("check", "--scope", "projects", "--staged")
+        ws.logo(*check)
+        # 工作区改了标志、标语和画幅稿，暂存区仍然合法。完全未暂存的封面也不能干扰本次检查。
+        ws.logo("cover", "new", "demo", "draft", "--platforms", "readme")
+        (self.p / "releases/r1/layouts/primary.svg").write_text(TRIANGLE.format(c="#666666"), encoding="utf-8")
+        for f in (self.t / "v001/tagline.svg", self.t / "v001/tagline.dark.svg"):
+            f.write_text(f.read_text(encoding="utf-8").replace("24", "12"), encoding="utf-8")
+        (self.c / "readme.svg").write_bytes(b"<unfinished")
+        self.assertEqual(tree, ws.git("projects", "write-tree").stdout)
+        ws.logo(*check)
+
+    def test_missing_referenced_artwork_blocks_refresh(self):
+        ws = self.ws
+        before = {f: f.read_bytes() for f in (self.p / "latest").iterdir()}
+        for f in (self.t / "v001/tagline.dark.svg", self.t / "v001/tagline.svg"):
+            original = f.read_bytes()
+            f.unlink()
+            try:
+                for args in (("latest", "demo"), ("index", "--preview")):
+                    with self.subTest(file=f.name, command=args):
+                        result = ws.logo(*args, ok=False)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(f.name, result.stderr)
+                        self.assertEqual(before, {x: x.read_bytes() for x in (self.p / "latest").iterdir()})
+            finally:
+                f.write_bytes(original)
+
+    def test_committed_selection_cannot_vanish_with_its_directory(self):
+        self.c.rename(self.ws.tmp / "absent-cover")
+        (self.p / "latest" / "demo-card-latest.svg").unlink()
+        for args in (("latest", "demo"), ("index", "--preview")):
+            result = self.ws.logo(*args, ok=False)
+            self.assertIn("001-home/cover.toml", result.stderr)
+            self.assertEqual(len(list((self.p / "latest").glob("demo-card*"))), 3)
+
+    def switch_card(self):
+        ws = self.ws
+        # 此类共用一次起稿。只在隔离仓库临时推进 HEAD，失败时也要还原夹具。
+        head = ws.git("projects", "rev-parse", "HEAD").stdout.strip()
+        cache = ws.root / ".cache/index-outputs.json"
+        self.addCleanup(cache.write_bytes, cache.read_bytes())
+        self.addCleanup(ws.git, "projects", "reset", "-q", "--hard", head)
+        ws.logo("decision", "demo", "switch", "--title", "更换头图")
+        fill_doc(self.p / "decisions/004-switch.md")
+        ws.logo("cover", "new", "demo", "next", "--platforms", "readme")
+        second = self.p / "covers/002-next"
+        fill_doc(second / "cover.md")
+        ws.logo("cover", "status", "demo", "002", "live")
+        ws.logo("cover", "select", "demo", "002", "--readme", "--decision", "004")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        return second
+
+    def test_switch_and_clear_require_both_records_and_decisions_in_the_commit(self):
+        ws = self.ws
+        second = self.switch_card()
+
+        def omit(path):
+            r = ws.git("projects", "commit", "--only", "-qm", "incomplete", "--", ".",
+                       f":(exclude)demo/{path}", ok=False)
+            self.assertNotEqual(r.returncode, 0, path)
+            self.assertIn(path, "\n".join(ws.blocked(r)))
+
+        omit("covers/001-home/cover.md")
+        omit("covers/002-next/cover.md")
+        omit("decisions/004-switch.md")
+        # 只交新卡的选定和取消，看似最终配置没变，也不能漏掉原卡的撤下。
+        selected = {f: f.read_bytes() for f in second.glob("cover.*")}
+        ws.logo("cover", "select", "demo", "--readme", "--clear", "--decision", "004")
+        ws.git("projects", "reset", "-q", "--", "demo/covers/001-home", "demo/latest", "README.md")
+        ws.git("projects", "add", str(second))
+        self.assertIn("001-home/cover.md", ws.logo("check", "--scope", "projects", "--staged", ok=False).stdout)
+        for f, data in selected.items():
+            f.write_bytes(data)
+        ws.git("projects", "add", "-A")
+        md = self.c / "cover.md"
+        full = md.read_bytes()
+        for bad in (full.replace(b"004-switch", b"003-readme-cover"), full.replace(b"002-next", b"003-other")):
+            md.write_bytes(bad)
+            ws.git("projects", "add", str(md))
+            md.write_bytes(full)
+            self.assertIn("cover.md", ws.logo("check", "--scope", "projects", "--staged", ok=False).stdout)
+        ws.git("projects", "add", str(md))
+        old = (second / "cover.md").read_bytes()
+        (second / "cover.md").write_bytes(b"")  # 只核对暂存树
+        r = ws.commit("projects", "switch", add=False)
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        (second / "cover.md").write_bytes(old)
+        ws.logo("decision", "demo", "clear", "--title", "取消头图")
+        fill_doc(self.p / "decisions/005-clear.md")
+        ws.logo("cover", "select", "demo", "--readme", "--clear", "--decision", "005")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        omit("covers/002-next/cover.md")
+        omit("decisions/005-clear.md")
+        self.commit("clear")
+
+    def test_clear_after_historical_incomplete_switch_and_repeated_selection(self):
+        ws = self.ws
+        old = (self.c / "cover.md").read_bytes()
+        self.switch_card()
+        (self.c / "cover.md").write_bytes(old)
+        # 仅为模拟旧版钩子放行的历史。当前选定以 HEAD 的配置为准。
+        ws.git("projects", "commit", "--no-verify", "-qam", "legacy incomplete switch")
+        with (self.c / "cover.md").open("a") as f:
+            f.write("\n补记历史。此前换用 002-next，依据 decisions/004-switch.md。\n")
+        self.commit("document the historical switch without repeating it")
+        ws.logo("cover", "select", "demo", "--readme", "--clear", "--decision", "004")
+        ws.logo("latest", "demo")
+        ws.logo("index", "--preview")
+        self.assertFalse(list((self.p / "latest").glob("demo-card*")))
+        self.commit("clear legacy card")
+        for target in ("001", "002", "001", "--clear", "002", "--clear"):
+            ws.logo("cover", "select", "demo", target, "--readme", "--decision", "004")
+        ws.logo("latest", "demo")
+        self.commit("switch repeatedly and clear")
+
+    def test_concurrent_first_selections_cannot_leave_two_readme_covers(self):
+        ws = self.ws
+        self.switch_card()
+        ws.logo("cover", "select", "demo", "--readme", "--clear", "--decision", "004")
+        ws.logo("latest", "demo")
+        self.commit("two live covers, no selection")
+        before = {f: f.read_bytes() for f in self.c.glob("cover.*")}
+        # 第一条命令已选好要写入的文件，另一条 CLI 恰在它请求写锁之前完成初选。
+        result = ws.py("""
+import covers, subprocess
+from contextlib import contextmanager
+from types import SimpleNamespace
+lock = logo.project_lock
+@contextmanager
+def interleave():
+    subprocess.run(["./logo", "cover", "select", "demo", "002", "--readme", "--decision", "004"],
+                   check=True)
+    with lock():
+        yield
+logo.project_lock = interleave
+try:
+    covers.cmd_select(SimpleNamespace(slug="demo", readme=True, cover="001", clear=False, decision="003"))
+except logo.LogoError as e:
+    print("冲突", e)
+""")
+        self.assertIn("冲突", result)
+        self.assertIn("发生变化", result)
+        self.assertEqual(before, {f: f.read_bytes() for f in self.c.glob("cover.*")})
+        self.assertEqual(ws.py('import cards; print(cards.the_cover(logo.Project("demo"))[0].name)').strip(), "002-next")
+        ws.logo("latest", "demo")
+        self.commit("only the winning selection")
+
+    def test_cover_updates_lock_before_reading_the_selected_state(self):
+        # 状态、平台和发布同步都会写回整份配置，不能在换卡后写回过期的头图标记。
+        out = self.ws.py("""
+import covers, fcntl, os
+from types import SimpleNamespace
+from unittest.mock import patch
+class Checked(Exception):
+    pass
+def probe(*args):
+    fd = os.open(logo.PROJECTS, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise Checked
+    finally:
+        os.close(fd)
+    raise AssertionError("读取封面配置时未锁定仓库")
+with patch.object(covers, "cover_cfg", probe):
+    for command in (covers.cmd_status, covers.cmd_retarget, covers.cmd_sync_logo):
+        try:
+            command(SimpleNamespace(slug="demo", cover="001"))
+        except Checked:
+            print(command.__name__)
+""")
+        self.assertEqual(out.splitlines(), ["cmd_status", "cmd_retarget", "cmd_sync_logo"])
+
+    def test_clear_requires_an_existing_record_and_preserves_copies_on_incomplete_changes(self):
+        ws = self.ws
+        md, cfg = self.c / "cover.md", self.c / "cover.toml"
+        before = md.read_bytes(), cfg.read_bytes()
+        copies = {f: f.read_bytes() for f in (self.p / "latest").iterdir()}
+        clear = ("cover", "select", "demo", "--readme", "--clear", "--decision", "003")
+        md.unlink()
+        self.assertIn("cover.md", ws.logo(*clear, ok=False).stderr)
+        self.assertFalse(md.exists())
+        self.assertEqual(cfg.read_bytes(), before[1])
+        md.write_bytes(before[0])
+        ws.logo(*clear)
+        md.write_bytes(before[0])
+        for args in (("latest", "demo"), ("index", "--preview")):
+            self.assertIn("cover.md", ws.logo(*args, ok=False).stderr)
+        self.assertEqual(copies, {f: f.read_bytes() for f in (self.p / "latest").iterdir()})
+
+    def test_staged_card_cannot_rely_on_unstaged_sources(self):
+        ws = self.ws
+        (self.p / "releases/r1/layouts/primary.svg").write_text(TRIANGLE.format(c="#666666"), encoding="utf-8")
+        tagline = self.t / "v001/tagline.svg"
+        tagline.write_text(tagline.read_text(encoding="utf-8").replace("#111111", "#00897B"), encoding="utf-8")
+        ws.logo("cover", "sync-logo", "demo", "001")
+        ws.logo("latest", "demo")
+        ws.git("projects", "add", "demo/covers", "demo/latest/demo-card*")
+        result = ws.logo("check", "--scope", "projects", "--staged", ok=False)
+        self.assertIn("Logo 与 r1/primary.svg", result.stdout)
+        self.assertIn("标语第 1 行与", result.stdout)
 
     def test_new_release_needs_sync(self):
         ws = self.ws

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
+import struct
 import unittest
 
-from helpers import HAS_RENDER, PRIMARY, Workspace, fill_doc
+from helpers import HAS_RENDER, PRIMARY, Workspace, fill_doc, logo
 from test_series import SeriesBase
 from test_workflow import pixel, prepare_release, set_targets
 
@@ -113,6 +114,101 @@ class IconWorkflowTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)  # 版本提交后冻结
         self.assertIn("icon.svg", "\n".join(ws.blocked(r)))
 
+    def test_export_checks_only_the_requested_icon_use(self):
+        ws = self.ws
+        _, vdir = self.new_icon()
+        ws.logo("icon", "select", "demo", "001", "v001", "--decision", "001")
+        avatar, _ = self.new_icon("portrait", "avatar")
+        cfg = avatar / "icon.toml"
+        cfg.write_text(cfg.read_text().replace('selected = ""', 'selected = false'))
+        (vdir / "small.svg").write_bytes(b"")
+        ws.logo("export", "demo", "ios")
+        self.assertIn("icon.toml", ws.logo("export", "demo", "avatar", ok=False).stderr)
+        self.assertIn("small.svg", ws.logo("export", "demo", "favicon", ok=False).stderr)
+
+    def test_missing_frozen_small_icon_cannot_fall_back_to_full_size(self):
+        ws = self.ws
+        idir, vdir = self.new_icon()
+        small = vdir / "small.svg"
+        small.write_text(LAYERED, encoding="utf-8")
+        choose = ("icon", "select", "demo", "001", "v001", "--decision", self.decision("pick-web"))
+        ws.logo(*choose)
+        original = small.read_bytes()
+        ws.git("projects", "add", "--", str(small))
+        small.unlink()  # 还没提交，但暂存区已有原件
+        self.assertIn("small.svg", ws.logo("export", "demo", "favicon", ok=False).stderr)
+        small.write_bytes(original)
+        ws.logo("index")
+        r = ws.commit("projects", "freeze both icon sizes")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("export", "demo", "favicon")
+        dist = self.p / "dist/r1"
+
+        def snapshot():
+            return {f: f.read_bytes() for root in (dist, idir) for f in root.rglob("*") if f.is_file()}
+
+        small.unlink()
+        before = snapshot()
+        for command in (("export", "demo", "favicon"), ("icon", "preview", "demo", "001"), choose):
+            with self.subTest(command=command):
+                self.assertIn("small.svg", ws.logo(*command, ok=False).stderr)
+                self.assertEqual(snapshot(), before)
+        ws.git("projects", "add", "-u", "--", str(small))
+        self.assertIn("small.svg", ws.logo("export", "demo", "favicon", ok=False).stderr)
+        self.assertEqual(snapshot(), before)
+        ws.logo("export", "demo", "ios")  # 同一图标的其他用途不依赖简化稿
+        small.write_bytes(original)
+        ws.git("projects", "add", "--", str(small))
+        ws.logo("export", "demo", "favicon")
+        for path in (dist / "favicon").iterdir():
+            self.assertEqual(path.read_bytes(), before[path])
+
+    def test_rectangular_icons_fit_square_exports_without_stretching(self):
+        ws = self.ws
+        _, vdir = self.new_icon(uses="app,favicon,avatar")
+        wide = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+                '<g id="background"><rect width="200" height="100" fill="#111111"/></g>'
+                '<g id="foreground"><circle cx="100" cy="50" r="20" fill="#666666"/></g></svg>')
+        # 简化图中画布以外的内容应继续裁掉，不能溢到两侧留白处。
+        tall = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="25 0 50 100">'
+                '<rect width="100" height="100" fill="#666666"/></svg>')
+        (vdir / "icon.svg").write_text(wide, encoding="utf-8")
+        (vdir / "small.svg").write_text(tall, encoding="utf-8")
+        ws.logo("icon", "select", "demo", "001", "v001", "--decision", self.decision("pick-wide"))
+        ws.logo("check", "demo")
+        ws.logo("export", "demo", "ios", "android", "favicon", "avatar")
+        dist = self.p / "dist" / "r1"
+        sizes = {"ios/AppIcon-1024.png": 1024, "android/play-store-512.png": 512,
+                 "android/mipmap-mdpi/ic_launcher.png": 48, "favicon/apple-touch-icon.png": 180,
+                 "avatar/demo-avatar@400.png": 400, "favicon/favicon-16.png": 16,
+                 "favicon/favicon-32.png": 32, "favicon/favicon-48.png": 48}
+        for name in ("background", "foreground", "monochrome"):
+            sizes[f"android/adaptive/ic_launcher_{name}.png"] = 432
+        for name, size in sizes.items():
+            with self.subTest(name):
+                self.assertEqual(struct.unpack(">II", (dist / name).read_bytes()[16:24]), (size, size))
+        # 宽图上下留边，App 图标按配置铺底，网站图标留透明。简化稿是竖图，应左右留边。
+        self.assertEqual(pixel(dist / "ios/AppIcon-1024.png", "w/2", "h/8"), PRIMARY[1:] + "FF")
+        self.assertEqual(pixel(dist / "ios/AppIcon-1024.png", "w/2", "h/2")[:6], "666666")
+        self.assertEqual(pixel(dist / "android/mipmap-mdpi/ic_launcher.png", "w/2", "h/8"), PRIMARY[1:] + "FF")
+        self.assertEqual(pixel(dist / "avatar/demo-avatar@400.png", "w/2", "h/8")[6:], "00")
+        # 第一排第二格为 Android 圆形，第三格为头像圆形，透明补边应透出灰色预览底。
+        out = ws.logo("icon", "preview", "demo", "001").stdout
+        preview = ws.root / out.split("预览：", 1)[1].split()[0]
+        def rgb(x, y):
+            sample = pixel(preview, x, y)
+            return sample[:6] if len(sample) <= 8 else sample[0:2] + sample[4:6] + sample[8:10]  # 16 位拼图
+
+        self.assertEqual(rgb("3*w/8", "60"), PRIMARY[1:])
+        self.assertEqual(rgb("5*w/8", "60"), "E8E8E8")
+        for x in ("3*w/8", "5*w/8"):
+            self.assertEqual(rgb(x, "155"), "666666")
+        self.assertEqual(pixel(dist / "favicon/favicon-48.png", "w/2", "h/8")[6:], "00")
+        self.assertEqual(pixel(dist / "favicon/favicon-16.png", "w/8", "h/2")[6:], "00")
+        self.assertEqual(pixel(dist / "favicon/favicon-16.png", "w/2", "h/8")[:6], "666666")
+        self.assertEqual((vdir / "icon.svg").read_text(encoding="utf-8"), wide)
+        self.assertEqual((vdir / "small.svg").read_text(encoding="utf-8"), tall)
+
     def test_status_flags_delivery_made_before_icon_selection(self):
         ws = self.ws
         ws.logo("export", "demo", "ios")
@@ -155,6 +251,10 @@ class IconWorkflowTest(unittest.TestCase):
         ws.git("projects", "commit", "-q", "--no-verify", "-m", "[demo] 规则出台前的头像")  # 模拟已冻结的旧文件
         self.assertNotIn("新发布不再接受", ws.logo("check").stdout)
         self.assertIn("avatar（社交头像）← 旧发布中的 r1/avatar.svg", ws.logo("export", "demo", "avatar").stdout)
+        avatar.unlink()
+        self.assertIn("avatar.svg", ws.logo("export", "demo", "avatar", ok=False).stderr)
+        self.assertIn("avatar.svg", ws.logo("render", "demo", "avatar", "--format", "svg", ok=False).stderr)
+        avatar.write_text(LAYERED, encoding="utf-8")
         out = ws.logo("release", "demo", "--from", "r1").stdout
         self.assertIn("未继承 r1 中的 avatar.svg", out)
         self.assertFalse((self.p / "releases" / "r2" / "layouts" / "avatar.svg").exists())
@@ -162,6 +262,27 @@ class IconWorkflowTest(unittest.TestCase):
         adopted = next((self.p / "icons").glob("*-avatar"))
         self.assertEqual((adopted / "v001" / "icon.svg").read_text(encoding="utf-8"), LAYERED)
         self.assertIn("原样转入", (adopted / "v001" / "notes.md").read_text(encoding="utf-8"))
+
+    def test_auto_icon_needs_frozen_source_only_when_used(self):
+        ws = self.ws
+        icon = self.p / "releases/r1/layouts/icon.svg"
+        icon.write_text(LAYERED, encoding="utf-8")
+        r = ws.commit("projects", "release icon layout")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("export", "demo", "favicon")
+        manifest = self.p / "dist/r1/manifest.json"
+        original = manifest.read_bytes()
+        self.assertEqual(json.loads(original)["targets"]["favicon"]["sources"]["favicon"], {"auto": "r1/icon.svg"})
+        self.new_icon()
+        icon.unlink()
+        for args in (("export", "demo", "favicon"), ("export", "demo", "ios"),
+                     ("render", "demo", "avatar", "--format", "svg")):
+            self.assertIn("icon.svg", ws.logo(*args, ok=False).stderr)
+            self.assertEqual(manifest.read_bytes(), original)
+        ws.logo("icon", "select", "demo", "001", "v001", "--decision", "001")
+        ws.logo("export", "demo", "favicon")
+        sources = json.loads(manifest.read_bytes())["targets"]["favicon"]["sources"]
+        self.assertEqual(sources["favicon"]["icon"], "001-app")
 
     def test_logo_update_needs_follow_decision(self):
         ws = self.ws
@@ -214,6 +335,33 @@ class IconSeriesTest(SeriesBase):
 
 @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
 class IconMaskTest(unittest.TestCase):
+    def test_square_padding_preserves_source_pixels_and_is_deterministic(self):
+        import tempfile
+        from pathlib import Path
+        import icons
+        text = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" opacity="0.5" transform="translate(20)">'
+                '<style>rect { fill: #111111 }</style><rect width="30" height="50"/></svg>')
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            raw = logo.render_text(text, t / "raw.png", 100)
+            padded = icons.render_square(text, t / "padded.png", 100, padding=PRIMARY)
+            # 根节点的透明度和位移只应用一次，透明区域不铺底，原稿样式也不能改变补边色。
+            for x in ("10", "25", "45", "60"):
+                self.assertEqual(pixel(padded, x, "50"), pixel(raw, x, "25"))
+            self.assertEqual(pixel(padded, "25", "10"), PRIMARY[1:] + "FF")
+            opaque = icons.render_square(text, t / "opaque.png", 100, PRIMARY)
+            self.assertEqual(pixel(opaque, "10", "50"), PRIMARY[1:] + "FF")
+            self.assertEqual(pixel(opaque, "10", "10"), PRIMARY[1:] + "FF")
+            data = padded.read_bytes()
+            self.assertEqual(data, icons.render_square(text, t / "again.png", 100, padding=PRIMARY).read_bytes())
+            i = 8
+            while i < len(data):
+                self.assertNotIn(data[i + 4:i + 8], (b"tEXt", b"zTXt", b"iTXt", b"tIME"))
+                i += 12 + struct.unpack_from(">I", data, i)[0]
+            # 已是方形时不二次编码。
+            self.assertEqual(icons.render_square(LAYERED, t / "square.png", 100, padding=PRIMARY).read_bytes(),
+                             logo.render_text(LAYERED, t / "ref.png", 100).read_bytes())
+
     def test_masked_keeps_icon_inside_shape(self):
         import subprocess
         import tempfile
@@ -226,6 +374,11 @@ class IconMaskTest(unittest.TestCase):
                 out = icons.masked(png, shape, Path(td) / f"{shape}.png", 260)
                 self.assertEqual(pixel(out, "w/2", "h/2")[:6], "336699")  # 遮罩内保留图标
                 self.assertEqual(pixel(out, "1", "1")[:6], "E8E8E8")      # 遮罩外是灰底
+            # 非方形头像居中后，遮罩内的透明补边仍应透出预览底色。
+            wide = LAYERED.replace("0 0 100 100", "0 0 200 100")
+            icons.render_square(wide, png, 260)
+            out = icons.masked(png, "circle", Path(td) / "wide.png", 260)
+            self.assertEqual(pixel(out, "w/2", "h/8")[:6], "E8E8E8")
 
 
 class IconRulesTest(unittest.TestCase):
@@ -233,7 +386,6 @@ class IconRulesTest(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        import logo
 
         with tempfile.TemporaryDirectory() as td, patch.object(logo, "PROJECTS", Path(td)):
             base = Path(td) / "demo"
@@ -256,7 +408,6 @@ class IconRulesTest(unittest.TestCase):
             self.assertIn('>图 | [像] "晴"</a>', cells[1])
 
     def test_paths_and_templates(self):
-        import logo
         for ok in ("demo/icons/001-app/icon.toml", "demo/icons/001-app/icon.md", "demo/icons/001-app/v001/icon.svg",
                    "demo/icons/001-app/v001/small.svg", "demo/icons/001-app/v001/notes.md"):
             self.assertTrue(logo.path_allowed(ok, "projects"), ok)

@@ -66,7 +66,7 @@ class SloganTest(unittest.TestCase):
     """标语随发布冻结：release.md 登记，slogan.svg 组合版须与之一致，指南、首页与交接说明书带上标语。"""
 
     def setUp(self):
-        self.ws = Workspace()
+        self.ws = Workspace(with_fonts=True)
         self.addCleanup(self.ws.cleanup)
         ws = self.ws
         self.p = ws.new_project()
@@ -93,6 +93,341 @@ class SloganTest(unittest.TestCase):
     def commit(self, msg: str):
         self.ws.logo("index")
         return self.ws.commit("projects", msg)
+
+    @unittest.skipUnless({"Inter-Regular.ttf", "SourceHanSansSC-Bold.otf"} <= {f.name for f in FONT_BINARIES},
+                         "需要 Inter 与思源黑体")
+    def test_split_lockup_numbers_and_brand_in_delivery(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        cfg = self.p / "project.toml"
+        cfg.write_text(cfg.read_text().replace('name = "Demo"', 'name = "演示 Demo"'))
+        source = md.read_text(encoding="utf-8").replace("日日精进", "营业")
+        md.write_text(source.replace("Better every day", "Open 12 hours"), encoding="utf-8")
+        parts = {s: ws.logo("outline", "--project", "demo", "--text", s, "--fill", PRIMARY,
+                            "--font", "inter" if s.isascii() else "source-han-sans-sc-bold").stdout
+                 for s in ("营业", "Open 24", "Demo Open 24", "hours", "Demo", "Demo 24")}
+
+        def lockup(*lines):
+            body = "".join(f'<g transform="translate(0 {120 * i})">{parts[s]}</g>' for i, s in enumerate(lines))
+            return f'<svg xmlns="{logo.SVG_NS}" viewBox="0 -100 600 400">{body}</svg>\n'
+
+        paths = [self.r1 / "layouts" / name for name in ("slogan.svg", "slogan.mono.svg")]
+        for f, label in zip(paths, ("Open 24", "Demo Open 24")):
+            f.write_text(lockup("营业", label, "hours"), encoding="utf-8")
+        check = ws.logo("check").stdout
+        for command in (("latest", "demo"), ("export", "demo", "svg")):
+            self.assertIn("对不上", ws.logo(*command, ok=False).stderr)
+        reasons = ws.blocked(self.commit("wrong split number"))
+        for f in paths:
+            for output in (check.splitlines(), reasons):
+                self.assertTrue(any(f.name in line and "对不上" in line for line in output), output)
+
+        md.write_text(source.replace("Better every day", "Demo 24"), encoding="utf-8")
+        for f in paths:
+            f.write_text(lockup("Demo", "Demo 24"), encoding="utf-8")
+        self.assertNotIn("对不上", ws.logo("check").stdout)
+        ws.logo("latest", "demo")
+        r = self.commit("brand and slogan")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("render", "demo", "primary", "--format", "svg")
+        ws.logo("export", "demo", "svg")
+        self.assertEqual((self.p / "latest/demo-slogan-latest.svg").read_bytes(), paths[0].read_bytes())
+        self.assertEqual((self.p / "dist/r1/svg/demo-slogan-mono.svg").read_bytes(), paths[1].read_bytes())
+
+    @unittest.skipUnless(any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 Inter")
+    def test_stale_english_number_in_selected_pinyin_and_english_tagline(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        md.write_text(md.read_text(encoding="utf-8").replace("日日精进", "无")
+                      .replace("- **拼音**：无", "- **拼音**：yìn xià")
+                      .replace("Better every day", "YinXia 2"), encoding="utf-8")
+        r = self.commit("register pinyin and english")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("tagline", "new", "demo", "both", "--title", "双语")
+        tdir = self.p / "taglines/001-both"
+        fill_doc(tdir / "tagline.md")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(tdir / "v001/notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "001")
+        ws.logo("latest", "demo")
+        latest = self.p / "latest/demo-tagline-latest.svg"
+        self.assertEqual(logo.OUTLINE_TEXT_RE.findall(latest.read_text(encoding="utf-8")), ["yìn xià", "YinXia 2"])
+        r = self.commit("select bilingual tagline")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = self.p / "releases/r2"
+        md = r2 / "release.md"
+        md.write_text(md.read_text(encoding="utf-8").replace("YinXia 2", "YinXia 3") +
+                      "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
+        fill_doc(md)
+        fill_doc(r2 / "guide.md")
+        fallback = r2 / "layouts/tagline.svg"
+        fallback.write_text(TAGLINE_SVG.format(text="YinXia 3"), encoding="utf-8")
+        ws.logo("latest", "demo")
+        ws.logo("export", "demo", "svg")
+        self.assertEqual(latest.read_bytes(), fallback.read_bytes())
+        self.assertEqual((self.p / "dist/r2/svg/demo-tagline-color.svg").read_bytes(), fallback.read_bytes())
+        self.assertIn("- 英文：YinXia 3", (self.p / "dist/r2/guide.md").read_text(encoding="utf-8"))
+
+    def test_inherited_number_is_not_reinterpreted_as_pinyin(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        md.write_text(md.read_text().replace("- **拼音**：无", "- **拼音**：yìn xià")
+                      .replace("Better every day", "YinXia4"))
+        names = ("tagline.svg", "slogan.svg", "slogan.mono.svg")
+        for name in names:
+            (self.r1 / "layouts" / name).write_text(TAGLINE_SVG.format(text="YinXia4"))
+        self.assertEqual(self.commit("register number").returncode, 0)
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = self.p / "releases/r2"
+        md = r2 / "release.md"
+        md.write_text(md.read_text().replace("YinXia4", "YinXia3") + "\n依据：decisions/001-finalize-a-v001.md\n")
+        fill_doc(md)
+        fill_doc(r2 / "guide.md")
+        for command in (("latest", "demo"), ("export", "demo", "svg")):
+            self.assertIn("YinXia4", ws.logo(*command, ok=False).stderr)
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        for name in names:
+            value = "yin4xia4" if name == "tagline.svg" else "YinXia3"
+            (r2 / "layouts" / name).write_text(TAGLINE_SVG.format(text=value))
+        reasons = ws.blocked(ws.commit("projects", "inherited number", add=False))
+        for name in names:
+            self.assertTrue(any(name in msg and "YinXia4" in msg for msg in reasons), reasons)
+        self.assertEqual(self.commit("current text and pinyin").returncode, 0)
+        ws.logo("export", "demo", "svg")
+
+    @unittest.skipUnless(any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 Inter")
+    def test_new_override_and_missing_source_cannot_hide_inherited_numbers(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        md.write_text(md.read_text().replace("- **拼音**：无", "- **拼音**：yìn xià")
+                      .replace("Better every day", "YinXia4"))
+
+        def outline(number):
+            body = "".join(ws.logo("outline", "--project", "demo", "--text", line,
+                                   "--fill", PRIMARY, "--font", "inter").stdout
+                           for line in ("yìn xià", f"YinXia{number}"))
+            return f'<svg xmlns="{logo.SVG_NS}" viewBox="0 -100 600 400">{body}</svg>\n'
+
+        old = self.r1 / "layouts/tagline.svg"
+        old.write_text(outline(4))
+        self.assertEqual(self.commit("old number in base layout").returncode, 0)
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = self.p / "releases/r2"
+        md = r2 / "release.md"
+        md.write_text(md.read_text().replace("YinXia4", "YinXia3") + "\n依据：decisions/001-finalize-a-v001.md\n")
+        fill_doc(md)
+        fill_doc(r2 / "guide.md")
+        original = old.read_bytes()
+        commands = (("latest", "demo"), ("export", "demo", "svg"))
+        for source in (old, self.r1 / "release.md"):
+            data = source.read_bytes()
+            try:
+                source.unlink()
+                check = ws.py("print(logo.layout_slogan_problems(logo.PROJECTS / 'demo/releases/r2/layouts/tagline.svg'))")
+                self.assertIn(str(source.relative_to(self.p)), check)
+                for command in commands:
+                    self.assertIn(str(source.relative_to(self.p)), ws.logo(*command, ok=False).stderr)
+            finally:
+                source.write_bytes(data)
+
+        base, override = r2 / "layouts/tagline.svg", r2 / "layouts/tagline.reversed.svg"
+        base.write_text(outline(3))
+        override.write_bytes(original)
+        for command in commands:
+            self.assertIn("YinXia4", ws.logo(*command, ok=False).stderr)
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        override.write_bytes(base.read_bytes())
+        reasons = ws.blocked(ws.commit("projects", "old text in staged override", add=False))
+        self.assertTrue(any(override.name in msg and "YinXia4" in msg for msg in reasons), reasons)
+
+        ws.logo("latest", "demo")
+        self.assertEqual(self.commit("current number in both layouts").returncode, 0)
+        ws.logo("export", "demo", "svg")
+        for f in (self.p / "latest/demo-tagline-reversed-latest.svg", self.p / "dist/r2/svg/demo-tagline-reversed.svg"):
+            self.assertEqual(logo.OUTLINE_TEXT_RE.findall(f.read_text()), ["yìn xià", "YinXia3"])
+
+    @unittest.skipUnless({"Inter-Regular.ttf", "SourceHanSansSC-Bold.otf"} <= {f.name for f in FONT_BINARIES},
+                         "需要 Inter 与思源黑体")
+    def test_partial_language_lockup_and_numeric_range_in_delivery(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        cfg = self.p / "project.toml"
+        cfg.write_text(cfg.read_text().replace('name = "Demo"', 'name = "Demo Studio"'))
+        md.write_text(md.read_text().replace("日日精进", "营业").replace("Better every day", "Studio 24"))
+
+        def outline(*lines):
+            body = []
+            for i, line in enumerate(lines):
+                paths = ws.logo("outline", "--project", "demo", "--text", line, "--fill", PRIMARY,
+                                "--font", "inter" if line.isascii() else "source-han-sans-sc-bold").stdout
+                body.append(f'<g transform="translate(15 {120 + i * 125})">{paths}</g>')
+            return f'<svg xmlns="{logo.SVG_NS}" viewBox="0 0 1000 320">{"".join(body)}</svg>\n'
+
+        lockup = self.r1 / "layouts/slogan.svg"
+        lockup.write_text(outline("Demo Studio", "营业"))
+        self.assertEqual(self.commit("only Chinese slogan with full brand name").returncode, 0)
+        ws.logo("latest", "demo")
+        ws.logo("render", "demo", "primary", "--format", "svg")
+        ws.logo("export", "demo", "svg")
+        self.assertEqual((self.p / "dist/r1/svg/demo-slogan-color.svg").read_bytes(), lockup.read_bytes())
+
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = self.p / "releases/r2"
+        md = r2 / "release.md"
+        md.write_text(md.read_text().replace("Studio 24", "Ages 3-6") + "\n依据：decisions/001-finalize-a-v001.md\n")
+        fill_doc(md)
+        fill_doc(r2 / "guide.md")
+        tagline = r2 / "layouts/tagline.svg"
+        tagline.write_text(outline("Ages 36"))
+        for command in (("latest", "demo"), ("export", "demo", "svg"), ("render", "demo", "primary", "--format", "svg")):
+            self.assertIn("对不上", ws.logo(*command, ok=False).stderr)
+        self.assertIn("对不上", "\n".join(ws.blocked(self.commit("wrong range"))))
+        tagline.write_text(outline("Ages 3-6"))
+        ws.logo("latest", "demo")
+        self.assertEqual(self.commit("correct range").returncode, 0)
+        ws.logo("export", "demo", "svg")
+        self.assertEqual((self.p / "dist/r2/svg/demo-tagline-color.svg").read_bytes(), tagline.read_bytes())
+
+    @unittest.skipUnless(any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 Inter")
+    def test_copied_tagline_keeps_original_content_number(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        md.write_text(md.read_text().replace("日日精进", "无").replace("- **拼音**：无", "- **拼音**：yìn xià")
+                      .replace("Better every day", "YinXia4"))
+        ws.logo("tagline", "new", "demo", "both")
+        group = self.p / "taglines/001-both"
+        fill_doc(group / "tagline.md")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(group / "v001/notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "001")
+        self.assertEqual(self.commit("original number").returncode, 0)
+
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = self.p / "releases/r2"
+        md = r2 / "release.md"
+        text = md.read_text().replace("YinXia4", "YinXia3")
+        md.write_text("\n".join("- **中文**：无" if line.startswith("- **中文**：") else line
+                                for line in text.splitlines()) + "\n依据：decisions/001-finalize-a-v001.md\n")
+        fill_doc(md)
+        fill_doc(r2 / "guide.md")
+        fallback = r2 / "layouts/tagline.svg"
+        fallback.write_text(TAGLINE_SVG.format(text="YinXia3"))
+        ws.logo("tagline", "follow", "demo", "001", "--result", "follow", "--note", "确认更新数字")
+        for version, args in (("v002", ["--from", "v001"]), ("v003", [])):
+            out = ws.logo("tagline", "version", "demo", "001", *args).stdout
+            self.assertIn("文字与 r2 登记的标语不一致", out)
+            fill_doc(group / version / "notes.md")
+            bad = ws.logo("tagline", "select", "demo", "001", version, "--decision", "001", ok=False)
+            self.assertIn("YinXia4", bad.stderr)
+            state = tomllib.loads((group / "tagline.toml").read_text())["state"]
+            self.assertEqual((state["selected"], state["pending"]), ("v001", "r2"))
+
+        for source in (self.r1 / "release.md", group / "v001/notes.md", group / "v001/tagline.svg"):
+            original = source.read_bytes()
+            try:
+                source.unlink()
+                bad = ws.logo("tagline", "select", "demo", "001", "v003", "--decision", "001", ok=False)
+                self.assertIn(str(source.relative_to(self.p)), bad.stderr)
+                self.assertEqual(tomllib.loads((group / "tagline.toml").read_text())["state"], state)
+            finally:
+                source.write_bytes(original)
+        ws.logo("latest", "demo")
+        ws.logo("export", "demo", "svg")
+        dist = self.p / "dist/r2"
+        self.assertEqual((self.p / "latest/demo-tagline-latest.svg").read_bytes(), fallback.read_bytes())
+        self.assertEqual((dist / "svg/demo-tagline-color.svg").read_bytes(), fallback.read_bytes())
+        self.assertEqual(json.loads((dist / "manifest.json").read_text())["targets"]["svg"]["sources"]["tagline"],
+                         {"layout": "r2/tagline.svg"})
+        self.assertIn("- 英文：YinXia3", (dist / "guide.md").read_text())
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        for version in ("v002", "v003"):
+            (group / version / "tagline.svg").write_bytes(fallback.read_bytes())
+        # 工作区里的基础稿也有变化，钩子仍须按暂存区中连续沿用的原文判断。
+        base = group / "v001/tagline.svg"
+        original = base.read_bytes()
+        try:
+            base.write_bytes(fallback.read_bytes())
+            reasons = ws.blocked(ws.commit("projects", "copied number", add=False))
+        finally:
+            base.write_bytes(original)
+        for version in ("v002", "v003"):
+            self.assertTrue(any(version in msg and "YinXia4" in msg for msg in reasons), reasons)
+        ws.logo("tagline", "select", "demo", "001", "v003", "--decision", "001")
+        ws.logo("latest", "demo")
+        r = self.commit("replace the old outlines")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+
+    @unittest.skipUnless({"Inter-Regular.ttf", "SourceHanSansSC-Bold.otf"} <= {f.name for f in FONT_BINARIES},
+                         "需要 Inter 与思源黑体")
+    def test_joined_languages_and_pinyin_survive_inheritance(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        md.write_text(md.read_text().replace("日日精进", "上海 24 小时").replace("- **拼音**：无", "- **拼音**：Shànghǎi")
+                      .replace("Better every day", "24 hours in Shanghai"))
+        for layout, line in (("tagline", "上海 24 小时  24 hours in Shanghai"), ("slogan", "Demo Shang4hai3")):
+            body = ws.logo("outline", "--project", "demo", "--text", line, "--fill", PRIMARY,
+                           "--font", "inter" if line.isascii() else "source-han-sans-sc-bold").stdout
+            (self.r1 / f"layouts/{layout}.svg").write_text(
+                f'<svg xmlns="{logo.SVG_NS}" viewBox="0 -100 1800 500">{body}</svg>\n')
+        self.assertEqual(self.commit("mixed languages").returncode, 0)
+        ws.logo("latest", "demo")
+        ws.logo("export", "demo", "svg")
+        ws.logo("render", "demo", "primary", "--format", "svg")
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = self.p / "releases/r2"
+        md = r2 / "release.md"
+        md.write_text(md.read_text() + "\n依据：decisions/001-finalize-a-v001.md\n")
+        fill_doc(md)
+        fill_doc(r2 / "guide.md")
+        r = self.commit("same outlines")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+
+    @unittest.skipUnless(any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 Inter")
+    def test_compact_pinyin_and_numeric_english_survive_delivery(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        md.write_text(md.read_text().replace("日日精进", "无").replace("**拼音**：无", "**拼音**：yíng yè")
+                      .replace("Better every day", "24 hours"))
+        line = "ying2ye4/24 hours"
+        body = ws.logo("outline", "--project", "demo", "--text", line, "--fill", PRIMARY, "--font", "inter").stdout
+        src = self.r1 / "layouts/tagline.svg"
+        src.write_text(f'<svg xmlns="{logo.SVG_NS}" viewBox="0 -100 1400 320">{body}</svg>\n')
+        original = src.read_bytes()
+        self.assertEqual(logo.OUTLINE_TEXT_RE.findall(src.read_text()), [line])
+        for rid in ("r1", "r2"):
+            if rid == "r2":
+                ws.logo("release", "demo", "--from", "r1")
+                md = self.p / "releases/r2/release.md"
+                md.write_text(md.read_text() + "\n依据：decisions/001-finalize-a-v001.md\n")
+                fill_doc(md)
+                fill_doc(md.parent / "guide.md")
+                md.write_text(md.read_text().replace("**中文**： 测试内容", "**中文**：无"))
+            ws.logo("latest", "demo")
+            result = self.commit("keep compact bilingual layout")
+            self.assertEqual(result.returncode, 0, ws.blocked(result))
+            ws.logo("export", "demo", "svg")
+            ws.logo("render", "demo", "tagline", "--format", "svg")
+            for f in ("latest/demo-tagline-latest.svg", f"dist/{rid}/svg/demo-tagline-color.svg",
+                      f"dist/render/{rid}/demo-tagline-color.svg"):
+                self.assertEqual((self.p / f).read_bytes(), original)
+
+    @unittest.skipUnless(any(f.name == "Inter-Regular.ttf" for f in FONT_BINARIES), "需要 Inter")
+    def test_decimal_slogan_in_delivery(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        md.write_text(md.read_text().replace("Better every day", "Save 1.5 hours"))
+        svg = self.r1 / "layouts/tagline.svg"
+        for number in ("15", "1.5"):
+            line = f"Save {number} hours"
+            body = ws.logo("outline", "--project", "demo", "--text", line, "--fill", PRIMARY, "--font", "inter").stdout
+            svg.write_text(f'<svg xmlns="{logo.SVG_NS}" viewBox="0 -100 1200 200">{body}</svg>\n')
+            if number == "15":
+                for command in (("latest", "demo"), ("export", "demo", "svg")):
+                    self.assertIn("对不上", ws.logo(*command, ok=False).stderr)
+                self.assertIn("对不上", "\n".join(ws.blocked(self.commit("missing decimal point"))))
+        ws.logo("latest", "demo")
+        self.assertEqual(self.commit("decimal point restored").returncode, 0)
+        ws.logo("export", "demo", "svg")
+        dist = self.p / "dist/r1"
+        for output in (self.p / "latest/demo-tagline-latest.svg", dist / "svg/demo-tagline-color.svg"):
+            self.assertEqual(logo.OUTLINE_TEXT_RE.findall(output.read_text()), ["Save 1.5 hours"])
+        self.assertIn("- 英文：Save 1.5 hours", (dist / "guide.md").read_text())
 
     def test_slogan_layout_flows_to_exports_and_readme(self):
         ws = self.ws
@@ -144,6 +479,67 @@ class SloganTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)  # 新的标语组合版没有登记标语：提交被拦
         self.assertIn("没有登记标语", "\n".join(ws.blocked(r)))
 
+    def test_override_must_match_slogan_in_index_and_before_delivery(self):
+        ws, layouts = self.ws, self.r1 / "layouts"
+        good = TAGLINE_SVG.format(text="Better every day")
+        for name in ("tagline", "slogan"):
+            (layouts / f"{name}.svg").write_text(good, encoding="utf-8")
+        r = self.commit("valid base layouts")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        overrides = [layouts / "tagline.reversed.svg", layouts / "slogan.mono.svg"]
+        for path in overrides:
+            path.write_text(TAGLINE_SVG.format(text="Wrong message"), encoding="utf-8")
+        for command in (("export", "demo", "svg"), ("latest", "demo"), ("render", "demo", "tagline", "--mode", "reversed")):
+            with self.subTest(command=command):
+                self.assertIn("对不上", ws.logo(*command, ok=False).stderr)
+        ws.git("projects", "add", "demo/releases")
+        for path in overrides:
+            path.write_text(good, encoding="utf-8")  # 只修工作区
+        r = ws.commit("projects", "wrong override", add=False)
+        for path in overrides:
+            self.assertTrue(any(path.name in line and "对不上" in line for line in ws.blocked(r)), ws.blocked(r))
+        r = self.commit("valid overrides")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("export", "demo", "svg")
+        self.assertEqual((self.p / "dist/r1/svg/demo-tagline-reversed.svg").read_text(encoding="utf-8"), good)
+
+    def test_appended_review_cannot_change_frozen_slogan(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        source = md.read_text(encoding="utf-8").replace("日日精进", "无").replace("每天多做一点", "无")
+        md.write_text(source, encoding="utf-8")
+        r = self.commit("freeze r1")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        for field in ("中文", "副标语"):
+            with self.subTest(field=field):
+                md.write_text(source + f"\n## 标语\n- **{field}**：改写\n", encoding="utf-8")
+                ws.git("projects", "add", str(md))
+                md.write_text(source + "\n用户同意保留当前发布。\n", encoding="utf-8")
+                self.assertIn("标语随发布冻结", "\n".join(ws.blocked(ws.commit("projects", "change r1", add=False))))
+        r = self.commit("append review")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+
+    def test_release_requires_staged_guide_and_source_chain(self):
+        ws, md = self.ws, self.r1 / "release.md"
+        valid = md.read_bytes()
+        md.write_bytes(valid.replace(b"A-v001", b"Z-v099"))
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        ws.git("projects", "reset", "-q", "demo/releases/r1/guide.md")
+        md.write_bytes(valid)
+        r = ws.commit("projects", "wrong staged source and missing guide", add=False)
+        reasons = "\n".join(ws.blocked(r))
+        self.assertIn("追溯链断裂", reasons)
+        self.assertIn("guide.md", reasons)
+        ws.new_version()  # 未暂存的 A-v002 也不能当作已提交的来源
+        md.write_bytes(valid.replace(b"A-v001", b"A-v002"))
+        ws.git("projects", "add", "demo/releases")
+        self.assertIn("追溯链断裂", "\n".join(ws.blocked(ws.commit("projects", "missing base", add=False))))
+        md.write_bytes(valid)
+        ws.git("projects", "add", str(md))
+        md.write_bytes(b"broken in worktree only")
+        r = ws.commit("projects", "valid staged release", add=False)
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        self.assertIn("A-v001", ws.git("projects", "show", "HEAD:demo/releases/r1/release.md").stdout)
 
     def test_tagline_and_lockup_on_readme_and_reference_snippet(self):
         ws = self.ws
@@ -247,6 +643,204 @@ class TaglineTest(unittest.TestCase):
         tdir = next((self.p / "taglines").glob(f"*-{name}"))
         fill_doc(tdir / "tagline.md")
         return tdir
+
+    def test_selected_tagline_checks_palette_in_the_correct_view(self):
+        ws, p = self.ws, self.p
+        tdir = self.new_tagline("oneline")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(tdir / "v001/notes.md")
+        choose = ("tagline", "select", "demo", "001", "v001", "--decision", "002")
+        ws.logo(*choose)
+        ws.logo("latest", "demo")
+        ws.git("projects", "add", "-A")
+        moved = ws.tmp / "staged-tagline"
+        tdir.rename(moved)
+        try:
+            for command in (("latest", "demo"), ("export", "demo", "svg")):
+                self.assertIn("tagline.toml", ws.logo(*command, ok=False).stderr)
+        finally:
+            moved.rename(tdir)
+        r = self.commit("select draft in original palette")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        export = ("export", "demo", "svg")
+        render = ("render", "demo", "tagline", "--format", "svg")
+        ws.logo(*export)
+        ws.logo(*render)
+
+        def snapshot():
+            return {f: f.read_bytes() for root in (p / "latest", p / "dist", tdir)
+                    for f in root.rglob("*") if f.is_file()}
+
+        before = snapshot()
+        svg, cfg = tdir / "v001/tagline.svg", p / "project.toml"
+        original = cfg.read_text(encoding="utf-8")
+        self.assertIn(b"#111111", before[svg])
+        cfg.write_text(original.replace('ink = "#111111"', 'ink = "#121212"'), encoding="utf-8")
+        for command in (("latest", "demo"), export, render, ("index", "--preview"), choose):
+            with self.subTest(command=command):
+                self.assertIn("#111111 未在项目色板中登记", ws.logo(*command, ok=False).stderr)
+                self.assertEqual(snapshot(), before)
+        # 工作区修改过的色板或图稿都不能污染暂存区验证。
+        check = ("check", "--scope", "projects", "--staged")
+        ws.logo(*check)
+        ws.logo("export", "demo", "favicon")
+        cfg.write_text(original, encoding="utf-8")
+        svg.write_bytes(before[svg].replace(b"#111111", b"#999999"))
+        ws.logo(*check)
+        # 只剩图形、没有转曲依据时，不应把损坏当作发布改字并回退。
+        svg.write_text(TRIANGLE.format(c=PRIMARY), encoding="utf-8")
+        broken = snapshot()
+        for command in (("latest", "demo"), export):
+            self.assertIn("没有转曲记录", ws.logo(*command, ok=False).stderr)
+            self.assertEqual(snapshot(), broken)
+        svg.write_text(TAGLINE_SVG.format(text="Wrong words"))
+        broken = snapshot()
+        for command in (("latest", "demo"), export, render):
+            self.assertIn("对不上", ws.logo(*command, ok=False).stderr)
+            self.assertEqual(snapshot(), broken)
+        for encoding in (b"unknown", b"UTF-7"):
+            svg.write_bytes(b'<?xml version="1.0" encoding="' + encoding + b'"?>' + before[svg])
+            rejected = ws.logo("latest", "demo", ok=False)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("tagline.svg: XML 解析失败", rejected.stderr)
+            self.assertNotIn("Traceback", rejected.stderr)
+        svg.write_bytes(before[svg])
+        ws.logo("latest", "demo")
+        ws.logo(*export)
+
+    def test_invalid_viewbox_blocks_release_switch_and_delivery_without_mutation(self):
+        ws, p = self.ws, self.p
+        group = self.new_tagline("classic")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(group / "v001/notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "002")
+        ws.logo("latest", "demo")
+        self.assertEqual(self.commit("selected independent version").returncode, 0)
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = p / "releases/r2"
+        with (r2 / "release.md").open("a") as f:
+            f.write("\n依据：decisions/002-tagline.md\n")
+        fill_doc(r2 / "release.md")
+        fill_doc(r2 / "guide.md")
+        target = r2 / "layouts/tagline.svg"
+        good = target.read_bytes()
+        self.assertIn(b'viewBox="0 0 200 40"', good)
+        cancel = ("tagline", "select", "demo", "--release", "--decision", "002")
+        render = ("render", "demo", "tagline", "--format", "svg")
+        ws.logo("latest", "demo")
+        ws.logo("export", "demo", "svg")
+        ws.logo(*render)
+        ws.logo("index")
+
+        def snapshot():
+            return {f: f.read_bytes() for d in (p / "latest", p / "dist", group) for f in d.rglob("*") if f.is_file()}
+
+        before = snapshot()
+        for invalid in (b"0 0 0 40", b"0 0 200 -1", b"0 0 200", b"0 0 inf 40"):
+            target.write_bytes(good.replace(b"0 0 200 40", invalid))
+            failed = ws.logo(*cancel, ok=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("viewBox", failed.stderr)
+            self.assertEqual(snapshot(), before)
+        for args in (("latest", "demo"), ("export", "demo", "svg"), render, ("check", "demo")):
+            result = ws.logo(*args, ok=False)
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertIn("viewBox", result.stdout + result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(snapshot(), before)
+        ws.git("projects", "add", "-A")
+        target.write_bytes(good)  # 工作区修好仍须拒绝暂存的坏稿
+        blocked = ws.commit("projects", "invalid canvas", add=False)
+        self.assertIn("viewBox", "\n".join(ws.blocked(blocked)))
+        ws.logo(*cancel)
+        ws.logo("latest", "demo")
+        ws.logo("export", "demo", "svg")
+        self.assertEqual((p / "dist/r2/svg/demo-tagline-color.svg").read_bytes(), good)
+        result = self.commit("valid canvas")
+        self.assertEqual(result.returncode, 0, ws.blocked(result))
+
+    def test_switch_to_release_validates_each_target_before_writing(self):
+        ws = self.ws
+        group = self.new_tagline("oneline")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(group / "v001/notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "002")
+        base = self.r1 / "layouts/tagline.svg"
+        override = base.with_name("tagline.reversed.svg")
+        override.write_bytes(base.read_bytes().replace(PRIMARY.encode(), b"#FFFFFF"))
+        ws.logo("latest", "demo")
+        r = self.commit("independent and release versions")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        records = {f: f.read_bytes() for f in group.glob("tagline.*")}
+        cancel = ("tagline", "select", "demo", "--release", "--decision", "002")
+        for svg in (base, override):
+            good = svg.read_bytes()
+            for value in (None, b"", b'<?xml version="1.0" encoding="unknown"?><svg/>',
+                          good.replace(b"0 0 200 40", b"0 0 200 0"),
+                          TAGLINE_SVG.format(text="Wrong words").encode(),
+                          TAGLINE_SVG.format(text="日日精进").replace(PRIMARY, "#ABCDEF").encode()):
+                with self.subTest(file=svg.name, value=value):
+                    if value is None:
+                        svg.unlink()
+                    else:
+                        svg.write_bytes(value)
+                    try:
+                        rejected = ws.logo(*cancel, ok=False)
+                        self.assertNotEqual(rejected.returncode, 0)
+                        self.assertIn(svg.name, rejected.stderr)
+                        self.assertNotIn("Traceback", rejected.stderr)
+                        self.assertEqual({f: f.read_bytes() for f in records}, records)
+                    finally:
+                        svg.write_bytes(good)
+        ws.logo(*cancel)
+        ws.logo("latest", "demo")
+        self.assertEqual((self.p / "latest/demo-tagline-reversed-latest.svg").read_bytes(), override.read_bytes())
+        override.unlink()
+        render = ("render", "demo", "tagline", "--format", "svg", "--mode")
+        ws.logo(*render, "color")
+        ws.logo(*render, "mono")
+        self.assertIn(override.name, ws.logo(*render, "reversed", ok=False).stderr)
+
+    def test_selected_assets_require_matching_staged_decisions(self):
+        ws, p = self.ws, self.p
+        groups = {"icon": p / "icons/001-app", "motion": p / "motions/001-intro",
+                  "tagline": self.new_tagline("oneline")}
+        ws.logo("icon", "new", "demo", "app", "--uses", "app")
+        ws.logo("motion", "new", "demo", "intro")
+        for kind, directory in groups.items():
+            fill_doc(directory / f"{kind}.md")
+            ws.logo(kind, "version", "demo", "001")
+            fill_doc(directory / "v001/notes.md")
+        r = self.commit("drafts")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        for kind in groups:
+            ws.logo(kind, "select", "demo", "001", "v001", "--decision", "002")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        ws.git("projects", "add", "demo/latest", "README.md", *(str(d / f"{k}.toml") for k, d in groups.items()))
+        reasons = ws.blocked(ws.commit("projects", "only selected flags", add=False))
+        for kind in groups:
+            self.assertTrue(any(f"{kind}.md" in line and "选定 v001" in line for line in reasons), reasons)
+        md = groups["icon"] / "icon.md"
+        good = md.read_bytes()
+        md.write_bytes(good.replace("选定 v001".encode(), "选定 v002".encode()))
+        ws.git("projects", "add", "demo")
+        md.write_bytes(good)
+        self.assertIn("选定 v001", "\n".join(ws.blocked(ws.commit("projects", "wrong record", add=False))))
+        r = self.commit("select with existing decision")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("tagline", "select", "demo", "--release", "--decision", "002")
+        ws.logo("latest", "demo")
+        ws.logo("index")
+        ws.git("projects", "add", "demo/latest", "README.md", str(groups["tagline"] / "tagline.toml"))
+        self.assertIn("取消选定", "\n".join(ws.blocked(ws.commit("projects", "missing cancellation", add=False))))
+        r = self.commit("switch back to release")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        ws.logo("release", "demo", "--from", "r1")
+        ws.logo("icon", "follow", "demo", "001", "--result", "keep", "--note", "保留")
+        ws.git("projects", "add", "demo/icons")
+        r = ws.commit("projects", "follow unstaged release", add=False)
+        self.assertTrue(any("r2" in line and "未暂存" in line for line in ws.blocked(r)), ws.blocked(r))
 
     def test_independent_tagline_takes_precedence_and_can_switch_back(self):
         ws, p = self.ws, self.p
@@ -362,6 +956,36 @@ class LatestTest(unittest.TestCase):
         self.p = self.ws.new_project()
         self.ws.new_version()
         assert self.ws.commit("projects", "[demo] A-v001").returncode == 0
+
+    def test_missing_committed_layouts_cannot_replace_deliveries(self):
+        ws, p = self.ws, self.p
+        prepare_release(ws, extra={"icon.svg": TRIANGLE.format(c=PRIMARY),
+                                   "primary.mono.svg": TRIANGLE.format(c="#FFFFFF")})
+        commands = [("latest", "demo"), ("export", "demo", "svg")]
+        render = ("render", "demo", "primary", "--mode", "mono", "--format", "svg")
+        for args in [*commands, render]:
+            ws.logo(*args)
+
+        def snapshot():
+            return {f: f.read_bytes() for d in (p / "dist", p / "latest") for f in d.rglob("*") if f.is_file()}
+
+        before = snapshot()
+        for name in ("icon.svg", "primary.mono.svg"):
+            source = p / "releases/r1/layouts" / name
+            data = source.read_bytes()
+            source.unlink()
+            try:
+                for args in commands:
+                    self.assertIn(name, ws.logo(*args, ok=False).stderr)
+                if name == "primary.mono.svg":
+                    self.assertIn(name, ws.logo(*render, ok=False).stderr)
+                else:
+                    ws.logo(*render)  # 单独渲染主版不依赖 icon.svg
+                self.assertEqual(snapshot(), before)
+            finally:
+                source.write_bytes(data)
+        ws.logo("latest", "demo")
+        self.assertEqual(snapshot(), before)
 
     def test_latest_follows_current_release(self):
         ws, p = self.ws, self.p
@@ -1175,6 +1799,9 @@ class ExportTest(unittest.TestCase):
 
         class P:
             cfg = {"export": {}}
+
+            def optional_artwork(self, path):
+                return path.read_bytes() if path.is_file() else None
 
             def mode_map(self, mode):
                 return {}

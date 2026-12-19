@@ -21,7 +21,6 @@ import logo
 
 MOTION_DIR_RE = re.compile(r"^\d{3}-[a-z0-9-]+$")
 VERSION_RE = re.compile(r"^v\d{3}$")
-NOTES_RELEASE_RE = re.compile(r"^- \*\*依据的标志发布\*\*: (r\d+)\s*$", re.M)
 FOLLOW_RESULTS = {"follow": "跟进", "keep": "不跟进"}
 
 # ---- SMIL 子集 -------------------------------------------------------------
@@ -622,7 +621,9 @@ def build_gif(text: str, out: Path, cfg: dict | None = None) -> tuple[float, boo
     end, loops = timeline(anims)
     fps = cfg["fps"]
     n = max(1, round(end * fps))
-    times = [i / fps for i in range(n)] if loops else [min(end, i / fps) for i in range(n + 1)]
+    times = [i / fps for i in range(n)]
+    if not loops:
+        times.append(end)  # 时长不一定是整帧，停留在真正的结束画面
     delay = max(2, round(100 / fps))  # GIF 以 1/100 秒计；多数播放器把小于 2 的延迟当作 10
     bg = None if cfg["gif_background"] in ("none", "transparent") else cfg["gif_background"]
     with tempfile.TemporaryDirectory() as td:
@@ -645,8 +646,7 @@ def describe_timeline(end: float, loops: bool) -> str:
 # 读取
 # ---------------------------------------------------------------------------
 def project_motions(p: "logo.Project") -> list[Path]:
-    d = p.dir / "motions"
-    return sorted(c for c in d.iterdir() if c.is_dir() and MOTION_DIR_RE.match(c.name)) if d.exists() else []
+    return p.asset_groups("motion", MOTION_DIR_RE)
 
 
 def motion_dir(p: "logo.Project", ref: str) -> Path:
@@ -657,10 +657,7 @@ def motion_dir(p: "logo.Project", ref: str) -> Path:
 
 
 def motion_cfg(mdir: Path) -> dict:
-    cfg = logo.load_toml(mdir / "motion.toml")
-    if not isinstance(cfg.get("motion"), dict) or not isinstance(cfg.get("state"), dict):
-        raise logo.LogoError(f"{logo.rel(mdir / 'motion.toml')} 缺少 [motion] 或 [state]")
-    return cfg
+    return logo.asset_config(mdir, "motion")
 
 
 def write_motion_cfg(mdir: Path, cfg: dict) -> None:
@@ -675,7 +672,7 @@ def write_motion_cfg(mdir: Path, cfg: dict) -> None:
 
 
 def versions(mdir: Path) -> list[Path]:
-    return sorted(v for v in mdir.iterdir() if v.is_dir() and VERSION_RE.match(v.name)) if mdir.exists() else []
+    return logo.project_subdirs(mdir, VERSION_RE)
 
 
 def version_dir(mdir: Path, vid: str) -> Path:
@@ -686,22 +683,16 @@ def version_dir(mdir: Path, vid: str) -> Path:
 
 
 def version_release(vdir: Path) -> str:
-    notes = vdir / "notes.md"
-    m = NOTES_RELEASE_RE.search(logo.read_utf8(notes)) if notes.exists() else None
-    return m.group(1) if m else ""
+    return logo.asset_version_release(vdir)
 
 
-def selected_motions(p: "logo.Project", exists=None) -> list[tuple[Path, Path]]:
-    """选定的动态标志 [(目录, 版本目录)]；配置损坏的跳过（由 check 报告）。"""
-    exists = exists or (lambda f: f.exists())
+def selected_motions(p: "logo.Project", exists=None, read=None) -> list[tuple[Path, Path]]:
+    """读取所有选定的动态标志，缺少配置或母版时停止生成。"""
     out = []
     for mdir in project_motions(p):
-        try:
-            sel = motion_cfg(mdir)["state"].get("selected", "")
-        except logo.LogoError:
-            continue
-        if sel and exists(mdir / sel / "motion.svg"):
-            out.append((mdir, mdir / sel))
+        cfg = logo.asset_config(mdir, "motion", read)
+        if vdir := logo.selected_asset(mdir, "motion", cfg, read, exists):
+            out.append((mdir, vdir))
     return out
 
 
@@ -770,7 +761,8 @@ def build_target(p: "logo.Project", out: Path) -> None:
 
 def export_sources(p: "logo.Project") -> dict[str, dict]:
     """manifest 记录 motion 目标里每个动态标志来自哪个版本、依据哪次标志发布。"""
-    return {mdir.name: {"motion": mdir.name, "version": vdir.name, "release": motion_cfg(mdir)["state"].get("release", "")}
+    return {mdir.name: {"motion": mdir.name, "version": vdir.name,
+                        "release": logo.checked_asset_release(vdir)}
             for mdir, vdir in selected_motions(p)}
 
 
@@ -792,6 +784,7 @@ def validate_selected(p: "logo.Project", targets: list[str]) -> None:
         return
     errors: list[str] = []
     for _, vdir in selected_motions(p):
+        logo.checked_asset_release(vdir)
         svg = vdir / "motion.svg"
         logo.check_svg(svg, svg_palette(p), errors, [], animated=True)
         errors += [f"{logo.rel(svg)}: {m}" for m in smil_problems(logo.read_utf8(svg), motion_palette(p))]
@@ -834,15 +827,7 @@ def check_motions(p: "logo.Project", errors: list[str], warnings: list[str], sta
             continue
         st = cfg["state"]
         md = mdir / "motion.md"
-        raw = logo.staged_bytes(md) if staged else (md.read_bytes() if md.exists() else None)
-        try:
-            refs = logo.DECISION_REF_RE.findall(logo.decode_utf8(raw, md)) if raw is not None else []
-        except logo.LogoError as e:
-            errors.append(str(e))
-            refs = []
-        for ref in refs:
-            if not logo.present(p.dir / "decisions" / ref, staged):
-                errors.append(f"{logo.rel(md)}: 引用的决策记录不存在 decisions/{ref}" + ("（或未暂存）" if staged else ""))
+        logo.check_selection_record(p, md, st, errors, staged)
         release = st.get("release", "")
         try:
             p.release_dir(release)
@@ -1114,13 +1099,20 @@ def cmd_compare(a) -> None:
     print(f"需要看动画时逐个 ./logo motion preview {p.slug} {mdir.name[:3]}/<版本>，GIF 一并发给用户")
 
 
+@logo.project_lock()
 def cmd_select(a) -> None:
     p = logo.Project(a.slug)
     mdir = motion_dir(p, a.motion)
     vdir = version_dir(mdir, a.version)
     if not (vdir / "motion.svg").exists():
         raise logo.LogoError(f"{logo.rel(vdir)} 缺少 motion.svg")
-    if (problems := smil_problems(logo.read_utf8(vdir / "motion.svg"), motion_palette(p))):
+    based = logo.checked_asset_release(vdir)
+    svg = vdir / "motion.svg"
+    errors: list[str] = []
+    logo.check_svg(svg, svg_palette(p), errors, [], animated=True)
+    if errors:
+        raise logo.LogoError("不能选定：\n  " + "\n  ".join(dict.fromkeys(errors)))
+    if (problems := smil_problems(logo.read_utf8(svg), motion_palette(p))):
         raise logo.LogoError("母版不在支持的 SMIL 子集内：\n  " + "\n  ".join(problems))
     hits = sorted((p.dir / "decisions").glob(f"{a.decision}-*.md")) if re.fullmatch(r"\d{3}", a.decision) else []
     if len(hits) != 1:
@@ -1128,7 +1120,7 @@ def cmd_select(a) -> None:
     cfg = motion_cfg(mdir)
     st = cfg["state"]
     st["selected"] = vdir.name
-    if st.get("pending") and version_release(vdir) == st["pending"]:
+    if st.get("pending") and based == st["pending"]:
         st["pending"] = ""
     write_motion_cfg(mdir, cfg)
     logo.append_text(mdir / "motion.md", f"\n\n### {logo.today()} 选定 {vdir.name}\n- **决策**：decisions/{hits[0].name}\n")
@@ -1138,6 +1130,7 @@ def cmd_select(a) -> None:
     print("仓库首页会播放选定的动态标志：运行 ./logo index 后一起提交")
 
 
+@logo.project_lock()
 def cmd_follow(a) -> None:
     p = logo.Project(a.slug)
     mdir = motion_dir(p, a.motion)

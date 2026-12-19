@@ -19,7 +19,6 @@ import logo
 
 TAGLINE_DIR_RE = re.compile(r"^\d{3}-[a-z0-9-]+$")
 VERSION_RE = re.compile(r"^v\d{3}$")
-NOTES_RELEASE_RE = re.compile(r"^- \*\*标语登记于\*\*: (r\d+)\s*$", re.M)
 FOLLOW_RESULTS = {"follow": "跟进", "keep": "不跟进"}
 LINE_GAP = 0.3   # 起稿时行与行之间的空隙（相对首行字号）
 SUB_SIZE = 0.48  # 起稿时第二行起的字号（相对首行字号）
@@ -30,8 +29,7 @@ MODE_LABELS = {"color": "彩色", "mono": "单色", "reversed": "反白（深色
 # 读取
 # ---------------------------------------------------------------------------
 def project_taglines(p: "logo.Project") -> list[Path]:
-    d = p.dir / "taglines"
-    return sorted(c for c in d.iterdir() if c.is_dir() and TAGLINE_DIR_RE.match(c.name)) if d.exists() else []
+    return p.asset_groups("tagline", TAGLINE_DIR_RE)
 
 
 def tagline_dir(p: "logo.Project", ref: str) -> Path:
@@ -42,25 +40,26 @@ def tagline_dir(p: "logo.Project", ref: str) -> Path:
 
 
 def tagline_cfg(tdir: Path) -> dict:
-    cfg = logo.load_toml(tdir / "tagline.toml")
-    if not isinstance(cfg.get("tagline"), dict) or not isinstance(cfg.get("state"), dict):
-        raise logo.LogoError(f"{logo.rel(tdir / 'tagline.toml')} 缺少 [tagline] 或 [state]")
-    return cfg
+    return logo.asset_config(tdir, "tagline")
 
 
-def write_tagline_cfg(tdir: Path, cfg: dict) -> None:
-    """tagline.toml 由命令维护（结构固定），整体重写。"""
+def tagline_config_text(cfg: dict) -> str:
+    """允许切换前先准备好所有配置，按切换后的数据验证生效来源。"""
     c, st = cfg["tagline"], cfg["state"]
     q = lambda v: json.dumps(v, ensure_ascii=False)  # noqa: E731  TOML 基本字符串与 JSON 转义兼容
-    (tdir / "tagline.toml").write_text(
+    return (
         "# 标语图元数据（唯一事实来源），由 ./logo tagline 命令维护，请勿手改\n"
         f'[tagline]\nname = {q(c["name"])}\ntitle = {q(c["title"])}\ncreated = {q(c["created"])}\n\n'
         f'[state]\nrelease = {q(st["release"])}\nselected = {q(st.get("selected", ""))}\n'
-        f'pending = {q(st.get("pending", ""))}\nupdated = {q(logo.today())}\n', encoding="utf-8")
+        f'pending = {q(st.get("pending", ""))}\nupdated = {q(logo.today())}\n')
+
+
+def write_tagline_cfg(tdir: Path, cfg: dict) -> None:
+    (tdir / "tagline.toml").write_text(tagline_config_text(cfg), encoding="utf-8")
 
 
 def versions(tdir: Path) -> list[Path]:
-    return sorted(v for v in tdir.iterdir() if v.is_dir() and VERSION_RE.match(v.name)) if tdir.exists() else []
+    return logo.project_subdirs(tdir, VERSION_RE)
 
 
 def version_dir(tdir: Path, vid: str) -> Path:
@@ -70,23 +69,17 @@ def version_dir(tdir: Path, vid: str) -> Path:
     return v
 
 
-def version_release(vdir: Path) -> str:
-    notes = vdir / "notes.md"
-    m = NOTES_RELEASE_RE.search(logo.read_utf8(notes)) if notes.exists() else None
-    return m.group(1) if m else ""
+def version_release(vdir: Path, read=None) -> str:
+    return logo.asset_version_release(vdir, read)
 
 
-def selected_taglines(p: "logo.Project", exists=None) -> list[tuple[Path, Path]]:
-    """选定的独立标语图 [(目录, 版本目录)]；正常只有一个（多选由 check 报错），配置损坏的跳过。"""
-    exists = exists or (lambda f: f.exists())
+def selected_taglines(p: "logo.Project", read=None) -> list[tuple[Path, Path]]:
+    """缺少选定记录或原稿时不能擅自回退到发布版式。"""
     out = []
     for tdir in project_taglines(p):
-        try:
-            sel = tagline_cfg(tdir)["state"].get("selected", "")
-        except logo.LogoError:
-            continue
-        if isinstance(sel, str) and VERSION_RE.fullmatch(sel) and exists(tdir / sel / "tagline.svg"):
-            out.append((tdir, tdir / sel))
+        cfg = logo.asset_config(tdir, "tagline", read)
+        if vdir := logo.selected_asset(tdir, "tagline", cfg, read):
+            out.append((tdir, vdir))
     return out
 
 
@@ -112,9 +105,18 @@ def slogan_of(p: "logo.Project", rid: str, read=None) -> dict[str, str]:
 
 
 def same_slogan(a: dict[str, str], b: dict[str, str]) -> bool:
-    """两次登记的标语是否相同：空格、标点不计；拼音的大小写算改动（标语图要重新转曲），中文、英文不分大小写。"""
-    return {logo.slogan_key(v) for v in a.values()} == {logo.slogan_key(v) for v in b.values()} \
-        and logo.slogan_letters(a.get("拼音", "")) == logo.slogan_letters(b.get("拼音", ""))
+    """比较登记文字，保留小数点和拼音大小写，数字声调按另一份登记的音节核对。"""
+    def key(slogan):
+        return {k: logo.slogan_letters(v, pinyin=True) if k == "拼音" else logo.slogan_key(v)
+                for k, v in slogan.items()}
+
+    if key(a) != key(b):
+        return False
+    if "拼音" in a:
+        for registered, other in ((a["拼音"], b["拼音"]), (b["拼音"], a["拼音"])):
+            if not re.fullmatch(logo.pinyin_pattern(registered), logo.slogan_outline_key(other)):
+                return False
+    return True
 
 
 def default_read(f: Path) -> bytes | None:
@@ -124,6 +126,41 @@ def default_read(f: Path) -> bytes | None:
 # ---------------------------------------------------------------------------
 # 生效的标语图
 # ---------------------------------------------------------------------------
+def version_problems(p: "logo.Project", vdir: Path, rid: str, slogan: dict[str, str], text: str,
+                     read=None) -> list[str]:
+    """跟进后复制的稿件会登记新发布，须沿初始的“基于”记录核对仍沿用的数字。"""
+    where = logo.rel(vdir / "tagline.svg")
+    reader = read or (logo.staged_bytes if logo.STAGED_CHECK else default_read)
+
+    def required(path: Path) -> str:
+        data = reader(path)
+        if data is None:
+            raise logo.LogoError(f"{where}: 无法核对原稿数字，缺少 {logo.rel(path)}")
+        return logo.decode_utf8(data, path)
+
+    def sources():
+        source, original = vdir, text
+        while True:
+            notes = source / "notes.md"
+            record = required(notes)
+            based = logo.asset_release(record)
+            if not logo.RELEASE_RE.fullmatch(based):
+                raise logo.LogoError(f"{logo.rel(notes)}: 缺少版本依据的发布，无法核对原稿数字")
+            if based == rid:
+                if source != vdir:
+                    yield slogan, original
+            else:
+                release = p.dir / "releases" / based / "release.md"
+                yield logo.release_slogan(required(release)), original
+            base = logo.ASSET_BASE_RE.search(record.partition("\n## ")[0])
+            if not base or base[1] >= source.name:
+                break
+            source = source.parent / base[1]
+            original = required(source / "tagline.svg")
+
+    return logo.slogan_problems(slogan, text, where, "tagline", sources=sources())
+
+
 def effective(p: "logo.Project", ldir: Path, read=None) -> tuple[str, dict] | None:
     """某次发布（ldir 是它的 layouts/）实际使用的标语图 (SVG 文本, 来源)：
     选定的独立标语图（文字须与该发布登记的标语一致）→ 该发布的 tagline.svg → None。read(path) 返回字节或 None。"""
@@ -131,15 +168,31 @@ def effective(p: "logo.Project", ldir: Path, read=None) -> tuple[str, dict] | No
     rdir = ldir.parent
     slogan = logo.read_release_slogan(rdir, lambda f: logo.decode_utf8(read(f) or b"", f))
     if slogan:
-        for tdir, vdir in selected_taglines(p, lambda f: read(f) is not None):
+        chosen = selected_taglines(p, read)
+        if len(chosen) > 1:
+            raise logo.LogoError(f"{p.slug} 同时选定多个独立标语图，无法确定生效稿")
+        for tdir, vdir in chosen:
             svg = vdir / "tagline.svg"
-            text = logo.decode_utf8(read(svg) or b"", svg)
-            if not logo.slogan_problems(slogan, text, "", "tagline"):
-                return text, {"tagline": tdir.name, "version": vdir.name,
-                              "release": tagline_cfg(tdir)["state"].get("release", "")}
-    data = read(ldir / "tagline.svg")
+            data = read(svg)
+            if data is None:
+                raise logo.LogoError(f"缺少选定稿 {logo.rel(svg)}")
+            text = logo.decode_utf8(data, svg)
+            release = logo.checked_asset_release(vdir, logo.STAGED_CHECK, read)
+            problems = version_problems(p, vdir, rdir.name, slogan, text, read)
+            if problems and release != rdir.name:
+                # 只有原稿符合其制作依据时，才能将不匹配归因于另一次发布改字。
+                original = slogan_of(p, release, read)
+                if not version_problems(p, vdir, release, original, text, read):
+                    continue
+            logo.check_svg(svg, set(p.palette.values()), problems, [], data=data)
+            if problems:
+                raise logo.LogoError("选定的标语图未通过检查：\n  " + "\n  ".join(dict.fromkeys(problems)))
+            return text, {"tagline": tdir.name, "version": vdir.name, "release": release}
+    svg = ldir / "tagline.svg"
+    data = p.optional_artwork(svg, read)
     if data is not None:
-        return logo.decode_utf8(data, ldir / "tagline.svg"), {"layout": f"{rdir.name}/tagline.svg"}
+        logo.check_svg_canvas(svg, data)
+        return logo.decode_utf8(data, svg), {"layout": f"{rdir.name}/tagline.svg"}
     return None
 
 
@@ -152,8 +205,7 @@ def case_warnings(p: "logo.Project", ldir: Path, read=None) -> list[str]:
     text, origin = hit
     slogan = slogan_of(p, ldir.parent.name, read)
     if "tagline" in origin:
-        tdir = p.dir / "taglines" / origin["tagline"]
-        based = version_release(tdir / origin["version"]) or origin["release"]
+        based = origin["release"]
         if not same_slogan(slogan_of(p, based, read), slogan):
             return []
     return logo.slogan_case_warnings(slogan, text, f"{p.slug} {describe(origin)}")
@@ -165,7 +217,7 @@ def describe(origin: dict) -> str:
     return f"发布版式 {origin['layout']}"
 
 
-def mode_texts(p: "logo.Project", ldir: Path, read=None) -> tuple[dict[str, bytes], dict] | None:
+def mode_texts(p: "logo.Project", ldir: Path, read=None, *, only_mode: str | None = None) -> tuple[dict[str, bytes], dict] | None:
     """生效标语图在各配色下的内容 ({配色: 字节}, 来源)；发布版式的配色覆盖文件 tagline.<配色>.svg 照常优先。"""
     read = read or default_read
     hit = effective(p, ldir, read)
@@ -174,7 +226,11 @@ def mode_texts(p: "logo.Project", ldir: Path, read=None) -> tuple[dict[str, byte
     text, origin = hit
     out = {}
     for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
-        override = read(ldir / f"tagline.{mode}.svg") if mode != "color" and "layout" in origin else None
+        if only_mode is not None and mode != only_mode:
+            continue
+        override = None
+        if mode != "color" and "layout" in origin:
+            override = p.optional_artwork(ldir / f"tagline.{mode}.svg", read)
         out[mode] = override if override is not None else logo.recolor_text(text, p.mode_map(mode)).encode("utf-8")
     return out, origin
 
@@ -231,24 +287,40 @@ def stale_delivery(p: "logo.Project") -> bool:
 # ---------------------------------------------------------------------------
 # 检查
 # ---------------------------------------------------------------------------
+def follow_todo(p: "logo.Project", tdir: Path, release: str, cur: str, slogan: dict[str, str]) -> tuple[str, str] | None:
+    """check 和 status 共用。取消标语时仍要记录决定，但不能按空标语起稿。"""
+    if not cur or not release or cur == release or same_slogan(slogan_of(p, release), slogan):
+        return None
+    change = "的标语已改" if slogan else "没有登记标语，独立标语图暂不生效"
+    result = "follow|keep" if slogan else "keep"
+    return (f"当前发布 {cur} {change}（上次核对到 {release}）",
+            f'问用户后 ./logo tagline follow {p.slug} {tdir.name[:3]} --result {result} --note "…"')
+
+
 def check_taglines(p: "logo.Project", errors: list[str], warnings: list[str], staged: bool = False) -> None:
     taglines = project_taglines(p)
     if not taglines:
         return
     palette = set(p.palette.values())
     cur = p.cfg.get("state", {}).get("current_release", "")
+    cur_slogan = slogan_of(p, cur) if cur and not staged else {}
     committed = set(logo.projects_paths("ls-tree", "-r", "--name-only", "-z", "HEAD")) if staged else set()
-    read = (lambda f: logo.decode_utf8(logo.staged_bytes(f) or b"", f)) if staged else \
-        (lambda f: logo.read_utf8(f) if f.exists() else "")
+    reader = logo.staged_bytes if staged else default_read
+
+    def read(f: Path) -> str:
+        return logo.decode_utf8(reader(f) or b"", f)
+
     chosen = []
+    picks, switches = set(), set()
     for tdir in taglines:
+        if staged and not logo.staged_dir(tdir):
+            continue
         where = logo.rel(tdir)
-        if not staged or logo.staged_dir(tdir):
-            missing = [n for n in ("tagline.toml", "tagline.md") if not logo.present(tdir / n, staged)]
-            if missing:
-                errors.append(f"{where}: 缺少 {'、'.join(missing)}" + ("（未暂存）" if staged else ""))
-                if "tagline.toml" in missing:
-                    continue
+        missing = [n for n in ("tagline.toml", "tagline.md") if not logo.present(tdir / n, staged)]
+        if missing:
+            errors.append(f"{where}: 缺少 {'、'.join(missing)}" + ("（未暂存）" if staged else ""))
+            if "tagline.toml" in missing:
+                continue
         try:
             cfg = tagline_cfg(tdir)
         except logo.LogoError as e:
@@ -258,17 +330,12 @@ def check_taglines(p: "logo.Project", errors: list[str], warnings: list[str], st
         sel = st.get("selected", "")
         if sel:
             chosen.append(f"{tdir.name}/{sel}")
-        if staged and not logo.staged_dir(tdir):
-            continue
         md = tdir / "tagline.md"
-        try:
-            refs = logo.DECISION_REF_RE.findall(read(md)) if logo.present(md, staged) else []
-        except logo.LogoError as e:
-            errors.append(str(e))
-            refs = []
-        for ref in refs:
-            if not logo.present(p.dir / "decisions" / ref, staged):
-                errors.append(f"{logo.rel(md)}: 引用的决策记录不存在 decisions/{ref}" + ("（或未暂存）" if staged else ""))
+        for action, target, ref in logo.check_selection_record(p, md, st, errors, staged):
+            if action == "选定":
+                picks.add((f"{tdir.name}/{target}", ref))
+            elif "/" in target:
+                switches.add((target, ref))
         release = st.get("release", "")
         try:
             p.release_dir(release)
@@ -292,36 +359,44 @@ def check_taglines(p: "logo.Project", errors: list[str], warnings: list[str], st
                         errors.append(f"{logo.rel(dark)}: {problem}")
                 except logo.LogoError as e:
                     errors.append(str(e))
-            vrel = version_release(vdir) or release
             new = svg.relative_to(logo.PROJECTS).as_posix() not in committed
             try:
+                vrel = version_release(vdir, reader) or release
+                slogan = slogan_of(p, vrel, reader)
                 text = read(svg)
+                problems = version_problems(p, vdir, vrel, slogan, text, reader)
             except logo.LogoError as e:
                 errors.append(str(e))
                 continue
-            for msg in logo.slogan_problems(slogan_of(p, vrel), text, logo.rel(svg), "tagline"):
+            for msg in problems:
                 (errors if staged and new else warnings).append(msg + f"（依据 {vrel} 登记的标语）")
         if sel:
             svg = tdir / sel / "tagline.svg"
             if not VERSION_RE.match(sel) or not logo.present(svg, staged):
                 errors.append(f"{where}: 选定版本 {sel} 不存在" + ("或没有暂存" if staged else ""))
-            elif cur and not staged:
-                cur_slogan = slogan_of(p, cur)
-                if logo.slogan_problems(cur_slogan, logo.read_utf8(svg), "", "tagline"):
+            elif cur_slogan:
+                try:
+                    mismatch = version_problems(p, svg.parent, cur, cur_slogan, logo.read_utf8(svg))
+                except logo.LogoError as e:
+                    errors.append(str(e))
+                    mismatch = []
+                if mismatch:
                     fallback = "改用发布里的 tagline.svg" if (p.release_dir(cur) / "layouts" / "tagline.svg").exists() \
                         else "首页与 latest/ 暂不显示标语图"
-                    fix = (f"问用户后 ./logo tagline follow {p.slug} {tdir.name[:3]} --result follow|keep --note \"…\"" if release != cur
-                           else f"按新标语 ./logo tagline version {p.slug} {tdir.name[:3]} --draft 出版本并选定，"
+                    msg = f"{where}: 选定的 {sel} 与当前发布 {cur} 登记的标语不一致，暂不生效（{fallback}）"
+                    if release == cur:
+                        msg += (f"。按新标语 ./logo tagline version {p.slug} {tdir.name[:3]} --draft 出版本并选定，"
                                 f"或 ./logo tagline select {p.slug} --release --decision <编号> 取消选定")
-                    warnings.append(f"{where}: 选定的 {sel} 与当前发布 {cur} 登记的标语不一致，暂不生效（{fallback}）；{fix}")
-        elif versions(tdir) and not staged:
+                    warnings.append(msg)
+        elif cur_slogan and versions(tdir):
             warnings.append(f"{where}: 已有 {len(versions(tdir))} 个版本，尚未选定；"
                             f"给用户看后 ./logo tagline select {p.slug} {tdir.name[:3]} <版本> --decision <编号>")
-        if cur and release and release != cur and not staged and not same_slogan(slogan_of(p, release), slogan_of(p, cur)):
-            warnings.append(f"{where}: 标语登记于 {release}，当前发布 {cur} 的标语已改；"
-                            f"问用户是否跟进后 ./logo tagline follow {p.slug} {tdir.name[:3]} --result follow|keep --note \"…\"")
-        if st.get("pending") and not staged:
+        if not staged and (todo := follow_todo(p, tdir, release, cur, cur_slogan)):
+            warnings.append(f"{where}: {todo[0]}。{todo[1]}")
+        if st.get("pending") and cur_slogan:
             warnings.append(f"{where}: 已决定跟进 {st['pending']} 的标语，待出新版本并选定")
+    for target, ref in sorted(switches - picks):
+        errors.append(f"{p.slug}: 缺少改用 {target} 的选定记录（decisions/{ref}），请一起提交切换两端的配置和说明")
     if len(chosen) > 1:
         errors.append(f"{logo.rel(p.dir / 'taglines')}: 同时只能选定一个标语图，现在有 {'、'.join(chosen)}；"
                       f"用 ./logo tagline select 重新选定")
@@ -329,14 +404,22 @@ def check_taglines(p: "logo.Project", errors: list[str], warnings: list[str], st
 
 def todos(p: "logo.Project") -> list[tuple[str, str]]:
     """./logo status 的标语图待办 [(说明, 命令)]；只读、不渲染。"""
+    taglines = project_taglines(p)
+    if not taglines:
+        return []
     out = []
     cur = p.cfg.get("state", {}).get("current_release", "")
-    for tdir in project_taglines(p):
+    cur_slogan = slogan_of(p, cur) if cur else {}
+    for tdir in taglines:
         n = tdir.name[:3]
         try:
             st = tagline_cfg(tdir)["state"]
         except logo.LogoError:
             out.append((f"{tdir.name}：tagline.toml 无效", f"./logo check {p.slug}"))
+            continue
+        if todo := follow_todo(p, tdir, st.get("release", ""), cur, cur_slogan):
+            out.append((f"标语图 {tdir.name}：{todo[0]}", todo[1]))
+        if cur and not cur_slogan:
             continue
         vs = [v.name for v in versions(tdir)]
         sel = st.get("selected", "")
@@ -348,9 +431,6 @@ def todos(p: "logo.Project") -> list[tuple[str, str]]:
         elif (newer := [v for v in vs if v > sel]):
             out.append((f"标语图 {tdir.name}：选定 {sel} 之后又有新版本 {'、'.join(newer)}",
                         f"./logo tagline compare {p.slug} {n} {sel} {' '.join(newer)} 给用户看后决定"))
-        if cur and st.get("release") and st["release"] != cur and not same_slogan(slogan_of(p, st["release"]), slogan_of(p, cur)):
-            out.append((f"标语图 {tdir.name}：当前发布 {cur} 的标语已改（标语图依据 {st['release']}）",
-                        f"问用户后 ./logo tagline follow {p.slug} {n} --result follow|keep --note \"…\""))
         if st.get("pending"):
             out.append((f"标语图 {tdir.name}：已决定跟进 {st['pending']} 的标语，待出新版本并选定",
                         f"./logo tagline version {p.slug} {n} --draft"))
@@ -538,7 +618,7 @@ def cmd_list(a) -> None:
             continue
         c, st = cfg["tagline"], cfg["state"]
         vs = [v.name for v in versions(tdir)]
-        print(f"{tdir.name}  {c.get('title', '')}  标语登记于 {st.get('release')}  "
+        print(f"{tdir.name}  {c.get('title', '')}  上次核对到 {st.get('release')}  "
               f"版本：{'、'.join(vs) or '无'}  选定：{st.get('selected') or '—'}")
     if not project_taglines(p):
         print(f"{p.slug} 还没有独立标语图（./logo tagline new {p.slug} <英文短名> --title <中文名>）")
@@ -578,6 +658,8 @@ def cmd_version(a) -> None:
     rid = tagline_cfg(tdir)["state"]["release"]
     if a.based_on and a.draft:
         raise logo.LogoError("--from 与 --draft 不能同时使用")
+    if not slogan_of(p, rid):
+        raise logo.LogoError(f"{rid} 没有登记标语。请等新发布登记标语后再跟进、出版本")
     if a.based_on or (versions(tdir) and not a.draft):
         vdir = version_dir(tdir, a.based_on) if a.based_on else versions(tdir)[-1]
         svg, based = logo.read_utf8(vdir / "tagline.svg"), vdir.name
@@ -595,8 +677,11 @@ def cmd_version(a) -> None:
         based = f"{rid} 登记的标语（{', '.join(used)} 转曲起稿）"
     vdir = create_version(tdir, svg, based)
     print(f"已创建标语图版本：{tdir.name}/{vdir.name} → {logo.rel(vdir)}（基于 {based}）")
-    if logo.slogan_problems(slogan_of(p, rid), svg, "", "tagline"):
-        print(f"⚠ 文字与 {rid} 登记的标语不一致：用 --draft 按登记的标语重新起稿，或用 ./logo outline 替换文字")
+    try:
+        if version_problems(p, vdir, rid, slogan_of(p, rid), svg):
+            print(f"⚠ 文字与 {rid} 登记的标语不一致：用 --draft 按登记的标语重新起稿，或用 ./logo outline 替换文字")
+    except logo.LogoError as e:
+        print(f"⚠ {e}")
     print(f"调整 tagline.svg（文字只能用 ./logo outline --project {p.slug} 转曲）并填写 notes.md 后 "
           f"./logo tagline preview {p.slug} {tdir.name[:3]}/{vdir.name} 给用户看；提交后冻结")
 
@@ -633,7 +718,10 @@ def cmd_preview(a) -> None:
         logo.run(["magick", "montage", *logo.label_font_args(), *cells, "-tile", "1x", "-geometry", "+6+6",
                   "-background", "#DDDDDD", str(out)])
     rid = tagline_cfg(tdir)["state"]["release"]
-    problems = logo.slogan_problems(slogan_of(p, rid), text, f"{tdir.name}/{vdir.name}", "tagline")
+    try:
+        problems = version_problems(p, vdir, rid, slogan_of(p, rid), text)
+    except logo.LogoError as e:
+        problems = [str(e)]
     print(f"预览：{logo.rel(out)}（各配色与小尺寸；请把图发给用户看）")
     for m in problems:
         print(f"⚠ {m}")
@@ -682,7 +770,8 @@ def cmd_dark(a) -> None:
     tdir = tagline_dir(p, a.tagline)
     vdir = version_dir(tdir, a.version)
     dark = vdir / DARK
-    if logo.rel(dark) in set(logo.projects_paths("ls-tree", "-r", "--name-only", "-z", "HEAD")):
+    path = dark.relative_to(logo.PROJECTS).as_posix()
+    if path in logo.projects_paths("ls-tree", "--name-only", "-z", "HEAD", "--", path):
         raise logo.LogoError(f"{logo.rel(dark)} 已提交，提交后冻结；要换颜色请出新版本")
     pal = p.palette
     mapping = {}
@@ -704,68 +793,113 @@ def cmd_dark(a) -> None:
           "与版本一起提交（提交后冻结）；封面深色稿的标语分组用 data-mode=\"dark\" 引用它")
 
 
-def after_change(p: "logo.Project") -> None:
-    rid = p.cfg["state"].get("current_release")
-    if rid:
-        hit = effective(p, p.release_dir(rid) / "layouts")
-        print(f"当前生效（{rid}）：{describe(hit[1]) if hit else '没有标语图'}")
-    if (p.dir / "latest").exists():
-        print(f"项目有 latest/：运行 ./logo latest {p.slug} 更新标语图的固定地址，与本次改动一起提交")
-    print("仓库首页显示生效的标语图：运行 ./logo index 后一起提交")
+def _check_release_target(p: "logo.Project", ldir: Path) -> None:
+    """切回发布前核对实际要用的基础稿及手工配色。没有标语图的发布仍可取消选定。"""
+    record = ldir.parent / "release.md"
+    if not record.is_file():
+        raise logo.LogoError(f"缺少发布记录 {logo.rel(record)}")
+    base = ldir / "tagline.svg"
+    modes = p.cfg.get("color_modes", {}).get("modes", ["color"])
+    files = [base, *(ldir / f"tagline.{mode}.svg" for mode in modes if mode != "color")]
+    errors: list[str] = []
+    palette = set(p.palette.values())
+    for svg in files:
+        data = p.optional_artwork(svg)
+        if data is None:
+            continue
+        if svg != base and not base.is_file():
+            errors.append(f"{logo.rel(svg)}: 覆盖文件没有对应的基础版式 tagline.svg")
+        logo.check_svg(svg, logo.layout_palette(p, svg, palette), errors, [], data=data)
+        errors.extend(logo.layout_slogan_problems(svg))
+    if errors:
+        raise logo.LogoError("不能切回发布版式：\n  " + "\n  ".join(dict.fromkeys(errors)))
 
 
 def cmd_select(a) -> None:
     p = logo.Project(a.slug)
     decision = find_decision(p, a.decision)
     rec = f"- **决策**：decisions/{decision.name}\n"
-    chosen = [(tdir, tagline_cfg(tdir)) for tdir, _ in selected_taglines(p)]
+    # 先收集快照。切换和取消都须保证旧组、新组的选定与追加记录同时生效。
+    changes: dict[Path, tuple[bytes, bytes]] = {}
+
+    def read(path: Path) -> bytes | None:
+        return changes[path][1] if path in changes else default_read(path)
+
+    configs = {}
+    for folder in project_taglines(p):
+        path = folder / "tagline.toml"
+        original = default_read(path)
+        if original is None:
+            raise logo.LogoError(f"缺少配置 {logo.rel(path)}")
+        changes[path] = (original, original)
+        cfg = logo.asset_config(folder, "tagline", read)
+        if not all(isinstance(cfg["tagline"].get(key), str) for key in ("name", "title", "created")) or not (
+                isinstance(cfg["state"].get("release"), str) and logo.RELEASE_RE.fullmatch(cfg["state"]["release"])):
+            raise logo.LogoError(f"{logo.rel(path)} 中标语图信息或依据的发布无效")
+        configs[folder] = cfg
+
+    def record(folder: Path, selected: str, action: str) -> None:
+        cfg = configs[folder]
+        cfg["state"]["selected"] = selected
+        path = folder / "tagline.toml"
+        changes[path] = (changes[path][0], tagline_config_text(cfg).encode("utf-8"))
+        md = folder / "tagline.md"
+        if not md.is_file():
+            raise logo.LogoError(f"缺少选定记录 {logo.rel(md)}")
+        original = md.read_bytes()
+        logo.decode_utf8(original, md)
+        changes[md] = (original, original + f"\n\n### {logo.today()} {action}\n{rec}".encode("utf-8"))
+
+    chosen = {folder: cfg["state"]["selected"] for folder, cfg in configs.items() if cfg["state"]["selected"]}
+    cur = p.cfg["state"].get("current_release")
     if a.release:
         if a.tagline or a.version:
             raise logo.LogoError("--release 表示取消独立标语图、改用发布里的 tagline.svg，不再指定编号与版本")
         if not chosen:
             raise logo.LogoError("现在没有选定的独立标语图，已经在用发布里的 tagline.svg（没有时不显示标语图）")
-        dropped = []
-        for tdir, cfg in chosen:
-            old = cfg["state"]["selected"]
-            dropped.append(f"{tdir.name}/{old}")
-            cfg["state"]["selected"] = ""
-            write_tagline_cfg(tdir, cfg)
-            logo.append_text(tdir / "tagline.md", f"\n\n### {logo.today()} 取消选定 {old}，改用发布版式\n{rec}")
-        print(f"已取消独立标语图 {'、'.join(dropped)}，改用发布里的 tagline.svg（没有时不显示标语图）")
-        after_change(p)
-        return
-    if not (a.tagline and a.version):
-        raise logo.LogoError("用法：./logo tagline select <项目> <编号> <版本> --decision <编号>；"
-                             "改用发布版式时 ./logo tagline select <项目> --release --decision <编号>")
-    tdir = tagline_dir(p, a.tagline)
-    vdir = version_dir(tdir, a.version)
-    svg = vdir / "tagline.svg"
-    if not svg.exists():
-        raise logo.LogoError(f"{logo.rel(vdir)} 缺少 tagline.svg")
-    errors: list[str] = []
-    logo.check_svg(svg, set(p.palette.values()), errors, [])
-    cur = p.cfg["state"].get("current_release")
+        for folder, old in chosen.items():
+            record(folder, "", f"取消选定 {old}，改用发布版式")
+        dropped = "、".join(f"{folder.name}/{old}" for folder, old in chosen.items())
+        message = f"已取消独立标语图 {dropped}，改用发布里的 tagline.svg（没有时不显示标语图）"
+    else:
+        if not (a.tagline and a.version):
+            raise logo.LogoError("用法：./logo tagline select <项目> <编号> <版本> --decision <编号>；"
+                                 "改用发布版式时 ./logo tagline select <项目> --release --decision <编号>")
+        tdir = tagline_dir(p, a.tagline)
+        vdir = version_dir(tdir, a.version)
+        svg = vdir / "tagline.svg"
+        if not svg.is_file():
+            raise logo.LogoError(f"{logo.rel(vdir)} 缺少 tagline.svg")
+        based = logo.checked_asset_release(vdir)
+        errors: list[str] = []
+        logo.check_svg(svg, set(p.palette.values()), errors, [])
+        if cur:
+            errors += version_problems(p, vdir, cur, slogan_of(p, cur), logo.read_utf8(svg))
+        if errors:
+            raise logo.LogoError("不能选定：\n  " + "\n  ".join(dict.fromkeys(errors)))
+        for other, old in chosen.items():
+            if other != tdir:
+                record(other, "", f"取消选定 {old}，改用 {tdir.name}/{vdir.name}")
+        st = configs[tdir]["state"]
+        if based == st.get("pending"):
+            st["pending"] = ""
+        record(tdir, vdir.name, f"选定 {vdir.name}")
+        message = f"已选定 {tdir.name}/{vdir.name}；latest/、仓库首页、引用片段与 svg 导出改用它"
+
     if cur:
-        errors += logo.slogan_problems(slogan_of(p, cur), logo.read_utf8(svg), logo.rel(svg), "tagline")
-    if errors:
-        raise logo.LogoError("不能选定：\n  " + "\n  ".join(dict.fromkeys(errors)))
-    for other, cfg in chosen:
-        if other != tdir:
-            old = cfg["state"]["selected"]
-            cfg["state"]["selected"] = ""
-            write_tagline_cfg(other, cfg)
-            logo.append_text(other / "tagline.md", f"\n\n### {logo.today()} 取消选定 {old}，改用 {tdir.name}/{vdir.name}\n{rec}")
-    cfg = tagline_cfg(tdir)
-    st = cfg["state"]
-    st["selected"] = vdir.name
-    if st.get("pending") and version_release(vdir) == st["pending"]:
-        st["pending"] = ""
-    write_tagline_cfg(tdir, cfg)
-    logo.append_text(tdir / "tagline.md", f"\n\n### {logo.today()} 选定 {vdir.name}\n{rec}")
-    print(f"已选定 {tdir.name}/{vdir.name}；latest/、仓库首页、引用片段与 svg 导出改用它")
-    after_change(p)
+        ldir = p.release_dir(cur) / "layouts"
+        if a.release:
+            _check_release_target(p, ldir)
+        hit = effective(p, ldir, read)
+        message += f"\n当前生效（{cur}）：{describe(hit[1]) if hit else '没有标语图'}"
+    logo.replace_documents(changes)
+    print(message)
+    if (p.dir / "latest").exists():
+        print(f"项目有 latest/：运行 ./logo latest {p.slug} 更新标语图的固定地址，与本次改动一起提交")
+    print("仓库首页显示生效的标语图：运行 ./logo index 后一起提交")
 
 
+@logo.project_lock()
 def cmd_follow(a) -> None:
     p = logo.Project(a.slug)
     tdir = tagline_dir(p, a.tagline)
@@ -775,9 +909,11 @@ def cmd_follow(a) -> None:
     if not cur:
         raise logo.LogoError("项目没有当前发布")
     if st.get("release") == cur:
-        raise logo.LogoError(f"{tdir.name} 已依据当前发布 {cur} 登记的标语，无需跟进")
-    if not slogan_of(p, cur):
-        raise logo.LogoError(f"当前发布 {cur} 没有登记标语，独立标语图无从跟进")
+        raise logo.LogoError(f"{tdir.name} 已核对到当前发布 {cur}，无需跟进")
+    if not (p.release_dir(cur) / "release.md").is_file():
+        raise logo.LogoError(f"当前发布 {cur} 缺少 release.md，无法核对标语")
+    if not slogan_of(p, cur) and a.result == "follow":
+        raise logo.LogoError(f"当前发布 {cur} 没有登记标语。与用户确认后用 --result keep 记录不跟进")
     note = " ".join(a.note.split())
     if not note:
         raise logo.LogoError("--note 须写明用户的决定（原话或要点）")
@@ -842,6 +978,6 @@ def register(sub) -> None:
     c = ss.add_parser("follow", help="发布的标语改了以后，记录标语图是否跟进（用户的决定）")
     c.add_argument("slug")
     c.add_argument("tagline")
-    c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS), help="follow 跟进 / keep 不跟进")
+    c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS), help="follow 跟进 / keep 不跟进。新发布取消标语时只可用 keep")
     c.add_argument("--note", required=True, help="用户的决定（原话或要点）")
     c.set_defaults(fn=cmd_follow)
