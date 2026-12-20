@@ -1360,6 +1360,118 @@ class ReadmeTest(unittest.TestCase):
         line += ' · <a href="http://[2001:db8::1]:8443/demo?a=1&amp;b=2">站点 [IPv6]</a></td></tr>'
         self.assertIn(line, self.readme.read_text(encoding="utf-8").splitlines())
 
+    def test_text_navigation_keeps_anchors_and_originals(self):
+        ws = self.ws
+        self.configure()
+        with self.meta.open("a") as f:
+            f.write('[readme.legacy_anchors]\ndemo = ["demo-old"]\n'
+                    '[readme.before_download]\ndemo = "请先阅读声明"\n')
+        prepare_release(ws)
+        ws.logo("new", "other", "--name", "A&B")
+        fill_doc(ws.projects / "other/brief.md")
+        ws.logo("index")
+        config = self.meta.read_text()
+        original = self.readme.read_text()
+        self.assertIn('height="56"', original.split("</table>")[0])
+        self.meta.write_text(config.replace("[readme]", '[readme]\nnavigation = "text"'))
+        self.assertIn('height="56"', ws.logo("index", "--preview").stdout)
+        self.assertEqual(self.readme.read_text(), original)
+        ws.logo("index")
+        nav, rest = self.readme.read_text().split("</table>", 1)
+        self.assertNotIn("<img", nav)
+        self.assertIn('<a href="#brand-demo">Demo Démo</a>', nav)
+        self.assertIn('<a href="#brand-other">A&amp;B</a>', nav)
+        self.assertEqual(rest, original.split("</table>", 1)[1])
+        self.assertIn('name="demo-old"', rest)
+        self.assertIn('请先阅读声明', rest)
+        ws.git("projects", "add", "-A")
+        self.meta.write_text(config)
+        ws.logo("check", "--scope", "projects", "--staged")
+        ws.git("projects", "add", "repository.toml")
+        self.assertIn("README.md 不是最新", ws.logo("check", "--scope", "projects", "--staged", ok=False).stdout)
+        ws.logo("index")
+        self.assertEqual(self.readme.read_text(), original)
+
+    def test_bad_navigation_cannot_change_either_index(self):
+        self.configure()
+        self.ws.logo("index")
+        board = self.ws.projects / "PROJECTS.md"
+        before = board.read_bytes(), self.readme.read_bytes()
+        config = self.meta.read_text()
+        for value in ('"image"', 'false', '["text"]', '{}'):
+            with self.subTest(value=value):
+                self.meta.write_text(config.replace("[readme]", f"[readme]\nnavigation = {value}"))
+                self.assertIn("navigation", self.ws.logo("index", ok=False).stderr)
+                self.assertEqual((board.read_bytes(), self.readme.read_bytes()), before)
+
+    def test_guide_uses_display_name_before_creating_release(self):
+        ws = self.ws
+        self.configure()
+        config = self.meta.read_text()
+        self.meta.write_text(config.replace("Démo", "坏名\\n# 标题"))
+        self.assertIn("单行", ws.logo("release", "demo", "--from", "A-v001", ok=False).stderr)
+        releases = ws.projects / "demo/releases"
+        self.assertFalse((releases / "r1").exists())
+        self.meta.write_text(config.replace("Démo", "A&B_1 [图](fake)"))
+        prepare_release(ws)
+        title = r"# Demo A&amp;B\_1 \[图\](fake) - 品牌视觉规范指南"
+        self.assertEqual((releases / "r1/guide.md").read_text().splitlines()[0], title)
+        self.meta.write_text(config)
+        ws.logo("release", "demo", "--from", "r1")
+        self.assertEqual((releases / "r2/guide.md").read_text().splitlines()[0], "# Demo Démo - 品牌视觉规范指南")
+
+    def test_export_expands_only_the_old_template_heading(self):
+        ws = self.ws
+        prepare_release(ws)
+        project = ws.projects / "demo"
+        src = project / "releases/r1/guide.md"
+        old = src.read_bytes()
+        short = "# Demo - 品牌视觉规范指南"
+        self.assertEqual(old.decode().splitlines()[0], short)
+        self.configure()
+        with src.open("a") as f:
+            f.write(f"\n## 勘误\n原文引用\n\n{short}\n")
+        source = src.read_bytes()
+        ws.logo("export", "demo", "svg")
+        dist = project / "dist/r1"
+        out = (dist / "guide.md").read_text()
+        self.assertIn(source.decode().replace(short, "# Demo Démo - 品牌视觉规范指南", 1), out)
+        self.assertEqual(src.read_bytes(), source)
+        self.assertEqual(json.loads((dist / "manifest.json").read_bytes())["files"]["guide.md"],
+                         hashlib.sha256(out.encode()).hexdigest())
+        ws.logo("release", "demo", "--from", "r1")
+        r2 = project / "releases/r2"
+        fill_doc(r2 / "release.md")
+        guide = r2 / "guide.md"
+        fill_doc(guide)
+        custom = short + "（定制）"
+        guide.write_text(custom + "\n" + guide.read_text().split("\n", 1)[1])
+        ws.logo("export", "demo", "svg")
+        self.assertIn(guide.read_text(), (project / "dist/r2/guide.md").read_text())
+
+    def test_guide_escaped_title_and_legacy_missing_name(self):
+        ws = self.ws
+        config = self.p / "project.toml"
+        original = config.read_text()
+        config.write_text(original.replace('"Demo"', '"A&B_1"', 1))
+        prepare_release(ws)
+        src = self.p / "releases/r1/guide.md"
+        before = src.read_bytes()
+        self.assertEqual(before.decode().splitlines()[0], r"# A&amp;B\_1 - 品牌视觉规范指南")
+        self.configure()
+        out = self.p / "dist/r1/guide.md"
+        ws.logo("export", "demo", "svg")
+        self.assertIn(r"# A&amp;B\_1 Démo - 品牌视觉规范指南", out.read_text().splitlines())
+        self.assertEqual(src.read_bytes(), before)
+        # 旧项目缺少名称时仍可导出原稿，但不能据此给新指南起名。
+        config.write_text(config.read_text().replace('name = "A&B_1"', 'old_name = "A&B_1"', 1))
+        self.assertNotIn("name", tomllib.loads(config.read_text())["project"])
+        ws.logo("export", "demo", "svg")
+        self.assertIn(before.decode(), out.read_text())
+        error = ws.logo("release", "demo", "--from", "r1", ok=False)
+        self.assertIn("[project] 缺少有效的 name", error.stderr)
+        self.assertFalse((self.p / "releases/r2").exists())
+
     def test_brand_links_checked_from_staged_config(self):
         ws = self.ws
         self.configure()

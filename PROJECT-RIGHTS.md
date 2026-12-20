@@ -13,7 +13,7 @@
 - 交付范围：印夏系统 Git 仓库所交付的源码、工具、配置、模板、测试、工作流及文档；字体许可原文和 README 引用的品牌标识按其独立依据处理。
 - 接收者：通过 GitHub 获取印夏系统源码的公众
 
-采用日期：2026-12-19
+采用日期：2026-12-20
 
 - 版本策略：明示跟随后续版本
 - 基准版：`yunxia-license` / `2026.12.12`，正文 SHA-256 `c58c3cd1ae0ab10ee31dc8df7ca03c772d738b65a4d17c69ef84f5e4357be6c7`，[首次正式交付](https://github.com/XiaTian-X/YunXia-Agreements/releases/tag/yunxia-license/v2026.12.12)为北京时间 2026.12.12。
@@ -39,7 +39,7 @@
 | .githooks/projects/pre-commit | 509adbaf718410d3cff38b995a1ff80d7632fbf39645f2718170bfac055ab05c | 所选协议范围 |
 | .gitignore | 37d03d4a2cdcde319b47e3e60332e85e1a267e47a3b645756915629878e6d525 | 所选协议范围 |
 | AGENTS.md | 7d878faa2078a853327cdd9b1f2550842528b2466b5335095ad92f0d64594f17 | 所选协议范围 |
-| README.md | 75e713eab6a771f6f227d96affeb5e70e80260094b92f5f9fe53a0ec01fc803b | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
+| README.md | 33f18ae8e2aeaa35506719a2f80d8ddbf621dd92d271df88fe176398ac7b036f | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
 | assets/fonts/fonts.toml | f84af726fbc5ad4f4f83797ec3b436c1678bd4af014d7c64df3fe03f44d47cd9 | 所选协议范围<br>公开说明：本仓原创登记与编排采用宽松许可证。各字体软件、名称和上游权利声明按其原有依据保留。 |
 | assets/fonts/inter/LICENSE.txt | 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a | 保留原许可 |
 | assets/fonts/lxgw-pinyin/LICENSE.txt | 5ff4da1dae5c4497d019b0daeeecd4515cab77c478a4088a24a3161fc8f62e49 | 保留原许可 |
@@ -89,14 +89,14 @@
 | tests/test_setup.py | fa6eb7afeb16e90cdc1f4f43f6150511b8cff6f8d3e10525440749c25ff1e44f | 所选协议范围 |
 | tests/test_status.py | e002a388d174d550fa0fe7378a2d58e37adda16ffa47e01eb06e61659b8e1366 | 所选协议范围 |
 | tests/test_unit.py | 1dafdfd358df3239361c45f94846a3c4088532fc7613807221f5958cd5c391d8 | 所选协议范围 |
-| tests/test_workflow.py | 68191879ae2216301e1f3c7abca309b6f258d5248145fbd40be9e7c8179db72b | 所选协议范围 |
+| tests/test_workflow.py | 2ddf7f357a0bc9606594e89aa6d6f5038513f7a02a47daeeb10f0fe17ed58c8e | 所选协议范围 |
 | tools/cards.py | 241f6472d4eb0824c00de89ee45c91a789674e6061e23643b7e345536efc9640 | 所选协议范围 |
 | tools/covers.py | e7974d2e6e068dc14f9363ccf18e5719a98ae0bca1058db0155737ec2ac7fce9 | 所选协议范围 |
 | tools/handoff.py | ece03782a77a02e060c54c5eca2bfe1779d83aafce8b6abe24242e8ef1fe3846 | 所选协议范围 |
 | tools/icons.py | 04184798e046620467b0bd123f960aaa9f294ad401891cba6cc2c72ecf839a1a | 所选协议范围 |
 | tools/importer.py | 6c30302ba78c14cf36f321e97b64319314c84e0ee023021fb0c0a34095db9d9b | 所选协议范围 |
 | tools/indexing.py | 12c4c74a6dc6d77e6289b3867b8fec01bd15f1dd1aa638272efecb1cf51dd50a | 所选协议范围 |
-| tools/logo.py | 50608632a62d7b73468f87f705d1ee6d6aec59f8b01486af45ba8d8a29c4e26b | 所选协议范围 |
+| tools/logo.py | d8ea22cea8733b030e6817966fd7a03d4ea03438712806eab6740783300241fa | 所选协议范围 |
 | tools/motions.py | 61543aeb94b13c942667efcef77c88bcbfe7cec337f849fcdffce0deba1867c3 | 所选协议范围 |
 | tools/repositories.py | 565300cdbad8411b2367b4b290129ea6851634ee0fe1fd85987de846e6a359f9 | 所选协议范围 |
 | tools/requirements.txt | 223f9c8c5a69cb75655db7a5b248775c749f929f61d064788d1a82710de7b6d7 | 所选协议范围<br>公开说明：本仓原创依赖配置采用宽松许可证，列出的第三方软件本身依各自许可。 |
