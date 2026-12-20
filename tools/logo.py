@@ -1363,12 +1363,30 @@ def next_release_id(p: Project) -> str:
     return f"r{max((int(rid[1:]) for rid in used), default=0) + 1}"
 
 
+def guide_name(p: Project, name: str) -> str:
+    """指南沿用首页的品牌补充名。仅核对本品牌，不依赖其他品牌或首页布局。"""
+    meta = PROJECTS / "repository.toml"
+    cfg = load_toml(meta).get("readme", {}) if meta.exists() else {}
+    names = cfg.get("names", {}) if isinstance(cfg, dict) else {}
+    if not isinstance(names, dict) or not isinstance(names.get(p.slug, ""), str):
+        raise LogoError(f"{rel(meta)}: [readme.names] 须为项目短名到补充名的映射")
+    extra = names.get(p.slug, "")
+    if extra.strip():
+        readme_plain_text(extra, f"{rel(meta)} [readme.names] {p.slug}")
+    return readme_label(name, extra)
+
+
 def cmd_release(a) -> None:
     p = Project(a.slug)
     rid = next_release_id(p)
     rdir = p.dir / "releases" / rid
     layouts = rdir / "layouts"
     src = a.based_on
+    project = p.cfg.get("project")
+    name = project.get("name") if isinstance(project, dict) else None
+    if not isinstance(name, str) or not display_line(name):
+        raise LogoError(f"{rel(p.toml_path)}: [project] 缺少有效的 name，无法起草指南")
+    guide = render_template("release-guide.md", id=rid, name=markdown_text(guide_name(p, name)))
     skipped: list[str] = []
     if RELEASE_RE.fullmatch(src):
         root_version = p.release_root_version(src)
@@ -1397,7 +1415,7 @@ def cmd_release(a) -> None:
             release_text = re.sub(rf"^- \*\*{key}\*\*：（.*）$", lambda _: f"- **{key}**：{value}", release_text,
                                   count=1, flags=re.M)
     write_new(rdir / "release.md", release_text)
-    write_new(rdir / "guide.md", render_template("release-guide.md", id=rid, name=p.cfg["project"]["name"]))
+    write_new(rdir / "guide.md", guide)
     (p.dir / "releases" / ".gitkeep").unlink(missing_ok=True)
     # 发布即确认定稿：选定方向/版本与发布的来源保持一致（唯一事实来源仍是 project.toml）
     p.set_state(stage="releasing", current_release=rid,
@@ -1957,6 +1975,19 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
     """在暂存目录备齐指南和清单。新目标从暂存目录取摘要，保留目标只核对原件，不解析当前选定稿。"""
     import icons  # 延迟导入：icons.py 依赖本模块
     guide_src = rdir / "guide.md"
+    guide = read_utf8(guide_src)
+    sources_note = f"{rel(guide_src)} 与 project.toml"
+    # 只补全旧模板的首行。已定稿的全名、自定义标题、原文引用和追加勘误保持原样。
+    title, sep, body = guide.partition("\n")
+    project = p.cfg.get("project")
+    name = project.get("name") if isinstance(project, dict) else None
+    # 旧模板直接插入原名，新模板转义 Markdown。没有可靠原名时保留既有标题。
+    if isinstance(name, str) and display_line(name) and title in (
+            f"# {name} - 品牌视觉规范指南", f"# {markdown_text(display_line(name))} - 品牌视觉规范指南"):
+        full_name = guide_name(p, name)
+        if full_name != display_line(name):
+            guide = f"# {markdown_text(full_name)} - 品牌视觉规范指南" + sep + body
+            sources_note += "（标题按 repository.toml 中的品牌补充名生成）"
     pal_rows = "\n".join(f"| {k} | `{v}` | {', '.join(str(int(v[i:i + 2], 16)) for i in (1, 3, 5))} |"
                          for k, v in p.palette.items())
     font_ids = layout_font_ids(rdir / "layouts")
@@ -1967,8 +1998,8 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
     font_part = ("\n## 附录：标语（自动生成）\n\n" + "\n".join(f"- {k}：{slogan_html(v)}" for k, v in slogan.items())
                  + f"\n\n以发布记录 {rel(rdir / 'release.md')} 为准，随发布冻结。\n" if slogan else "") + font_part
     (build / "guide.md").write_text(
-        f"<!-- 由 ./logo export 生成；内容来源：{rel(guide_src)} 与 project.toml -->\n\n"
-        + read_utf8(guide_src)
+        f"<!-- 由 ./logo export 生成；内容来源：{sources_note} -->\n\n"
+        + guide
         + f"\n\n---\n\n## 附录：色板（自动生成）\n\n| 色名 | HEX | RGB |\n|---|---|---|\n{pal_rows}\n"
         + "\n印刷用的 CMYK、专色色值需按实际印刷工艺与色彩配置确定，不能由 RGB 直接换算。\n" + font_part, encoding="utf-8")
 
@@ -3886,6 +3917,8 @@ def readme_config() -> dict | None:
     if not isinstance(cfg, dict) or not isinstance(cfg.get("title"), str) or not cfg["title"].strip():
         raise LogoError(f"{rel(meta)}: [readme] 需要非空的 title")
     readme_plain_text(cfg["title"], f"{rel(meta)} [readme] title")
+    if cfg.get("navigation", "thumbnails") not in ("thumbnails", "text"):
+        raise LogoError(f"{rel(meta)}: [readme] navigation 只能是 thumbnails 或 text")
     for key in ("description", "notice"):
         if not isinstance(cfg.get(key, ""), str):
             raise LogoError(f"{rel(meta)}: [readme] {key} 须为字符串")
@@ -4240,12 +4273,12 @@ def build_readme() -> str | None:
     legacy_anchors = readme_legacy_anchors(cfg, names)
     if projects:
         lines += ["## 品牌", ""]
-    if len(projects) > 1:  # 品牌导航：每行三个，小图与名称都跳到品牌的固定锚点（只是预览，不打开原件）
+    if len(projects) > 1:  # 品牌导航：每行三个，只跳到固定锚点。主版不适合小尺寸时可只显示名称。
         cells = []
         for p in projects:
             rid = p.cfg.get("state", {}).get("current_release")
             img = ""
-            if rid:
+            if rid and cfg.get("navigation") != "text":
                 ldir = p.release_dir(rid) / "layouts"
                 src = layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix()
                 img = (f'<a href="#{brand_anchor(p.slug)}"><img src="{src}" alt="{html.escape(names[p.slug])}" '
