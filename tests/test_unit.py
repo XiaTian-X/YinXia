@@ -36,6 +36,36 @@ class SystemNameTest(unittest.TestCase):
                     self.assertIn(word, help_text)
 
 
+class SnippetSizeTest(unittest.TestCase):
+    def test_only_primary_minimum_in_current_guide_applies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            layouts = folder / "layouts"
+            layouts.mkdir()
+            doc = folder / "guide.md"
+            field = "## 留白与最小尺寸\n- **最小尺寸**："
+            (layouts / "primary.svg").write_text('<svg viewBox="0 0 488 389"/>')
+            (layouts / "primary.reversed.svg").write_text('<svg viewBox="0 0 100 100"/>')
+            self.assertEqual(logo.snippet_height(folder, True), (120, None))
+            doc.write_text(field + "主标志宽度不小于 160px（印刷 40mm）。建议宽度 320px。")
+            self.assertEqual(logo.snippet_height(folder, False), (128, 160))
+            self.assertEqual(logo.snippet_height(folder, True), (160, 160))
+            doc.write_text(field + "主标志宽度不小于 72px。头像上传尺寸不小于 400px。")
+            self.assertEqual(logo.snippet_height(folder, True), (120, 72))
+            for value in ("印刷尺寸 200mm，图标 300px", "主标志宽度不小于 200mm", "主标志宽度建议 200px"):
+                doc.write_text(field + value)
+                self.assertEqual(logo.snippet_height(folder, True), (120, None))
+            doc.write_text(field + "主标志宽度不小于 180px\n- **最小尺寸**：主标志宽度不小于 200px")
+            self.assertEqual(logo.snippet_height(folder, True), (120, None))
+            content = field + "\n  主标志宽度不小于 180px"
+            doc.write_text(content + "\n## 补充与勘误\n仅更正品牌拼音。")
+            self.assertEqual(logo.snippet_height(folder, True), (180, 180))
+            for extra in ("（原标准）。现改为主标志宽度不小于 240px。",
+                          "\n## 2026-10-15 勘误\n适用于 r1。最小尺寸改为 240px。"):
+                doc.write_text(content + extra)
+                self.assertEqual(logo.snippet_height(folder, True), (120, None))
+
+
 class SloganTest(unittest.TestCase):
     @staticmethod
     def svg(*lines):
@@ -336,6 +366,15 @@ class PlaceholderTest(unittest.TestCase):
                 for line in (old, current):
                     self.assertEqual(logo.unfilled_placeholders(path, line), [line])
                     self.assertEqual(logo.unfilled_placeholders(path, line.split("：")[0] + "：无"), [])
+
+    def test_old_direction_and_motion_prompts_stay_required(self):
+        for path, template, old in (
+            ("x/directions/A-test/direction.md", "direction.md", "（图形和字体的初步设想，以及要避开的行业套路）"),
+            ("x/motions/001-a/motion.md", "motion.md",
+             "（用在哪里：README / 网页、社交平台 GIF、视频片头、App 开场动画；一遍多长、播放一次还是循环）"),
+        ):
+            self.assertNotIn(old, logo.template_text(template))
+            self.assertEqual(logo.unfilled_placeholders(path, old), [old])
 
     def test_fill_doc_clears_all_placeholders(self):
         for pat, tpl in logo.DOC_TEMPLATES:

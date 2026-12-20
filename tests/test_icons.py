@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import struct
 import unittest
 
@@ -308,6 +309,27 @@ class IconWorkflowTest(unittest.TestCase):
         record = (idir / "icon.md").read_text(encoding="utf-8")
         self.assertIn("标志 r1 → r2：跟进", record)
         self.assertIn("用户：按新标志重做", record)
+
+    def test_copy_follow_command_writes_only_to_the_selected_repository(self):
+        ws = self.ws
+        for repo in ("alpha", "beta"):
+            ws.git("system", "clone", "--quiet", "--no-local", str(ws.projects), str(ws.tmp / repo))
+            ws.logo("repo", "add", repo, str(ws.tmp / repo))
+            ws.logo("--repo", repo, "icon", "new", "demo", "app", "--uses", "app")
+        ws.logo("repo", "use", "alpha")
+        beta = ("--repo", "beta")
+        ws.logo(*beta, "release", "demo", "--from", "r1")
+        note = "保留用户原话 ./logo icon version demo 001"
+        out = ws.logo(*beta, "icon", "follow", "demo", "001", "--result", "follow", "--note", note).stdout
+        command = next(line for line in out.splitlines() if line.startswith("./logo "))
+        self.assertEqual(command, "./logo --repo beta icon version demo 001")
+        self.assertEqual(ws.logo(*beta, "status", "demo").stdout.count(command), 1)
+        preview = ws.logo(*shlex.split(command)[1:]).stdout
+        self.assertIn("./logo --repo beta icon preview demo 001/v001", preview)
+        icon = "demo/icons/001-app"
+        self.assertIn(note, (ws.tmp / "beta" / icon / "icon.md").read_text())
+        self.assertTrue((ws.tmp / "beta" / icon / "v001/icon.svg").is_file())
+        self.assertFalse((ws.tmp / "alpha" / icon / "v001").exists())
 
 
 @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")

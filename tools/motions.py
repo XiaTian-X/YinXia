@@ -652,7 +652,7 @@ def project_motions(p: "logo.Project") -> list[Path]:
 def motion_dir(p: "logo.Project", ref: str) -> Path:
     hits = [c for c in project_motions(p) if c.name == ref or c.name.split("-", 1)[0] == ref]
     if len(hits) != 1:
-        raise logo.LogoError(f"动态标志不存在：{ref}（./logo motion list {p.slug} 查看）")
+        raise logo.LogoError(f"动态标志不存在：{ref}（{logo.cli_prefix()} motion list {p.slug} 查看）")
     return hits[0]
 
 
@@ -702,7 +702,7 @@ def target(p: "logo.Project", ref: str) -> tuple[Path, Path]:
     mdir = motion_dir(p, ref_id)
     vid = vid or motion_cfg(mdir)["state"].get("selected") or (versions(mdir)[-1].name if versions(mdir) else "")
     if not vid:
-        raise logo.LogoError(f"动态标志 {mdir.name} 还没有版本（./logo motion version {p.slug} {mdir.name[:3]}）")
+        raise logo.LogoError(f"动态标志 {mdir.name} 还没有版本（{logo.cli_prefix()} motion version {p.slug} {mdir.name[:3]}）")
     return mdir, version_dir(mdir, vid)
 
 
@@ -752,7 +752,7 @@ def build_target(p: "logo.Project", out: Path) -> None:
     """motion 目标：每个选定的动态标志导出母版 SVG（可直接在网页、README 中播放）与 GIF。"""
     chosen = selected_motions(p)
     if not chosen:
-        raise logo.LogoError(f"没有选定的动态标志：先 ./logo motion select {p.slug} <编号> <版本> --decision <编号>")
+        raise logo.LogoError(f"没有选定的动态标志：先 {logo.cli_prefix()} motion select {p.slug} <编号> <版本> --decision <编号>")
     for mdir, vdir in chosen:
         text = logo.read_utf8(vdir / "motion.svg")
         (out / f"{p.slug}-motion-{mdir.name}.svg").write_text(text, encoding="utf-8")
@@ -865,10 +865,10 @@ def check_motions(p: "logo.Project", errors: list[str], warnings: list[str], sta
                     pass  # 已在上面报告
         elif versions(mdir):
             warnings.append(f"{where}: 已有 {len(versions(mdir))} 个版本，尚未选定；"
-                            f"给用户看后 ./logo motion select {p.slug} {mdir.name[:3]} <版本> --decision <编号>")
+                            f"给用户看后 {logo.cli_prefix()} motion select {p.slug} {mdir.name[:3]} <版本> --decision <编号>")
         if cur and release and release != cur:
             warnings.append(f"{where}: 依据的标志发布是 {release}，标志已更新到 {cur}；"
-                            f"问用户是否跟进后 ./logo motion follow {p.slug} {mdir.name[:3]} --result follow|keep --note \"…\"")
+                            f"问用户是否跟进后 {logo.cli_prefix()} motion follow {p.slug} {mdir.name[:3]} --result follow|keep --note \"…\"")
         if st.get("pending"):
             warnings.append(f"{where}: 已决定跟进标志 {st['pending']}，待按新标志出版本并选定")
 
@@ -891,24 +891,25 @@ def todos(p: "logo.Project") -> list[tuple[str, str]]:
         try:
             st = motion_cfg(mdir)["state"]
         except logo.LogoError:
-            out.append((f"{mdir.name}：motion.toml 无效", f"./logo check {p.slug}"))
+            out.append((f"{mdir.name}：motion.toml 无效", f"{logo.cli_prefix()} check {p.slug}"))
             continue
         vs = [v.name for v in versions(mdir)]
         sel = st.get("selected", "")
         if not vs:
-            out.append((f"动态标志 {mdir.name}：还没有设计版本", f"./logo motion version {p.slug} {n}"))
+            if not st.get("pending"):
+                out.append((f"动态标志 {mdir.name}：还没有设计版本", f"{logo.cli_prefix()} motion version {p.slug} {n}"))
         elif not sel:
             out.append((f"动态标志 {mdir.name}：已有 {len(vs)} 个版本，尚未选定",
-                        f"./logo motion compare {p.slug} {n} 给用户看，选定后 ./logo motion select {p.slug} {n} <版本> --decision <编号>"))
+                        f"{logo.cli_prefix()} motion compare {p.slug} {n} 给用户看，选定后 {logo.cli_prefix()} motion select {p.slug} {n} <版本> --decision <编号>"))
         elif (newer := [v for v in vs if v > sel]):
             out.append((f"动态标志 {mdir.name}：选定 {sel} 之后又有新版本 {'、'.join(newer)}",
-                        f"./logo motion compare {p.slug} {n} {sel} {' '.join(newer)} 给用户看后决定"))
+                        f"{logo.cli_prefix()} motion compare {p.slug} {n} {sel} {' '.join(newer)} 给用户看后决定"))
         if cur and st.get("release") and st["release"] != cur:
             out.append((f"动态标志 {mdir.name}：标志已更新到 {cur}（动画依据 {st['release']}）",
-                        f"问用户后 ./logo motion follow {p.slug} {n} --result follow|keep --note \"…\""))
+                        f"问用户后 {logo.cli_prefix()} motion follow {p.slug} {n} --result follow|keep --note \"…\""))
         if st.get("pending"):
             out.append((f"动态标志 {mdir.name}：已决定跟进标志 {st['pending']}，待出新版本并选定",
-                        f"./logo motion version {p.slug} {n}"))
+                        f"{logo.cli_prefix()} motion version {p.slug} {n}"))
     return out
 
 
@@ -968,7 +969,7 @@ def cmd_list(a) -> None:
     p = logo.Project(a.slug)
     motions = project_motions(p)
     if not motions:
-        print(f"{p.slug} 还没有动态标志（./logo motion new {p.slug} <英文短名> --title <中文名>）")
+        print(f"{p.slug} 还没有动态标志（{logo.cli_prefix()} motion new {p.slug} <英文短名> --title <中文名>）")
     for mdir in motions:
         try:
             cfg = motion_cfg(mdir)
@@ -985,7 +986,7 @@ def cmd_new(a) -> None:
     p = logo.Project(a.slug)
     rid = a.release or p.cfg["state"].get("current_release")
     if not rid:
-        raise logo.LogoError("项目还没有标志发布；动态标志须从发布的标志派生，先 ./logo release，或用 --release 指定")
+        raise logo.LogoError(f"动态标志需要一份标志发布。请用 --release 指定已有发布，或先用 {logo.cli_prefix()} release 创建发布")
     p.release_dir(rid)
     mid = next_motion_id(p, a.name)
     mdir = p.dir / "motions" / mid
@@ -1002,7 +1003,8 @@ def cmd_new(a) -> None:
     if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
         print(f"⚠ {logo.rel(gi)} 还是旧模板，motions/ 下的文件不会被 Git 记录；"
               f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
-    print(f"下一步：与用户填写 motion.md 的“用途与时长”“动效含义”“动画说明”，再 ./logo motion version {p.slug} {mid[:3]} 起稿")
+    print(f"请与用户填写 motion.md 的“用途与时长”“动效含义”和“动画说明”，再运行以下命令起稿。\n"
+          f"{logo.cli_prefix()} motion version {p.slug} {mid[:3]}")
 
 
 def cmd_version(a) -> None:
@@ -1021,8 +1023,8 @@ def cmd_version(a) -> None:
         based = f"标志 {rid} 的 {layout}.svg（附淡入示例）"
     vdir = create_version(mdir, svg, based)
     print(f"已创建动态标志版本：{mdir.name}/{vdir.name} → {logo.rel(vdir)}（基于 {based}）")
-    print(f"动画写法见 ./logo motion rules；完成 motion.svg 与 notes.md 后 "
-          f"./logo motion preview {p.slug} {mdir.name[:3]}/{vdir.name} 给用户看；提交后冻结")
+    print(f"动画写法见 {logo.cli_prefix()} motion rules。完成 motion.svg 和 notes.md 后，请把关键帧和 GIF 发给用户。提交后图稿会冻结。\n"
+          f"{logo.cli_prefix()} motion preview {p.slug} {mdir.name[:3]}/{vdir.name}")
 
 
 def keyframe_sheet(p: "logo.Project", text: str, out: Path, count: int, label: str = "",
@@ -1072,7 +1074,8 @@ def cmd_preview(a) -> None:
     for w in start_jumps(text):
         print(f"⚠ {w}")
     if (note := series_note(p)):
-        print("\n".join(note) + f"\n与系列其他成员一起看：./logo series compare <系列> --with {p.slug}=motion:{mdir.name[:3]} --with <成员>=motion:<编号>")
+        print("\n".join(note) + f"\n与系列其他成员一起看：{logo.cli_prefix()} series compare <系列> "
+              f"--with {p.slug}=motion:{mdir.name[:3]}/{vdir.name} --with <成员>=motion:<编号>")
     print("第一格是不播放动画时显示的静态画面；请把关键帧和动画都发给用户看")
 
 
@@ -1096,7 +1099,7 @@ def cmd_compare(a) -> None:
         logo.run(["magick", *rows, "-background", "#DDDDDD", "-gravity", "west", "-append", str(out)])
     print(f"对比图：{logo.rel(out)}（每个版本一段，第一格为静态画面）")
     print("\n".join(lines))
-    print(f"需要看动画时逐个 ./logo motion preview {p.slug} {mdir.name[:3]}/<版本>，GIF 一并发给用户")
+    print(f"需要看动画时逐个 {logo.cli_prefix()} motion preview {p.slug} {mdir.name[:3]}/<版本>，GIF 一并发给用户")
 
 
 @logo.project_lock()
@@ -1116,7 +1119,7 @@ def cmd_select(a) -> None:
         raise logo.LogoError("母版不在支持的 SMIL 子集内：\n  " + "\n  ".join(problems))
     hits = sorted((p.dir / "decisions").glob(f"{a.decision}-*.md")) if re.fullmatch(r"\d{3}", a.decision) else []
     if len(hits) != 1:
-        raise logo.LogoError(f"决策记录不存在：{a.decision}（先用 ./logo decision {p.slug} … 记下为什么选定这个版本，再传编号如 003）")
+        raise logo.LogoError(f"决策记录不存在：{a.decision}（先用 {logo.cli_prefix()} decision {p.slug} … 记下为什么选定这个版本，再传编号如 003）")
     cfg = motion_cfg(mdir)
     st = cfg["state"]
     st["selected"] = vdir.name
@@ -1126,8 +1129,8 @@ def cmd_select(a) -> None:
     logo.append_text(mdir / "motion.md", f"\n\n### {logo.today()} 选定 {vdir.name}\n- **决策**：decisions/{hits[0].name}\n")
     print(f"已选定 {mdir.name}/{vdir.name}；export 的 motion 目标与仓库首页改用它")
     if (p.dir / "latest").exists():
-        print(f"项目有 latest/：运行 ./logo latest {p.slug} 更新动态标志的固定地址，与本次改动一起提交")
-    print("仓库首页会播放选定的动态标志：运行 ./logo index 后一起提交")
+        print(f"请更新 latest/ 里的动态标志，与本次改动一起提交。\n{logo.cli_prefix()} latest {p.slug}")
+    print(logo.index_hint())
 
 
 @logo.project_lock()

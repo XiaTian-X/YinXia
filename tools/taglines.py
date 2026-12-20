@@ -35,7 +35,7 @@ def project_taglines(p: "logo.Project") -> list[Path]:
 def tagline_dir(p: "logo.Project", ref: str) -> Path:
     hits = [c for c in project_taglines(p) if c.name == ref or c.name.split("-", 1)[0] == ref]
     if len(hits) != 1:
-        raise logo.LogoError(f"标语图不存在：{ref}（./logo tagline list {p.slug} 查看）")
+        raise logo.LogoError(f"标语图不存在：{ref}（{logo.cli_prefix()} tagline list {p.slug} 查看）")
     return hits[0]
 
 
@@ -89,7 +89,7 @@ def target(p: "logo.Project", ref: str) -> tuple[Path, Path]:
     tdir = tagline_dir(p, ref_id)
     vid = vid or tagline_cfg(tdir)["state"].get("selected") or (versions(tdir)[-1].name if versions(tdir) else "")
     if not vid:
-        raise logo.LogoError(f"标语图 {tdir.name} 还没有版本（./logo tagline version {p.slug} {tdir.name[:3]}）")
+        raise logo.LogoError(f"标语图 {tdir.name} 还没有版本（{logo.cli_prefix()} tagline version {p.slug} {tdir.name[:3]}）")
     return tdir, version_dir(tdir, vid)
 
 
@@ -287,6 +287,37 @@ def stale_delivery(p: "logo.Project") -> bool:
 # ---------------------------------------------------------------------------
 # 检查
 # ---------------------------------------------------------------------------
+def last_cancellation(p: "logo.Project", tdir: Path) -> tuple[str, str] | None:
+    """上次取消选定时的去向、当时最新稿号。旧记录只能确定被取消的稿号。"""
+    md = tdir / "tagline.md"
+    try:
+        lines = logo.read_utf8(md).splitlines()
+    except (OSError, logo.LogoError):
+        return None  # 读不到记录时不隐藏待办，check 会报告原文件的问题。
+    for i in range(len(lines) - 1, -1, -1):
+        event = re.fullmatch(r"### \d{4}-\d{2}-\d{2} 取消选定 (v\d{3})，(改用(?:发布版式| \d{3}-[a-z0-9-]+/v\d{3}))", lines[i])
+        if not event:
+            continue
+        if i + 1 == len(lines) or not lines[i + 1].startswith("- **决策**："):
+            return None
+        ref = logo.DECISION_REF_RE.fullmatch(lines[i + 1].removeprefix("- **决策**："))
+        if not ref or logo.decision_content_issue(p.dir / "decisions" / ref[1], False):
+            return None
+        latest = event[1]
+        if i + 2 < len(lines) and (m := re.fullmatch(r"- \*\*取消时最新版本\*\*：(v\d{3})", lines[i + 2])):
+            latest = m[1]
+        return event[2], latest
+    return None
+
+
+def unselected_notice(p: "logo.Project", tdir: Path, vs: list[str]) -> str | None:
+    """从未选定的方案和取消后又出的稿件需要征求意见。历史方案仍可在 list 查看。"""
+    if not (cancelled := last_cancellation(p, tdir)):
+        return f"已有 {len(vs)} 个版本，尚未选定" if vs else "还没有设计版本"
+    newer = [v for v in vs if v > cancelled[1]]
+    return f"另有较新的稿件 {'、'.join(newer)}，请与用户确认是否采用" if newer else None
+
+
 def follow_todo(p: "logo.Project", tdir: Path, release: str, cur: str, slogan: dict[str, str]) -> tuple[str, str] | None:
     """check 和 status 共用。取消标语时仍要记录决定，但不能按空标语起稿。"""
     if not cur or not release or cur == release or same_slogan(slogan_of(p, release), slogan):
@@ -294,7 +325,15 @@ def follow_todo(p: "logo.Project", tdir: Path, release: str, cur: str, slogan: d
     change = "的标语已改" if slogan else "没有登记标语，独立标语图暂不生效"
     result = "follow|keep" if slogan else "keep"
     return (f"当前发布 {cur} {change}（上次核对到 {release}）",
-            f'问用户后 ./logo tagline follow {p.slug} {tdir.name[:3]} --result {result} --note "…"')
+            f'问用户后 {logo.cli_prefix()} tagline follow {p.slug} {tdir.name[:3]} --result {result} --note "…"')
+
+
+def pending_message(p: "logo.Project", folder: Path, st: dict) -> str:
+    msg = f"已决定跟进 {st['pending']} 的标语，待出新版本并选定"
+    if st["pending"] == p.cfg["state"].get("current_release"):
+        msg += (f"。若用户决定停止跟进，用 {logo.cli_prefix()} tagline follow {p.slug} {folder.name[:3]}"
+                ' --result keep --note "用户的决定" 记录')
+    return msg
 
 
 def check_taglines(p: "logo.Project", errors: list[str], warnings: list[str], staged: bool = False) -> None:
@@ -341,7 +380,8 @@ def check_taglines(p: "logo.Project", errors: list[str], warnings: list[str], st
             p.release_dir(release)
         except logo.LogoError as e:
             errors.append(f"{where}: 标语登记的发布无效：{e}")
-        for vdir in versions(tdir):
+        drafts = versions(tdir)
+        for vdir in drafts:
             if staged and not logo.staged_dir(vdir):
                 continue
             for need in ("tagline.svg", "notes.md"):
@@ -385,21 +425,24 @@ def check_taglines(p: "logo.Project", errors: list[str], warnings: list[str], st
                         else "首页与 latest/ 暂不显示标语图"
                     msg = f"{where}: 选定的 {sel} 与当前发布 {cur} 登记的标语不一致，暂不生效（{fallback}）"
                     if release == cur:
-                        msg += (f"。按新标语 ./logo tagline version {p.slug} {tdir.name[:3]} --draft 出版本并选定，"
-                                f"或 ./logo tagline select {p.slug} --release --decision <编号> 取消选定")
+                        msg += (f"。按新标语 {logo.cli_prefix()} tagline version {p.slug} {tdir.name[:3]} --draft 出版本并选定，"
+                                f"或 {logo.cli_prefix()} tagline select {p.slug} --release --decision <编号> 取消选定")
                     warnings.append(msg)
-        elif cur_slogan and versions(tdir):
-            warnings.append(f"{where}: 已有 {len(versions(tdir))} 个版本，尚未选定；"
-                            f"给用户看后 ./logo tagline select {p.slug} {tdir.name[:3]} <版本> --decision <编号>")
+        elif not staged:
+            notice = unselected_notice(p, tdir, [v.name for v in drafts])
+            if not notice and not st.get("pending"):
+                continue
+            if notice and cur_slogan and drafts:
+                warnings.append(f"{where}: {notice}。给用户看后 {logo.cli_prefix()} tagline select {p.slug} {tdir.name[:3]} <版本> --decision <编号>")
         if not staged and (todo := follow_todo(p, tdir, release, cur, cur_slogan)):
             warnings.append(f"{where}: {todo[0]}。{todo[1]}")
         if st.get("pending") and cur_slogan:
-            warnings.append(f"{where}: 已决定跟进 {st['pending']} 的标语，待出新版本并选定")
+            warnings.append(f"{where}: {pending_message(p, tdir, st)}")
     for target, ref in sorted(switches - picks):
         errors.append(f"{p.slug}: 缺少改用 {target} 的选定记录（decisions/{ref}），请一起提交切换两端的配置和说明")
     if len(chosen) > 1:
         errors.append(f"{logo.rel(p.dir / 'taglines')}: 同时只能选定一个标语图，现在有 {'、'.join(chosen)}；"
-                      f"用 ./logo tagline select 重新选定")
+                      f"用 {logo.cli_prefix()} tagline select 重新选定")
 
 
 def todos(p: "logo.Project") -> list[tuple[str, str]]:
@@ -415,25 +458,28 @@ def todos(p: "logo.Project") -> list[tuple[str, str]]:
         try:
             st = tagline_cfg(tdir)["state"]
         except logo.LogoError:
-            out.append((f"{tdir.name}：tagline.toml 无效", f"./logo check {p.slug}"))
+            out.append((f"{tdir.name}：tagline.toml 无效", f"{logo.cli_prefix()} check {p.slug}"))
+            continue
+        vs = [v.name for v in versions(tdir)]
+        sel = st.get("selected", "")
+        notice = None if sel else unselected_notice(p, tdir, vs)
+        if not sel and not notice and not st.get("pending"):
             continue
         if todo := follow_todo(p, tdir, st.get("release", ""), cur, cur_slogan):
             out.append((f"标语图 {tdir.name}：{todo[0]}", todo[1]))
         if cur and not cur_slogan:
             continue
-        vs = [v.name for v in versions(tdir)]
-        sel = st.get("selected", "")
-        if not vs:
-            out.append((f"标语图 {tdir.name}：还没有设计版本", f"./logo tagline version {p.slug} {n}"))
-        elif not sel:
-            out.append((f"标语图 {tdir.name}：已有 {len(vs)} 个版本，尚未选定",
-                        f"./logo tagline compare {p.slug} {n} 给用户看，选定后 ./logo tagline select {p.slug} {n} <版本> --decision <编号>"))
-        elif (newer := [v for v in vs if v > sel]):
+        if notice and not vs and not st.get("pending"):
+            out.append((f"标语图 {tdir.name}：{notice}", f"{logo.cli_prefix()} tagline version {p.slug} {n}"))
+        elif notice and vs:
+            out.append((f"标语图 {tdir.name}：{notice}",
+                        f"{logo.cli_prefix()} tagline compare {p.slug} {n} 给用户看，选定后 {logo.cli_prefix()} tagline select {p.slug} {n} <版本> --decision <编号>"))
+        elif sel and (newer := [v for v in vs if v > sel]):
             out.append((f"标语图 {tdir.name}：选定 {sel} 之后又有新版本 {'、'.join(newer)}",
-                        f"./logo tagline compare {p.slug} {n} {sel} {' '.join(newer)} 给用户看后决定"))
+                        f"{logo.cli_prefix()} tagline compare {p.slug} {n} {sel} {' '.join(newer)} 给用户看后决定"))
         if st.get("pending"):
-            out.append((f"标语图 {tdir.name}：已决定跟进 {st['pending']} 的标语，待出新版本并选定",
-                        f"./logo tagline version {p.slug} {n} --draft"))
+            out.append((f"标语图 {tdir.name}：{pending_message(p, tdir, st)}",
+                        f"{logo.cli_prefix()} tagline version {p.slug} {n} --draft"))
     return out
 
 
@@ -601,7 +647,7 @@ def create_version(tdir: Path, svg: str, based_on: str) -> Path:
 def find_decision(p: "logo.Project", number: str) -> Path:
     hits = sorted((p.dir / "decisions").glob(f"{number}-*.md")) if re.fullmatch(r"\d{3}", number) else []
     if len(hits) != 1:
-        raise logo.LogoError(f"决策记录不存在：{number}（先用 ./logo decision {p.slug} … 记下为什么这样选，再传编号如 003）")
+        raise logo.LogoError(f"决策记录不存在：{number}（先用 {logo.cli_prefix()} decision {p.slug} … 记下为什么这样选，再传编号如 003）")
     return hits[0]
 
 
@@ -618,10 +664,13 @@ def cmd_list(a) -> None:
             continue
         c, st = cfg["tagline"], cfg["state"]
         vs = [v.name for v in versions(tdir)]
+        selection = f"选定：{st['selected']}" if st["selected"] else "尚未选定"
+        if not st["selected"] and (cancelled := last_cancellation(p, tdir)):
+            selection = f"已取消选定，当时{cancelled[0]}"
         print(f"{tdir.name}  {c.get('title', '')}  上次核对到 {st.get('release')}  "
-              f"版本：{'、'.join(vs) or '无'}  选定：{st.get('selected') or '—'}")
+              f"版本：{'、'.join(vs) or '无'}  {selection}")
     if not project_taglines(p):
-        print(f"{p.slug} 还没有独立标语图（./logo tagline new {p.slug} <英文短名> --title <中文名>）")
+        print(f"{p.slug} 还没有独立标语图（{logo.cli_prefix()} tagline new {p.slug} <英文短名> --title <中文名>）")
     rid = p.cfg.get("state", {}).get("current_release")
     if rid:
         hit = effective(p, p.release_dir(rid) / "layouts")
@@ -632,7 +681,7 @@ def cmd_new(a) -> None:
     p = logo.Project(a.slug)
     rid = a.release or p.cfg["state"].get("current_release")
     if not rid:
-        raise logo.LogoError("项目还没有标志发布；标语随发布登记，先 ./logo release，或用 --release 指定")
+        raise logo.LogoError(f"标语随发布登记。请用 --release 指定已有发布，或先用 {logo.cli_prefix()} release 创建发布")
     p.release_dir(rid)
     if not slogan_of(p, rid):
         raise logo.LogoError(f"{rid} 的 release.md 没有登记标语；标语随发布冻结，请在出新发布时登记")
@@ -649,7 +698,8 @@ def cmd_new(a) -> None:
     if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
         print(f"⚠ {logo.rel(gi)} 还是旧模板，taglines/ 下的文件不会被 Git 记录；"
               f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
-    print(f"下一步：与用户填写 tagline.md 的“用途”“排版说明”，再 ./logo tagline version {p.slug} {tid[:3]} 起稿")
+    print(f"请与用户填写 tagline.md 的“用途”和“排版说明”，再运行以下命令起稿。\n"
+          f"{logo.cli_prefix()} tagline version {p.slug} {tid[:3]}")
 
 
 def cmd_version(a) -> None:
@@ -680,11 +730,12 @@ def cmd_version(a) -> None:
     print(f"已创建标语图版本：{tdir.name}/{vdir.name} → {logo.rel(vdir)}（基于 {based}）")
     try:
         if version_problems(p, vdir, rid, slogan_of(p, rid), svg):
-            print(f"⚠ 文字与 {rid} 登记的标语不一致：用 --draft 按登记的标语重新起稿，或用 ./logo outline 替换文字")
+            print(f"⚠ 文字与 {rid} 登记的标语不一致：用 --draft 按登记的标语重新起稿，或用 {logo.cli_prefix()} outline 替换文字")
     except logo.LogoError as e:
         print(f"⚠ {e}")
-    print(f"调整 tagline.svg（文字只能用 ./logo outline --project {p.slug} 转曲）并填写 notes.md 后 "
-          f"./logo tagline preview {p.slug} {tdir.name[:3]}/{vdir.name} 给用户看；提交后冻结")
+    print(f"调整 tagline.svg 时，文字只能用 {logo.cli_prefix()} outline --project {p.slug} 转曲。"
+          "填完 notes.md 后，请把预览发给用户。提交后图稿会冻结。\n"
+          f"{logo.cli_prefix()} tagline preview {p.slug} {tdir.name[:3]}/{vdir.name}")
 
 
 def preview_rows(p: "logo.Project", text: str, t: Path, tag: str, dark: str | None = None) -> list[str]:
@@ -790,7 +841,7 @@ def cmd_dark(a) -> None:
     if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
         print(f"⚠ {logo.rel(gi)} 还是旧模板，tagline.dark.svg 不会被 Git 记录；"
               f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
-    print(f"已生成深色版：{logo.rel(dark)}；./logo tagline preview {p.slug} {tdir.name[:3]}/{vdir.name} 给用户看，"
+    print(f"已生成深色版：{logo.rel(dark)}；{logo.cli_prefix()} tagline preview {p.slug} {tdir.name[:3]}/{vdir.name} 给用户看，"
           "与版本一起提交（提交后冻结）；封面深色稿的标语分组用 data-mode=\"dark\" 引用它")
 
 
@@ -849,7 +900,11 @@ def cmd_select(a) -> None:
             raise logo.LogoError(f"缺少选定记录 {logo.rel(md)}")
         original = md.read_bytes()
         logo.decode_utf8(original, md)
-        changes[md] = (original, original + f"\n\n### {logo.today()} {action}\n{rec}".encode("utf-8"))
+        detail = rec
+        if not selected and (drafts := versions(folder)):
+            # 可能选的是较早的稿件。取消后只提醒此时还没有的稿件。
+            detail += f"- **取消时最新版本**：{drafts[-1].name}\n"
+        changes[md] = (original, original + f"\n\n### {logo.today()} {action}\n{detail}".encode("utf-8"))
 
     chosen = {folder: cfg["state"]["selected"] for folder, cfg in configs.items() if cfg["state"]["selected"]}
     cur = p.cfg["state"].get("current_release")
@@ -864,8 +919,8 @@ def cmd_select(a) -> None:
         message = f"已取消对独立标语图 {dropped} 的选定，原稿已保留。发布里有 tagline.svg 就用它，没有就不显示标语图。"
     else:
         if not (a.tagline and a.version):
-            raise logo.LogoError("用法：./logo tagline select <项目> <编号> <版本> --decision <编号>；"
-                                 "取消选定时 ./logo tagline select <项目> --release --decision <编号>")
+            raise logo.LogoError(f"选定时用 {logo.cli_prefix()} tagline select {p.slug} <编号> <版本> --decision <编号>。\n"
+                                 f"取消选定时用 {logo.cli_prefix()} tagline select {p.slug} --release --decision <编号>")
         tdir = tagline_dir(p, a.tagline)
         vdir = version_dir(tdir, a.version)
         svg = vdir / "tagline.svg"
@@ -895,9 +950,13 @@ def cmd_select(a) -> None:
         message += f"\n当前生效（{cur}）：{describe(hit[1]) if hit else '没有标语图'}"
     logo.replace_documents(changes)
     print(message)
+    for folder in chosen:
+        state = configs[folder]["state"]
+        if not state["selected"] and state.get("pending"):
+            print(f"取消选定后仍保留 {folder.name} 的跟进任务。{pending_message(p, folder, state)}")
     if (p.dir / "latest").exists():
-        print(f"项目有 latest/：运行 ./logo latest {p.slug} 更新标语图的固定地址，与本次改动一起提交")
-    print("仓库首页显示生效的标语图：运行 ./logo index 后一起提交")
+        print(f"请更新 latest/ 里的标语图，与本次改动一起提交。\n{logo.cli_prefix()} latest {p.slug}")
+    print(logo.index_hint())
 
 
 @logo.project_lock()
@@ -909,7 +968,7 @@ def cmd_follow(a) -> None:
     cur = p.cfg["state"].get("current_release")
     if not cur:
         raise logo.LogoError("项目没有当前发布")
-    if st.get("release") == cur:
+    if st.get("release") == cur and not (st.get("pending") == cur and a.result == "keep"):
         raise logo.LogoError(f"{tdir.name} 已核对到当前发布 {cur}，无需跟进")
     if not (p.release_dir(cur) / "release.md").is_file():
         raise logo.LogoError(f"当前发布 {cur} 缺少 release.md，无法核对标语")
@@ -921,11 +980,15 @@ def cmd_follow(a) -> None:
     old = st.get("release", "")
     st["release"] = cur
     st["pending"] = cur if a.result == "follow" else ""
-    write_tagline_cfg(tdir, cfg)
-    logo.append_text(tdir / "tagline.md", f"\n\n### {logo.today()} 标语 {old} → {cur}：{FOLLOW_RESULTS[a.result]}\n"
-                                           f"- **用户意见**：{note}\n")
+    config, md = tdir / "tagline.toml", tdir / "tagline.md"
+    history = md.read_bytes()
+    logo.decode_utf8(history, md)
+    record = f"\n\n### {logo.today()} 标语 {old} → {cur}：{FOLLOW_RESULTS[a.result]}\n- **用户意见**：{note}\n"
+    logo.replace_documents({config: (config.read_bytes(), tagline_config_text(cfg).encode()),
+                            md: (history, history + record.encode())})
     if a.result == "follow":
-        print(f"已记录跟进 {cur} 的标语：./logo tagline version {p.slug} {tdir.name[:3]} --draft 按新标语起稿，选定后跟进完成")
+        print(f"已记录按 {cur} 的标语更新标语图的决定。请按新标语起稿，选定新版后才算完成。\n"
+              f"{logo.cli_prefix()} tagline version {p.slug} {tdir.name[:3]} --draft")
     else:
         print(f"已记录不跟进：{tdir.name} 的文字与 {cur} 的标语不一致时不会生效（改用发布版式或不显示）；只差大小写时照常使用")
 
@@ -980,6 +1043,7 @@ def register(sub) -> None:
     c = ss.add_parser("follow", help="发布的标语改了以后，记录标语图是否跟进（用户的决定）")
     c.add_argument("slug")
     c.add_argument("tagline")
-    c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS), help="follow 跟进 / keep 不跟进。新发布取消标语时只可用 keep")
+    c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS),
+                   help="follow 跟进，keep 不跟进或停止尚未完成的跟进。新发布取消标语时只可用 keep")
     c.add_argument("--note", required=True, help="用户的决定（原话或要点）")
     c.set_defaults(fn=cmd_follow)

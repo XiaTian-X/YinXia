@@ -204,7 +204,7 @@ def cover_dir(p: "logo.Project", ref: str) -> Path:
     """把 001 / 001-spring 解析为封面目录。"""
     hits = [c for c in project_covers(p) if c.name == ref or c.name.split("-", 1)[0] == ref]
     if len(hits) != 1:
-        raise logo.LogoError(f"封面不存在：{ref}（./logo cover list {p.slug} 查看）")
+        raise logo.LogoError(f"封面不存在：{ref}（{logo.cli_prefix()} cover list {p.slug} 查看）")
     return hits[0]
 
 
@@ -229,6 +229,8 @@ def cover_cfg(cdir: Path, read=None) -> dict:
             raise logo.LogoError(f"{logo.rel(path)} 的 {field} 须为平台列表")
     if not c["platforms"] or st.get("status") not in COVER_STATUSES or not set(st["live_on"]) <= set(c["platforms"]):
         raise logo.LogoError(f"{logo.rel(path)} 的目标平台、status 或 live_on 无效")
+    if "releases" in c and "members" not in c:
+        raise logo.LogoError(f"{logo.rel(path)} 缺少家族封面的成员列表 members")
     if "members" not in c and (not isinstance(c.get("release"), str) or not logo.RELEASE_RE.fullmatch(c["release"])):
         raise logo.LogoError(f"{logo.rel(path)} 的 release 无效")
     if "readme" in st and (not isinstance(st["readme"], str) or not re.fullmatch(r"decisions/\d{3}-[^/]+\.md", st["readme"])):
@@ -406,7 +408,7 @@ def logo_errors(p: "logo.Project", root: ET.Element, where: str, read=None) -> l
     """封面中的 Logo 必须来自发布且未被改动（位置与缩放可以改）。"""
     groups = [el for el in root.iter(f"{{{logo.SVG_NS}}}g") if el.get("id") == "logo"]
     if len(groups) != 1:
-        return [f"{where}: 须有且只有一个 <g id=\"logo\">（Logo 由 ./logo cover new / sync-logo 嵌入）"]
+        return [f"{where}: 须有且只有一个 <g id=\"logo\">（Logo 由 {logo.cli_prefix()} cover new / sync-logo 嵌入）"]
     return frame_errors(root, groups[0], where) + group_errors(p, groups[0], where, read)
 
 
@@ -555,7 +557,7 @@ def tagline_group(p: "logo.Project", source: str, dark: bool, places: list[tuple
     """标语分组：data-source 所指标语图的各行，按 places [(x, y, 缩放)] 逐行摆放。"""
     f = tagline_file(p, source, dark)
     if not f.exists():
-        raise logo.LogoError(f"{logo.rel(f)} 不存在" + ("（./logo tagline dark 生成深色版）" if dark else ""))
+        raise logo.LogoError(f"{logo.rel(f)} 不存在" + (f"（{logo.cli_prefix()} tagline dark 生成深色版）" if dark else ""))
     lines = tagline_lines(logo.read_utf8(f), logo.rel(f))
     if len(places) != len(lines):
         raise logo.LogoError(f"{logo.rel(f)} 有 {len(lines)} 行，摆放位置有 {len(places)} 个")
@@ -608,7 +610,7 @@ def tagline_errors(p: "logo.Project", root: ET.Element, where: str, read=None) -
             out.append(f"{where}: 标语第 {i} 行的 transform 只能是 translate(x y) scale(s)（s > 0）")
         elif line_print(el) != lines[i - 1]["print"]:
             out.append(f"{where}: 标语第 {i} 行与 {logo.rel(f)} 不一致——标语只能逐行移动、缩放，不能改字形或颜色；"
-                       f"标语图更新后运行 ./logo cover sync-logo")
+                       f"标语图更新后运行 {logo.cli_prefix()} cover sync-logo")
     return out
 
 
@@ -640,7 +642,7 @@ def group_errors(p: "logo.Project", g: ET.Element, where: str, read=None) -> lis
         return [f"{where}: 无法读取 {rid}/{layout}（{mode}）：{e}"]
     if len(inner) != 1 or canonical(inner[0]) != canonical(expected):
         return [f"{where}: Logo 与 {rid}/{layout}.svg（{mode}）不一致——Logo 只能移动、缩放，不能改动内部；"
-                f"如需更新请运行 ./logo cover sync-logo"]
+                f"如需更新请运行 {logo.cli_prefix()} cover sync-logo"]
     return []
 
 
@@ -663,7 +665,7 @@ def family_logo_errors(fam: Family, root: ET.Element, where: str, c: dict, read=
         out.extend(found)
         if not found and g.get("data-release") != c["releases"].get(slug):
             out.append(f"{where}: Logo（{slug}）标注的发布 {g.get('data-release')} 与 cover.toml 记录的 "
-                       f"{c['releases'].get(slug)} 不一致（请用 ./logo cover sync-logo 更新，不要手改）")
+                       f"{c['releases'].get(slug)} 不一致（请用 {logo.cli_prefix()} cover sync-logo 更新，不要手改）")
     for slug in c["members"]:
         n = ids.count(f"logo-{slug}")
         if n != 1:
@@ -719,7 +721,7 @@ def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str
         if tag in ("script", "foreignObject"):
             errors.append(f"{r}: 禁止 <{tag}>")
         if tag in ("text", "tspan", "textPath") and not guides:
-            errors.append(f"{r}: <{tag}> 文字须转曲（./logo outline）；只有参考线层可以用文字标注")
+            errors.append(f"{r}: <{tag}> 文字须转曲（{logo.cli_prefix()} outline）；只有参考线层可以用文字标注")
         if colors is not None and not guides:
             if tag == "image":
                 errors.append(f"{r}: 首页头图只能用矢量，不能放位图 <image>")
@@ -742,7 +744,7 @@ def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str
                 if tag != "image":
                     errors.append(f"{r}: 禁止外部引用 {val}")
                 elif val not in assets:
-                    errors.append(f"{r}: 位图 {val} 未登记（./logo cover asset 登记来源与授权后再引用）")
+                    errors.append(f"{r}: 位图 {val} 未登记（{logo.cli_prefix()} cover asset 登记来源与授权后再引用）")
         if tag == "style" and el.text and logo.EXTERNAL_CSS_RE.search(el.text):
             errors.append(f"{r}: <style> 禁止 @import 或引用外部资源")
         if tag == "style" and el.text and not in_logo:
@@ -774,6 +776,9 @@ def family_members_ok(fam: Family, c: dict, where: str, errors: list[str]) -> bo
     members, rels = c.get("members"), c.get("releases")
     if not isinstance(members, list) or not isinstance(rels, dict) or len(members) < 2:
         errors.append(f"{where}: 家族封面须有 members（至少两个成员）与 releases")
+        return False
+    if not all(isinstance(s, str) and logo.SLUG_RE.fullmatch(s) for s in members) or len(set(members)) != len(members):
+        errors.append(f"{where}: 家族封面的 members 须为互不重复的项目短名")
         return False
     ok = True
     for slug in members:
@@ -842,7 +847,7 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
         return
     unknown = [t for t in targets if t not in plats]
     if unknown:
-        errors.append(f"{where}/cover.toml: 未登记的平台 {', '.join(unknown)}（./logo cover platforms 查看）")
+        errors.append(f"{where}/cover.toml: 未登记的平台 {', '.join(unknown)}（{logo.cli_prefix()} cover platforms 查看）")
         return
     if is_family(p):
         if not family_members_ok(p, c, f"{where}/cover.toml", errors):
@@ -865,7 +870,7 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
         record = logo.staged_bytes(md) if staged else md.read_bytes() if md.exists() else None
         if record is None:
             errors.append(f"{logo.rel(img)}: 素材未登记（缺少 {md.name}" + ("或未暂存" if staged else "")
-                          + "；用 ./logo cover asset 登记）")
+                          + f"；用 {logo.cli_prefix()} cover asset 登记）")
             continue
         m = re.search(r"sha256\*\*[:：]\s*([0-9a-f]{64})", record.decode("utf-8", errors="replace"))
         if not m or m.group(1) != hashlib.sha256(data).hexdigest():
@@ -901,7 +906,7 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
                 errors.append(f"{logo.rel(svg)}: 深色稿须有对应的浅色稿 {ratio}.svg")
         if ratio not in need:
             warnings.append(f"{logo.rel(svg)}: 当前目标平台不需要画幅 {ratio}"
-                            f"（若是为新平台预备，可用 ./logo cover retarget 加入目标平台）")
+                            f"（若是为新平台预备，可用 {logo.cli_prefix()} cover retarget 加入目标平台）")
         root = check_cover_svg(svg, ratios[ratio], assets, errors, staged, is_family(p),
                                colors if ratio in readme else None)
         if root is not None and is_family(p):
@@ -916,7 +921,7 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
             g = next((el for el in root.iter() if el.get("id") == "logo"), None)
             if not found and g is not None and g.get("data-release") != c.get("release"):
                 errors.append(f"{logo.rel(svg)}: Logo 标注的发布 {g.get('data-release')} 与 cover.toml 记录的 "
-                              f"{c.get('release')} 不一致（请用 ./logo cover sync-logo 更新，不要手改）")
+                              f"{c.get('release')} 不一致（请用 {logo.cli_prefix()} cover sync-logo 更新，不要手改）")
             errors.extend(tagline_errors(p, root, logo.rel(svg), read))
             if ratio in readme:  # 宣传资料不自排标语：与登记标语相同的转曲文字只能在标语分组里
                 import taglines  # 延迟导入：taglines.py 依赖 logo
@@ -1204,19 +1209,21 @@ def _geometry_warnings(cdir: Path, svg: Path, canvas: dict, platforms: list[dict
     return out
 
 
-def outdated_warning(p: "logo.Project", cdir: Path, cfg: dict) -> str | None:
+def outdated_warning(p: "logo.Project", cdir: Path, cfg: dict, *, with_command: bool = True) -> str | None:
     """封面使用的 Logo 发布不是项目当前发布时提醒；上线中的优先、已下线的不提醒。"""
     cur = p.cfg["state"].get("current_release")
     used, st = cfg["cover"]["release"], cfg["state"]
     if not cur or used == cur or st["status"] == "archived":
         return None
     if st["status"] == "live":
-        return (f"{logo.rel(cdir)}：上线中的封面（{', '.join(st['live_on']) or '—'}）仍在使用旧 Logo {used}，"
-                f"当前发布为 {cur}；运行 ./logo cover sync-logo {p.slug} {cdir.name[:3]}")
-    return f"{logo.rel(cdir)}：使用的 Logo 发布 {used} 不是当前发布 {cur}；可运行 ./logo cover sync-logo"
+        text = f"上线中的封面（{', '.join(st['live_on']) or '—'}）仍在使用旧 Logo {used}，当前发布为 {cur}"
+    else:
+        text = f"使用的 Logo 发布 {used} 不是当前发布 {cur}"
+    hint = f"；可运行 {logo.cli_prefix()} cover sync-logo {p.slug} {cdir.name[:3]}" if with_command else ""
+    return f"{logo.rel(cdir)}：{text}{hint}"
 
 
-def family_outdated_warning(fam: Family, cdir: Path, cfg: dict) -> str | None:
+def family_outdated_warning(fam: Family, cdir: Path, cfg: dict, *, with_command: bool = True) -> str | None:
     """家族封面：逐个成员对照其当前发布；上线中的优先、已下线的不提醒。"""
     st = cfg["state"]
     if st["status"] == "archived":
@@ -1227,7 +1234,8 @@ def family_outdated_warning(fam: Family, cdir: Path, cfg: dict) -> str | None:
         return None
     head = (f"上线中的家族封面（{', '.join(st['live_on']) or '—'}）仍在使用旧 Logo" if st["status"] == "live"
             else "家族封面使用的 Logo 不是成员的当前发布")
-    return f"{logo.rel(cdir)}：{head}：{'、'.join(stale)}；运行 ./logo cover sync-logo {fam.slug} {cdir.name[:3]}"
+    hint = f"；运行 {logo.cli_prefix()} cover sync-logo {fam.slug} {cdir.name[:3]}" if with_command else ""
+    return f"{logo.rel(cdir)}：{head}：{'、'.join(stale)}{hint}"
 
 
 def cover_warnings(p: "logo.Project", cdir: Path, staged: bool = False) -> list[str]:
@@ -1312,7 +1320,7 @@ def swap_tagline(text: str, p: "logo.Project", source: str | None) -> tuple[str,
         new = tagline_group(p, source, dark, places)
     except logo.LogoError as e:
         raise logo.LogoError(f"无法更新标语分组，原因是 {e}。如果标语行数变了，请新建封面重新排版。"
-                             "./logo cover retarget 不会重排已有画幅的标语。")
+                             f"{logo.cli_prefix()} cover retarget 不会重排已有画幅的标语。")
     if text[a0:a1] == new:
         return text, None
     return text[:a0] + new + text[a1:], f"{old.get('data-source')} → {source}"
@@ -1495,13 +1503,18 @@ def place_logo(on_ratio: list[dict], canvas: dict, aspect: float, fill: float):
     return x, y, lh, note
 
 
+def backdrop_color(p: "logo.Project") -> str:
+    """封面起稿与导入预演使用同一品牌底色。家族封面传入主品牌。"""
+    try:
+        return logo.app_background(p)
+    except logo.LogoError:
+        return next(iter(p.palette.values()), "#FFFFFF")
+
+
 def starter_svg(p: "logo.Project", ldir: Path, rid: str, layout: str, mode: str, on_ratio: list[dict],
                 canvas: dict) -> tuple[str, str | None]:
     """某画幅的起稿：品牌底色、按规则摆放的 Logo、空的 content 分组与参考线层。返回 (SVG 文本, 提示)。"""
-    try:
-        bg = logo.app_background(p)
-    except logo.LogoError:
-        bg = next(iter(p.palette.values()), "#FFFFFF")
+    bg = backdrop_color(p)
     text = logo.layout_mode_text(p, ldir, layout, mode)
     vb = logo.svg_viewbox(ET.fromstring(text), f"{rid}/{layout}（{mode}）")
     x, y, lh, note = place_logo(on_ratio, canvas, vb[2] / vb[3], logo_fill(text))
@@ -1520,11 +1533,7 @@ def family_starter(fam: Family, logos: list[tuple["logo.Project", Path, str]], o
                    canvas: dict) -> tuple[str, str | None]:
     """家族封面起稿：各成员 Logo 在共同安全区顶部排成一行（主品牌更大），底色取主品牌；
     按各 Logo 的实际图形高度保证手机显示的最小高度，整行依次尝试居中、靠右、靠左以避开遮挡区。"""
-    main = logos[0][0]
-    try:
-        bg = logo.app_background(main)
-    except logo.LogoError:
-        bg = next(iter(main.palette.values()), "#FFFFFF")
+    bg = backdrop_color(logos[0][0])
     texts = [logo.layout_mode_text(p, ldir, logo.mark_layout(ldir), logo.icon_mode(p)) for p, ldir, _ in logos]
     aspects = []
     for text, (p, _, rid) in zip(texts, logos):
@@ -1572,6 +1581,10 @@ def new_family(fam: Family, a) -> None:
     create_family_cover(fam, a, members, releases, parse_platforms(a.platforms))
 
 
+def member_slugs(spec: str) -> list[str]:
+    return list(dict.fromkeys(s.strip() for s in spec.split(",") if s.strip()))
+
+
 def family_members(fam: Family, a) -> tuple[list[str], dict[str, str]]:
     """家族封面成员的全部检查（不写入）：须用户指定、至少两个、都属于该系列且已发布。返回 (成员, 各自发布)。"""
     import series  # 延迟导入：series.py 依赖 logo
@@ -1580,7 +1593,7 @@ def family_members(fam: Family, a) -> tuple[list[str], dict[str, str]]:
     if not a.members:
         raise logo.LogoError("家族封面须用 --members 指定成员（先问用户展示哪些品牌、以谁为主；第一个为主品牌），"
                              f"如 --members brand,food")
-    members = list(dict.fromkeys(s.strip() for s in a.members.split(",") if s.strip()))
+    members = member_slugs(a.members)
     if len(members) < 2:
         raise logo.LogoError("家族封面至少要两个成员；只展示一个品牌请在该项目下做封面")
     releases = {}
@@ -1629,7 +1642,7 @@ def parse_platforms(spec: str) -> list[str]:
     targets = list(dict.fromkeys(t.strip() for t in spec.split(",") if t.strip()))
     unknown = [t for t in targets if t not in platforms_by_id()]
     if not targets or unknown:
-        raise logo.LogoError(f"未登记的平台：{', '.join(unknown) or '（空）'}（./logo cover platforms 查看）")
+        raise logo.LogoError(f"未登记的平台：{', '.join(unknown) or '（空）'}（{logo.cli_prefix()} cover platforms 查看）")
     return targets
 
 
@@ -1647,12 +1660,12 @@ def skeleton_choice(p: "logo.Project", use: bool, skip: bool) -> str | None:
     m = series.membership(p)
     skeleton = series.skeleton_of(m["id"]) if m else None
     if use and not skeleton:
-        raise logo.LogoError(f"{p.slug} 所在的系列没有登记封面骨架（./logo series skeleton 登记）")
+        raise logo.LogoError(f"{p.slug} 所在的系列没有登记封面骨架（{logo.cli_prefix()} series skeleton 登记）")
     if skeleton and not (use or skip):
         raise logo.LogoError(f"系列 {m['id']} 已登记封面骨架 {skeleton}：请先问用户是否套用，"
                              "再用 --from-skeleton（套用）或 --no-skeleton（不套用）")
     if use and (problem := series.skeleton_problem(m["id"], skeleton)):
-        raise logo.LogoError(f"{problem}，无法套用；请重新 ./logo series skeleton 登记")
+        raise logo.LogoError(f"{problem}，无法套用；请重新 {logo.cli_prefix()} series skeleton 登记")
     return skeleton if use else None
 
 
@@ -1661,12 +1674,12 @@ def cmd_new(a) -> None:
     if is_family(p):
         return new_family(p, a)
     if a.members:
-        raise logo.LogoError("--members 只用于家族封面（./logo cover new series:<系列名> …）")
+        raise logo.LogoError(f"--members 只用于家族封面（{logo.cli_prefix()} cover new series:<系列名> …）")
     targets = parse_platforms(a.platforms)
     plats = platforms_by_id()
     rid = a.release or p.cfg["state"].get("current_release")
     if not rid:
-        raise logo.LogoError("项目还没有 Logo 发布；先 ./logo release，或用 --release 指定")
+        raise logo.LogoError(f"项目还没有 Logo 发布；先 {logo.cli_prefix()} release，或用 --release 指定")
     ldir = release_layouts(p, rid)
     nums = [int(c.name[:3]) for c in project_covers(p)]
     cid = f"{max(nums, default=0) + 1:03d}-{logo.to_slug(a.name)}"
@@ -1731,8 +1744,9 @@ def cmd_new(a) -> None:
         print(f"⚠ {n}")
     print("下一步：填写 cover.md；在主视觉画幅定稿后延展到其他画幅；关键内容放进 <g id=\"content\">")
     if set(need) & readme:
-        print(f"首页头图（宣传资料）：./logo cover preview {p.slug} {cid[:3]} 给用户看，确认后 "
-              f"./logo cover status {p.slug} {cid[:3]} live，再 ./logo cover select {p.slug} {cid[:3]} --readme --decision <编号>")
+        cli = logo.cli_prefix()
+        print(f"首页头图（宣传资料）：{cli} cover preview {p.slug} {cid[:3]} 给用户看，确认后 "
+              f"{cli} cover status {p.slug} {cid[:3]} live，再 {cli} cover select {p.slug} {cid[:3]} --readme --decision <编号>")
 
 
 def card_theme(p: "logo.Project", background: str | None, rule: str | None, mode: str | None = None) -> dict:
@@ -1744,13 +1758,7 @@ def card_theme(p: "logo.Project", background: str | None, rule: str | None, mode
     modes = p.cfg.get("color_modes", {}).get("modes", ["color"])
     if mode and mode not in modes:
         raise logo.LogoError(f"标志配色 {mode} 不在 [color_modes] modes 中（可选：{', '.join(modes)}）")
-    if background:
-        bg = pal[background]
-    else:
-        try:
-            bg = logo.app_background(p)
-        except logo.LogoError:
-            bg = next(iter(pal.values()), "#FFFFFF")
+    bg = pal[background] if background else backdrop_color(p)
     return {"background": bg, "rule": pal[rule] if rule else None, "logo": mode or "color"}
 
 
@@ -1769,7 +1777,7 @@ def cmd_select(a) -> None:
     if is_family(p):
         raise logo.LogoError("家族封面不能设为首页头图（首页头图属于单个品牌）")
     if not a.readme:
-        raise logo.LogoError("目前只能把封面设为首页头图：./logo cover select <项目> <编号> --readme --decision <编号>")
+        raise logo.LogoError(f"目前只能把封面设为首页头图：{logo.cli_prefix()} cover select <项目> <编号> --readme --decision <编号>")
     decision = taglines.find_decision(p, a.decision)
     ref = f"decisions/{decision.name}"
     rec = f"- **决策**：{ref}\n"
@@ -1806,7 +1814,7 @@ def cmd_select(a) -> None:
         message = f"已取消首页头图 {'、'.join(c.name for c, _ in chosen)}；首页改回静态主版（或 [readme.hero] 的动态标志）"
     else:
         if not a.cover:
-            raise logo.LogoError("用法：./logo cover select <项目> <编号> --readme --decision <编号>；取消时加 --clear")
+            raise logo.LogoError(f"用法：{logo.cli_prefix()} cover select <项目> <编号> --readme --decision <编号>；取消时加 --clear")
         cdir = cover_dir(p, a.cover)
         if any(c == cdir for c, _ in chosen):
             raise logo.LogoError(f"{cdir.name} 已是首页头图")
@@ -1823,7 +1831,7 @@ def cmd_select(a) -> None:
     logo.replace_documents(changes, verify_inputs=verify_selection)
     print(message)
     if p.cfg["state"].get("current_release"):
-        print(f"运行 ./logo latest {p.slug} 更新 latest/ 中的展示卡，再 ./logo index；与本次改动一起提交")
+        print(f"运行 {logo.cli_prefix()} latest {p.slug} 更新 latest/ 中的展示卡。{logo.index_hint()}")
 
 
 @logo.project_lock()
@@ -1838,7 +1846,7 @@ def cmd_retarget(a) -> None:
         return
     live = [t for t in cfg["state"]["live_on"] if t not in new]
     if live:
-        raise logo.LogoError(f"{', '.join(live)} 正在上线，不能移除；先用 ./logo cover status 调整上线平台")
+        raise logo.LogoError(f"{', '.join(live)} 正在上线，不能移除；先用 {logo.cli_prefix()} cover status 调整上线平台")
     plats, ratios = platforms_by_id(), load_config()["ratios"]
     family = is_family(p)
     rid = None if family else cfg["cover"]["release"]
@@ -1993,7 +2001,7 @@ def register(sub) -> None:
     c.add_argument("--contains-text", required=True, choices=["yes", "no"], help="图里是否有文字（先问用户）")
     c.add_argument("--analyze", action="store_true", help="预览底图在各画幅上的效果。预演会写入本地缓存，不改动项目文件。")
     c.add_argument("--platforms", help="新封面的目标平台，逗号分隔")
-    c.add_argument("--cover", help="给已有封面的某个画幅导入底图（配合 --ratio）")
+    c.add_argument("--cover", help="配合 --ratio 给已有封面换底图。家族封面沿用已登记的成员和顺序，无需再填 --members。")
     c.add_argument("--ratio", help="已有封面中要放入底图的画幅，如 3x1")
     c.add_argument("--fit", action="append", metavar="画幅=crop|pad",
                    help="图片与画幅比例不符时，逐个画幅问用户。crop 会居中裁切并铺满画布，"

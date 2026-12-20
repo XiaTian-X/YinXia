@@ -3,7 +3,7 @@ name: cover-workflow
 description: 印夏 YìnXià 的封面（品牌物料）制作流程，包括立项、素材登记、主视觉与多画幅延展、校对、上线记录。封面与 Logo 资产分开管理，Logo 流程见 logo-workflow。
 ---
 
-先确认设计仓库；以下命令以 default 为例，其他仓库使用 `./logo --repo <名称> …`，设计稿位于对应仓库目录。系列、封面骨架和家族封面的成员必须来自同一个 workspace 仓库；single 仓库用于独立品牌。
+先确认设计仓库。以下路径以 default 为例。命令省略仓库名时使用本机当前选定的仓库。要指定仓库，用 `./logo --repo <名称> …`，包括 `--repo default`。系列、封面骨架和家族封面的成员必须来自同一个 workspace 仓库。single 仓库用于独立品牌。
 
 # Cover Workflow
 
@@ -49,14 +49,17 @@ description: 印夏 YìnXià 的封面（品牌物料）制作流程，包括立
 别处（其他 Agent、生图工具）生成的封面图作为**底图**导入，Logo 仍由系统从发布嵌入。先问用户：
 - **图里有没有画 Logo？**（有就不能用——请对方重出不含 Logo 的底图：`./logo handoff brief <项目> --type cover --platforms …`）
 - **图里有没有文字？**（可以用，但位图文字无法转曲，日后改文案须重做底图）
-- 新封面用在哪些平台（`--platforms`）；或是给已有封面的某个画幅换底图（`--cover <编号> --ratio <画幅>`，每个画幅一张图）。
+- 新封面用在哪些平台？如果是已有封面，要换哪个画幅的底图？首页展示卡只能用矢量图，不能用此命令导入底图，SVG 底图也会转成位图。
 - 来源、使用条款（须用户确认）、候选还是成品。
 
-1. `./logo cover import <项目|series:系列> <图片> --platforms … --contains-logo no --contains-text no|yes --analyze`
+1. 按用户确认的目标预演。下列示例都假设图里没有标志和文字。有文字时把 `--contains-text no` 换成 `--contains-text yes`。
+   - 新建单品牌封面用 `./logo cover import <项目> <图片> --platforms x,youtube --contains-logo no --contains-text no --analyze`。系列已登记封面骨架时，先问用户是否套用，再加 `--from-skeleton` 或 `--no-skeleton`。
+   - 新建家族封面用 `./logo cover import series:<系列名> <图片> --platforms x,youtube --members 主品牌,成员 --contains-logo no --contains-text no --analyze`。先向用户确认成员和主品牌。
+   - 已有封面用 `./logo cover import <项目> <图片> --cover 001 --ratio 3x1 --contains-logo no --contains-text no --analyze`。每次只换一个画幅。已有家族封面把项目换成 `series:<系列名>`，沿用已登记的成员、顺序和发布号，无需再填 `--members` 或 `--platforms`。
 2. **把预演图发给用户**。比例一致的画幅直接铺满。比例不一致时，逐个画幅展示两种效果。裁切铺满（`crop`）会裁掉部分画面，完整放入（`pad`）会保留整张图，在两侧或上下留边。
-   逐个画幅问用户选哪种（`--fit 3x1=crop|pad`）。新封面也可以按用户决定从 `--platforms` 去掉用这个画幅的平台。带上决定再预演一次。
-3. 去掉 `--analyze`、补上用户确认的 `--source --terms --kind` 正式导入：新封面照常立项（系列骨架 / 家族成员照常询问），
-   图片登记为素材（去掉元数据；SVG 渲染为 PNG）并放在底色之上；再导入同一画幅是替换。
+   已有封面或套用骨架的画幅沿用原稿底色。如果命令提示底色仅作示意，请告知用户，在导入后的封面预览中核对留边和透明区域。
+   逐个画幅问用户选哪种（`--fit 3x1=crop` 或 `--fit 3x1=pad`）。新封面也可以按用户决定从 `--platforms` 去掉用这个画幅的平台。带上决定再预演一次。
+3. 用户确认预演图后，去掉 `--analyze`，补上确认过的 `--source --terms --kind`，其余参数不变。正式导入时，系统为新封面立项，把图片登记为素材（去掉元数据，SVG 渲染为 PNG），放在底色之上。再次导入同一画幅会换掉画面里的底图，原素材仍会保留。
 4. 与用户填写素材说明的“用途与授权范围”（以及新封面的 cover.md），`cover preview` 给用户看后提交。
 
 ## 2. 收集素材

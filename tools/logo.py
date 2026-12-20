@@ -259,8 +259,14 @@ def cli_prefix() -> str:
     return "./logo" if active == "default" else "./logo --repo default"
 
 
+def index_hint() -> str:
+    """品牌原稿和选定记录变动后，提示先核对差异再刷新。"""
+    cli = cli_prefix()
+    return f"先运行 {cli} index --preview 核对首页和看板，再运行 {cli} index 更新并一起提交。"
+
+
 def scope_hint(text: str) -> str:
-    """为系统生成的操作提示补仓库选择；已有显式选择的不重复添加。"""
+    """仅用于静态提示。含路径或用户输入的消息在构造时用 cli_prefix()，保留原文。"""
     return re.sub(r"\./logo(?!\s+--repo(?:-path)?\b)(?=\s|$)", lambda _: cli_prefix(), text)
 
 
@@ -413,7 +419,7 @@ class Project:
         self.dir = PROJECTS / slug
         exists = staged_bytes(self.dir / "project.toml") is not None if STAGED_CHECK else (self.dir / "project.toml").exists()
         if not exists:
-            raise LogoError(f"项目不存在：{slug}（可用 ./logo new 创建）")
+            raise LogoError(f"项目不存在：{slug}（可用 {cli_prefix()} new 创建）")
 
     # -- 配置 ---------------------------------------------------------------
     @property
@@ -500,7 +506,7 @@ class Project:
         for p in self.directions():
             if p.name.split("-", 1)[0] == letter:
                 return p
-        raise LogoError(f"方向不存在：{letter}（可用 ./logo direction 创建）")
+        raise LogoError(f"方向不存在：{letter}（可用 {cli_prefix()} direction 创建）")
 
     @staticmethod
     def versions_in(direction_dir: Path) -> list[Path]:
@@ -522,6 +528,10 @@ class Project:
     # -- 发布 -----------------------------------------------------------------
     def releases(self) -> list[Path]:
         return sorted(project_subdirs(self.dir / "releases", RELEASE_RE), key=lambda p: int(p.name[1:]))
+
+    def no_current_release_text(self) -> str:
+        """当前发布可清空，历史发布仍然保留。提交检查按暂存目录判断。"""
+        return "未指定当前发布" if self.releases() else "尚未发布"
 
     def release_dir(self, rid: str) -> Path:
         if not isinstance(rid, str) or not RELEASE_RE.fullmatch(rid):
@@ -586,7 +596,7 @@ class Project:
         hits = sorted((self.dir / "concepts").glob(f"{m.group(1)}-*.md")) if m else []
         hits = [h for h in hits if not m.group(2) or h.stem == ref]
         if len(hits) != 1:
-            raise LogoError(f"概念图未登记：{ref}（先用 ./logo concept 登记，再用编号引用）")
+            raise LogoError(f"概念图未登记：{ref}（先用 {cli_prefix()} concept 登记，再用编号引用）")
         return f"concepts/{hits[0].name}"
 
     def release_root_version(self, rid: str) -> str:
@@ -1413,7 +1423,7 @@ def cmd_release(a) -> None:
     else:
         raise LogoError("--from 需要版本号（A-v004）或发布号（r1）")
     release_text = render_template("release.md", id=rid, based_on=src, date=today(), layouts=RELEASE_LAYOUT_CHECKLIST)
-    if RELEASE_RE.fullmatch(src):  # 标语随发布冻结：新发布先带上上一版的标语，提交前可以改
+    if RELEASE_RE.fullmatch(src):  # 标语随发布冻结：沿用指定发布的主标语和副标语，提交前可以改
         prev = p.release_dir(src)
         for key, value in {**read_release_slogan(prev), **read_release_subslogan(prev)}.items():
             release_text = re.sub(rf"^- \*\*{key}\*\*：（.*）$", lambda _: f"- **{key}**：{value}", release_text,
@@ -1428,13 +1438,13 @@ def cmd_release(a) -> None:
     if skipped:
         manual = [f for f in skipped if f[:-4] in MANUAL_LAYOUTS]
         if manual:
-            print(f"未继承 {src} 中的 {', '.join(manual)}：App 图标与头像已改由 ./logo icon 管理，"
-                  f"可用 ./logo icon adopt {p.slug} {src} <app-icon|avatar> 转入")
+            print(f"未继承 {src} 中的 {', '.join(manual)}：App 图标与头像已改由 {cli_prefix()} icon 管理，"
+                  f"可用 {cli_prefix()} icon adopt {p.slug} {src} <app-icon|avatar> 转入")
         if (other := [f for f in skipped if f not in manual]):
-            print(f"未继承 {src} 中不属于 Logo 版式的文件：{', '.join(other)}（封面请用 ./logo cover 管理）")
+            print(f"未继承 {src} 中不属于 Logo 版式的文件：{', '.join(other)}（封面请用 {cli_prefix()} cover 管理）")
     if VERSION_ID_RE.match(src) and (layouts / "primary.svg").exists():
         print(f"已用 {src}/logo.svg 起稿主版 layouts/primary.svg：提交前可调整（如留白），提交后冻结")
-    print(f"其余版式可选（见 release.md 清单）；完成后用 {cli_prefix()} preview 查看自动排版效果")
+    print(f"其余版式可选（见 release.md 清单）。完成后用 {cli_prefix()} preview {p.slug} {rid} 查看各版式")
     if (p.dir / "latest").exists():
         print(f"版式完成后运行 {cli_prefix()} latest {p.slug} 更新 latest/，与发布一起提交")
 
@@ -1531,7 +1541,7 @@ def shape_text(font_path: Path, text: str, features: dict, lang: str | None = No
     try:
         import uharfbuzz as hb
     except ImportError:
-        raise LogoError("缺少 uharfbuzz，请先运行 ./logo setup")
+        raise LogoError(f"缺少 uharfbuzz，请先运行 {cli_prefix()} setup")
     face = hb.Face(hb.Blob.from_file_path(str(font_path)), font_number)
     font = hb.Font(face)
     buf = hb.Buffer()
@@ -1564,7 +1574,7 @@ def outline_text(font_id: str, text: str, size: float, tracking: float = 0.0, fe
         from fontTools.pens.transformPen import TransformPen
         from fontTools.ttLib import TTFont
     except ImportError:
-        raise LogoError("缺少 fonttools，请先运行 ./logo setup")
+        raise LogoError(f"缺少 fonttools，请先运行 {cli_prefix()} setup")
     entry = find_font(font_id)
     if entry.get("tier") != "open-source":  # 与 check 的授权准入一致：未通过复核的字体不能转曲
         problems = license_review_errors(entry)
@@ -2125,7 +2135,7 @@ def cmd_export(a) -> None:
     if unknown:
         raise LogoError(f"未知目标：{', '.join(unknown)}（可选：{', '.join(TARGET_NAMES)}）")
     if not targets:
-        raise LogoError("没有要生成的目标：在 [export] targets 中声明，或在命令中点名，如 ./logo export demo ios")
+        raise LogoError(f"没有要生成的目标：在 [export] targets 中声明，或在命令中点名，如 {cli_prefix()} export {p.slug} ios")
     import icons  # 延迟导入：icons.py 依赖本模块
     import motions  # 延迟导入：motions.py 依赖本模块
     dist = p.dir / "dist" / rid
@@ -2173,7 +2183,9 @@ def cmd_latest(a) -> None:
           + (f"，删除 {', '.join(removed)}" if removed else "") + f" → {rel(d)}")
     print("请与发布一起提交；外部可引用 " + f"{p.slug}/latest/{latest_name(p.slug, 'primary', 'color')}")
     base, note = latest_url_base()
-    print(f"\n在其他项目的 README 中引用（复制即用；{note}）：\n```html")
+    print(f"\n供其他项目 README 参考。{note}。")
+    print(f"引用前请核对 {p.slug}/releases/{rid}/guide.md 中的尺寸要求、实际显示宽度、使用许可和署名。")
+    print("```html")
     print("\n".join(latest_snippet(p, p.release_dir(rid), set(files), base)))
     print("```")
     if (card := cards.snippet(p, set(files), base)):
@@ -2198,6 +2210,38 @@ def latest_url_base() -> tuple[str, str]:
     return "", "设计仓库没有 GitHub 远程或不在分支上，片段用仓库内相对路径，引用前换成读者能访问的地址"
 
 
+def snippet_height(rdir: Path, reversed_available: bool) -> tuple[int, int | None]:
+    """只采纳当前指南中明确的主标志像素下限。印刷、图标、建议值均不当作下限。"""
+    default = 120
+    try:
+        guide = read_utf8(rdir / "guide.md")
+        # 同一字段允许缩进续写。重复下限或涉及尺寸的补充与勘误需人工核实。
+        guide = re.sub(r"(?m)^([ \t]*-\s+\*\*最小尺寸\*\*[：:])[ \t]*\n[ \t]+(?=主标志宽度)", r"\1", guide)
+        fields = brief_fields(guide)
+        hints = fields.get("留白与最小尺寸", {}).get("最小尺寸", [])
+        if len(hints) != 1 or guide.count("主标志宽度不小于") != 1:
+            return default, None
+        if re.search(r"(?ms)^#{2,3} [^\n]*(?:勘误|更正|修订|补充).*?(?:最小尺寸|主标志宽度|最小宽度|宽度下限)", guide):
+            return default, None
+        match = re.match(r"^主标志宽度不小于\s*([1-9][0-9]{0,5})\s*px(?=$|[\s（(，,。；;])", hints[0], re.I)
+        if not match:
+            return default, None
+        minimum = int(match[1])
+        layouts = rdir / "layouts"
+        sources = [layouts / "primary.svg"]
+        dark = layouts / "primary.reversed.svg"
+        if reversed_available and dark.is_file():
+            sources.append(dark)
+        height = default
+        for source in sources:
+            _, _, w, h = svg_viewbox(ET.fromstring(read_utf8(source)), rel(source))
+            height = max(height, math.ceil(minimum * h / w))
+        return height, minimum
+    except (OSError, LogoError, ET.ParseError, OverflowError, ValueError):
+        # 指南可能尚未填写，或旧项目没有可读的尺寸字段。不能因此阻断固定副本更新。
+        return default, None
+
+
 def latest_snippet(p: Project, rdir: Path, files: set[str], base: str) -> list[str]:
     """“标志 + 标语”的 HTML 片段：居中的主版（有反白版时深色模式自动切换），其下是仅标语版式，
     没有时用登记的标语文字；没有标语时只有标志。"""
@@ -2216,7 +2260,10 @@ def latest_snippet(p: Project, rdir: Path, files: set[str], base: str) -> list[s
             return [f"  {img}"]
         return ["  <picture>", f'    <source media="(prefers-color-scheme: dark)" srcset="{url("reversed")}">',
                 f"    {img}", "  </picture>"]
-    out = ['<p align="center">', *picture("primary", name, 120), "</p>"]
+    height, minimum = snippet_height(rdir, latest_name(p.slug, "primary", "reversed") in files)
+    size_note = (f"主标志实际显示宽度至少为 {minimum}px。更换发布后请重新核对。"
+                 if minimum is not None else "主标志最小宽度未能自动确定，请按当前使用指南调整示例尺寸。")
+    out = [f"<!-- {size_note} -->", '<p align="center">', *picture("primary", name, height), "</p>"]
     if latest_name(p.slug, "tagline", "color") in files:
         out += ['<p align="center">', *picture("tagline", next(iter(slogan.values()), "标语"), 40), "</p>"]
     elif slogan:
@@ -2240,7 +2287,7 @@ def cmd_render(a) -> None:
         import taglines  # 延迟导入：taglines.py 依赖本模块
         hit = taglines.mode_texts(p, ldir, only_mode=a.mode or "color")
         if not hit or (a.mode or "color") not in hit[0]:
-            raise LogoError(f"{rid} 没有生效的标语图（./logo tagline list {p.slug} 查看）" if not hit else
+            raise LogoError(f"{rid} 没有生效的标语图（{cli_prefix()} tagline list {p.slug} 查看）" if not hit else
                             f"配色 {a.mode} 不在 [color_modes] modes 中")
         text = hit[0][a.mode or "color"].decode("utf-8")
     elif name in LOGO_LAYOUTS and p.optional_artwork(ldir / f"{name}.svg") is not None:
@@ -2420,7 +2467,7 @@ def slogan_case_warnings(slogan: dict[str, str], svg_text: str, where: str) -> l
     outlined = slogan_letters(" ".join(OUTLINE_TEXT_RE.findall(svg_text)), pinyin=True)
     if key and key not in outlined and key.casefold() in outlined.casefold():
         return [f"{where}: 标语图里拼音的大小写与登记的“{slogan['拼音']}”不一致；还没提交的按登记的写法重新转曲，"
-                f"已冻结的在下一个版本改正（独立标语图用 ./logo tagline version <项目> <编号> --draft 重新起稿）"]
+                f"已冻结的在下一个版本改正（独立标语图用 {cli_prefix()} tagline version <项目> <编号> --draft 重新起稿）"]
     return []
 
 
@@ -2568,7 +2615,7 @@ def slogan_problems(slogan: dict[str, str], svg_text: str, where: str, layout: s
         brands = {key for name in names if (key := slogan_key(name))}
     parts = slogan_parts(slogan, svg_text, brands)
     if not parts:
-        return [f"{where}: 没有转曲记录，无法核对标语；文字请用 ./logo outline 转曲"]
+        return [f"{where}: 没有转曲记录，无法核对标语；文字请用 {cli_prefix()} outline 转曲"]
     if not any(hit for _, hit in parts):
         return [f"{where}: 转曲的文字与登记的标语（{' / '.join(slogan.values())}）对不上"]
     rest = "".join(key for key, hit in parts if not hit)
@@ -2929,10 +2976,10 @@ def check_svg(path: Path, palette: set[str], errors: list[str], warnings: list[s
     for el in root.iter():
         tag = el.tag.split("}")[-1]
         if tag in FORBIDDEN_TAGS:
-            errors.append(f"{r}: <{tag}> {FORBIDDEN_TAGS[tag]}")
+            errors.append(f"{r}: <{tag}> {scope_hint(FORBIDDEN_TAGS[tag])}")
         if not animated and (tag in ANIMATION_TAGS or (tag == "style" and CSS_ANIMATION_RE.search(el.text or ""))
                              or CSS_ANIMATION_RE.search(el.get("style", ""))):
-            errors.append(f"{r}: <{tag}> 静态 SVG 不能含动画；动态标志请用 ./logo motion 单独管理")
+            errors.append(f"{r}: <{tag}> 静态 SVG 不能含动画；动态标志请用 {cli_prefix()} motion 单独管理")
         for attr, val in el.attrib.items():
             name = attr.split("}")[-1]
             if name.lower().startswith("on"):
@@ -2998,13 +3045,13 @@ def release_doc_warnings(p: Project, rid: str, committed: set[str]) -> list[str]
         holes = document_issues(f"{base}/guide.md", text)
         if holes:
             out.append(f"{rel(guide)}: 发布 {rid} 无法导出，guide.md 已提交但还有 {len(holes)} 处未填写（{holes[0]}）。"
-                       f"请 ./logo release {p.slug} --from {rid} 新建发布，并在提交前填完 guide.md")
+                       f"请 {cli_prefix()} release {p.slug} --from {rid} 新建发布，并在提交前填完 guide.md")
     rmd = rdir / "release.md"
     if f"{base}/release.md" in committed and present(rmd, STAGED_CHECK):
         refs = DECISION_REF_RE.findall(release_md_text(rdir))
         if not refs:
             out.append(f"{rel(rmd)}: 发布 {rid} 没有引用决策记录，追溯链缺少“决策依据”；"
-                       f"可用 ./logo decision {p.slug} <短名> 补写决策，再在 release.md 末尾追加引用 decisions/NNN-*.md")
+                       f"可用 {cli_prefix()} decision {p.slug} <短名> 补写决策，再在 release.md 末尾追加引用 decisions/NNN-*.md")
         for ref in refs:
             decision = p.dir / "decisions" / ref
             if not present(decision, STAGED_CHECK):
@@ -3132,7 +3179,7 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
                 continue
             check_svg(f, layout_palette(p, f, palette), errors, warnings, staged)
             if f.stem in MANUAL_LAYOUTS and f.relative_to(PROJECTS).as_posix() not in committed:
-                msg = (f"{rel(f)}: 新发布不再接受 {f.name}；App 图标与头像请用 ./logo icon new {p.slug} … 单独设计"
+                msg = (f"{rel(f)}: 新发布不再接受 {f.name}；App 图标与头像请用 {cli_prefix()} icon new {p.slug} … 单独设计"
                        "（已提交的旧文件照常使用）")
                 (errors if staged else warnings).append(msg)
                 continue
@@ -3166,17 +3213,22 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
         hint = f"不是系统认识的版式（{LAYOUT_NAMES_HINT}），生成时会被忽略"
         if unknown["frozen"] and rd.name == cur_rel:  # 已冻结无法删除；只对当前发布提醒
             warnings.append(f"{rel(ldir)}: {', '.join(unknown['frozen'])} {hint}；"
-                            f"已冻结，./logo release {p.slug} --from {rd.name} 不会继承")
+                            f"已冻结，{cli_prefix()} release {p.slug} --from {rd.name} 不会继承")
         if unknown["new"]:
-            warnings.append(f"{rel(ldir)}: {', '.join(unknown['new'])} {hint}；提交时会被拦截，请改名或删除（封面请用 ./logo cover）")
+            warnings.append(f"{rel(ldir)}: {', '.join(unknown['new'])} {hint}；提交时会被拦截，请改名或删除（封面请用 {cli_prefix()} cover）")
         if unknown["staged"]:
-            errors.append(f"{rel(ldir)}: {', '.join(unknown['staged'])} {hint}；请改名或删除（封面请用 ./logo cover）")
+            errors.append(f"{rel(ldir)}: {', '.join(unknown['staged'])} {hint}；请改名或删除（封面请用 {cli_prefix()} cover）")
 
     if cur_rel in release_versions:
         root = release_versions[cur_rel]
         if sel_ver and sel_ver != root:
-            warnings.append(f"{r}: 选定版本 {sel_ver} 尚未发布（当前发布 {cur_rel} 基于 {root}）；"
-                            f"确认定稿后运行 ./logo release {p.slug} --from {sel_ver}")
+            used = [rid for rid, version in release_versions.items() if version == sel_ver]
+            if used:
+                warnings.append(f"{r}: 选定版本 {sel_ver} 曾用于 {'、'.join(used)}。"
+                                f"当前发布 {cur_rel} 基于 {root}，请核对选定版本和当前发布。")
+            else:
+                warnings.append(f"{r}: 选定版本 {sel_ver} 尚未发布（当前发布 {cur_rel} 基于 {root}）。"
+                                f"确认定稿后运行 {cli_prefix()} release {p.slug} --from {sel_ver}")
         ldir = p.release_dir(cur_rel) / "layouts"
         try:
             if (ldir / "primary.svg").exists():
@@ -3244,7 +3296,7 @@ def check_latest(p: "Project", cur_rel: str | None, errors: list[str], staged: b
     stale = sorted(n for n in set(expected) & names if read(d / n) != expected[n])
     import cards  # 延迟导入：cards.py 依赖本模块
     if any(cards.is_card(p.slug, n) for n in missing + extra + stale):
-        fix += "（展示卡来自设为首页头图的封面，./logo cover select --readme 选定，设计稿改了要重新生成）"
+        fix += f"（展示卡来自设为首页头图的封面，{cli_prefix()} cover select --readme 选定，设计稿改了要重新生成）"
     if missing or extra or stale:
         parts = ([f"缺少 {', '.join(missing)}"] if missing else []) + \
                 ([f"多余 {', '.join(extra)}"] if extra else []) + \
@@ -3548,6 +3600,12 @@ LEGACY_PLACEHOLDERS = {
         "- **中文**：（fonts.toml id，例如 `source-han-sans-sc-bold`；不用写“无”）",
         "- **英文**：（fonts.toml id，例如 `inter`；不用写“无”）",
     ),
+    "direction.md": (
+        "（图形和字体的初步设想，以及要避开的行业套路）",
+    ),
+    "motion.md": (
+        "（用在哪里：README / 网页、社交平台 GIF、视频片头、App 开场动画；一遍多长、播放一次还是循环）",
+    ),
     "cover.md": (
         "- **行动号召**：（如“立即订阅”，没有则写“无”）",
     ),
@@ -3770,7 +3828,8 @@ def check_hooks(warnings: list[str], *, system_only: bool = False) -> None:
     for repo, (hooks_path, script) in expected.items():
         r = git("config", "core.hooksPath", check=False, repo=repo)
         if r.stdout.decode().strip() != hooks_path or not script.is_file() or not os.access(script, os.X_OK):
-            warnings.append(f"{repo} 仓库的 pre-commit 钩子未启用或缺失，提交不会被检查；请运行 ./logo setup")
+            cli = "./logo" if system_only else cli_prefix()
+            warnings.append(f"{repo} 仓库的 pre-commit 钩子未启用或缺失，提交不会被检查。请运行 {cli} setup")
 
 
 def path_allowed(path: str, scope: str) -> bool:
@@ -4345,11 +4404,11 @@ def build_readme() -> str | None:
             lines += [f"> {prompts[p.slug]} [使用声明](#{NOTICE_ANCHOR})", ""]
         if p.slug in heroes and p.slug in card_cfgs:
             raise LogoError(f"repository.toml [readme.hero] {p.slug} 与首页头图封面冲突：头图只记一处，"
-                            f"删掉 [readme.hero] 中的 {p.slug}，或 ./logo cover select {p.slug} --readme --clear --decision <编号>")
+                            f"删掉 [readme.hero] 中的 {p.slug}，或 {cli_prefix()} cover select {p.slug} --readme --clear --decision <编号>")
         if not rid:
             if p.slug in heroes or p.slug in card_cfgs:
-                raise LogoError(f"{p.slug} 尚未发布，不能指定头图（[readme.hero] 或首页头图封面）")
-            lines += ["尚未发布。", ""]
+                raise LogoError(f"{p.slug} {p.no_current_release_text()}，不能指定头图（[readme.hero] 或首页头图封面）")
+            lines += [p.no_current_release_text() + "。", ""]
             if details.get(p.slug):
                 lines += [*html_table(details[p.slug]), ""]
             continue
@@ -4572,11 +4631,11 @@ def cmd_check(a) -> None:
         except LogoError as e:
             errors.append(str(e))
     for w in warnings:
-        print(f"⚠ {w if system_only else scope_hint(w)}")
+        print(f"⚠ {w}")
     for e in errors:
         if e.endswith(ROOT_SIZE_ISSUE):
             e = e.removesuffix(ROOT_SIZE_ISSUE) + "请移除最外层 <svg> 的宽高属性（width/height），用 viewBox 定义画布"
-        print(f"✗ {e if system_only else scope_hint(e)}")
+        print(f"✗ {e}")
     if errors:
         print(f"\n检查未通过：{len(errors)} 个错误，{len(warnings)} 个提醒")
         sys.exit(1)
@@ -4890,7 +4949,6 @@ def writes_project_config(args) -> bool:
 
 
 def main(argv: list[str] | None = None) -> None:
-    system_only = False
     try:
         import repositories
         selection = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
@@ -4900,13 +4958,11 @@ def main(argv: list[str] | None = None) -> None:
         selected, rest = selection.parse_known_args(sys.argv[1:] if argv is None else argv)
         # 需在按 active 选择仓库和检查缓存之前分流。旧 --scope system 保留设计仓提醒。
         if rest[:1] == ["check"] and "--system-only" in rest:
-            system_only = True
             args = build_parser().parse_args(rest)
             if not args.system_only or selected.repo or selected.repo_path or args.slug or args.all_repos:
                 raise LogoError("--system-only 不能与项目名、仓库选择或 --all-repos 同时使用")
             return cmd_check(args)
         if rest[:1] == ["selftest"] and "--staged" in rest:
-            system_only = True
             if selected.repo or selected.repo_path:
                 raise LogoError("selftest --staged 只验证系统仓库，不接受设计仓库选择")
             return cmd_selftest(build_parser().parse_args(rest))
@@ -4945,7 +5001,7 @@ def main(argv: list[str] | None = None) -> None:
         with project_lock() if writes_project_config(args) else nullcontext():
             args.fn(args)
     except LogoError as e:
-        print(f"✗ {e if system_only else scope_hint(str(e))}", file=sys.stderr)
+        print(f"✗ {e}", file=sys.stderr)
         sys.exit(1)
     except OSError as e:
         path = Path(os.fsdecode(e.filename)) if isinstance(e.filename, (str, bytes)) else None

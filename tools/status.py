@@ -23,7 +23,7 @@ def uncommitted(p: "logo.Project") -> list[str] | None:
 
 
 def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
-    """面向用户的提示可展开说明，--json 仍返回原有的待办文字与命令。"""
+    """面向用户的提示可展开说明，--json 保留按类别、说明、命令分列的简报。"""
     import covers  # 延迟导入：均依赖 logo
     import icons
     import importer
@@ -31,9 +31,9 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
     import series
     import taglines
     out: list[dict] = []
+    cli = logo.cli_prefix()
 
     def add(kind: str, text: str, command: str = "") -> None:
-        command = logo.scope_hint(command)
         out.append({"kind": kind, "text": text, "command": command})
 
     st = p.cfg.get("state", {})
@@ -63,7 +63,7 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
             except OSError as e:
                 add("未提交", f"{c} 无法读取（{e.strerror}），改动内容待确认", review)
         text = f"有 {len(changed)} 个文件改动未提交" + (f"，其中 {len(docs)} 份文档缺失内容或仍有模板占位：{', '.join(docs[:3])}" if docs else "")
-        add("未提交", text, "先看 ./logo index --preview，核对后运行 ./logo index && ./logo check。"
+        add("未提交", text, f"先看 {cli} index --preview，核对后运行 {cli} index && {cli} check。"
             f"用 {review} 确认范围，分别审查工作区、未跟踪文件和暂存区。"
             "按路径暂存获准改动，复核全部暂存内容并获准后提交。")
     # -- 设计 --
@@ -77,42 +77,57 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
                           and series.load_series(m["id"]).get("architecture") in series.INHERITING)
     stage = st.get("stage", "")
     if stage == "paused":
-        add("暂停", "项目已暂停（以下待办供恢复时参考）", f"恢复时 ./logo state {p.slug} stage=iterating")
+        add("暂停", "项目已暂停（以下待办供恢复时参考）", f"恢复时 {cli} state {p.slug} stage=iterating")
     versions = [f"{d.name.split('-', 1)[0]}-{v.name}" for d in p.directions() for v in p.versions_in(d)]
     if not holes and not p.directions():
-        add("设计", "还没有设计方向", f"./logo direction {p.slug} A <英文短名>")
+        add("设计", "还没有设计方向", f"{cli} direction {p.slug} A <英文短名>")
     elif versions and not sel:
-        add("设计", f"已有 {len(versions)} 个版本，尚未选定", f"./logo compare {p.slug} 给用户看，选定后 ./logo decision 并 "
-            f"./logo state {p.slug} selected_version=<版本>")
+        add("设计", f"已有 {len(versions)} 个版本，尚未选定", f"{cli} compare {p.slug} 给用户看，选定后 {cli} decision 并 "
+            f"{cli} state {p.slug} selected_version=<版本>")
     if sel and "-v" in sel:  # 选定版本之后同方向又有新版本：系统判断不了用户是否看过，只提示给用户看
         letter, num = sel.split("-v")
         newer = [v for v in versions if v.startswith(f"{letter}-v") and v.split("-v")[1] > num]
         if newer:
             text = f"目前选的是 {sel}。同一方案还有更新的稿件" if human else f"选定版本 {sel} 之后又有新版本"
             add("设计", f"{text}：{'、'.join(newer)}",
-                f"./logo compare {p.slug} {sel} {' '.join(newer)} 给用户看后决定是否选定")
+                f"{cli} compare {p.slug} {sel} {' '.join(newer)} 给用户看后决定是否选定")
     if sel and sel != root:
-        if inheriting_sub and not series.review_passed(m["id"], p.slug, sel):
-            add("设计", f"选定版本 {sel} 尚未通过系列评审", f"./logo series compare {m['id']} --with {p.slug}={sel}，给用户看后 series review")
-        add("设计", f"选定版本 {sel} 尚未发布", f"与用户确认定稿：./logo decision {p.slug} finalize-… 后 ./logo release {p.slug} --from {sel}")
+        # 取消当前发布或改选以前的稿件，并不意味着这份稿件从未发布。
+        try:
+            released = any(p.release_root_version(rd.name) == sel for rd in p.releases())
+        except (logo.LogoError, OSError):
+            add("设计", f"无法核实选定版本 {sel} 的发布记录", f"{cli} check {p.slug}")
+        else:
+            if not released:
+                if inheriting_sub and not series.review_passed(m["id"], p.slug, sel):
+                    add("设计", f"选定版本 {sel} 尚未通过系列评审",
+                        f"{cli} series compare {m['id']} --with {p.slug}={sel}，给用户看后按对比图中的成员和稿号记录评审")
+                add("设计", f"选定版本 {sel} 尚未发布", f"与用户确认定稿：{cli} decision {p.slug} finalize-… 后 {cli} release {p.slug} --from {sel}")
     # -- 系列 --
     if (up := series.pending_update(p)):
         _, master, based, latest = up
         text = (f"母品牌 {master.slug} 的当前发布是 {latest}。这个子品牌依据的是 {based}。" if human else
                 f"母品牌 {master.slug} 已发布 {latest}（本项目依据 {based}），")
-        add("系列", text + series.diff_text(*series.palette_diff(p, master)),
-            f"逐项问用户后 ./logo series sync {p.slug} --palette … --note \"…\"")
+        changed, added = series.palette_diff(p, master)
+        text += series.diff_text(changed, added)
+        advice, palette = series.sync_advice(changed, added)
+        if human:
+            text += "。" + advice
+        add("系列", text, f"与用户确认后 {cli} series sync {p.slug} --palette {palette} --note \"…\"")
     # -- 交付 --
     if cur and stage == "releasing" and sel == root:
         if human:
             add("交付", f"{cur} 还没标为“已交付”。请先核实交付情况。",
-                f"需要生成文件时运行 ./logo export {p.slug}。确认已交付后，再运行 ./logo state {p.slug} stage=delivered")
+                f"需要生成文件时运行 {cli} export {p.slug}。确认已交付后，再运行 {cli} state {p.slug} stage=delivered")
         else:
-            add("交付", f"当前发布 {cur} 尚未标记交付", f"./logo export {p.slug} 交付后 ./logo state {p.slug} stage=delivered")
+            add("交付", f"当前发布 {cur} 尚未标记交付", f"{cli} export {p.slug} 交付后 {cli} state {p.slug} stage=delivered")
     if cur:
         guide = p.dir / "releases" / cur / "guide.md"
-        if guide.exists() and logo.unfilled_placeholders(f"{p.slug}/releases/{cur}/guide.md", logo.read_utf8(guide)):
-            add("交付", f"当前发布 {cur} 的 guide.md 未填完，无法导出", "未提交时填完；已提交则 ./logo release --from 新建发布")
+        if not guide.is_file():
+            add("交付", f"当前发布 {cur} 缺少 guide.md，无法导出", f"请核对并恢复使用指南，再运行 {cli} check {p.slug}")
+        elif logo.document_issues(f"{p.slug}/releases/{cur}/guide.md", logo.read_utf8(guide)):
+            add("交付", f"当前发布 {cur} 的 guide.md 未填完，无法导出",
+                f"尚未提交时请先填完。已提交的指南只能追加，需要重写时用 {cli} release {p.slug} --from {cur} 新建发布")
         # 交付清单只能判定来源可读的目标是否过期。即使尚未导出，也要逐项报告选定后丢失的依据。
         for kind, label, groups in (("icon", "应用图标", icons.project_icons(p)),
                                     ("motion", "动态标志", motions.project_motions(p)),
@@ -123,16 +138,16 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
                     if vdir := logo.selected_asset(group, kind, cfg):
                         logo.checked_asset_release(vdir)
                 except (logo.LogoError, OSError) as e:
-                    add("交付", f"{label}选定来源无法核对：{e}", f"先核对并恢复原件，再运行 ./logo check {p.slug}")
+                    add("交付", f"{label}选定来源无法核对：{e}", f"先核对并恢复原件，再运行 {cli} check {p.slug}")
         if (stale := icons.stale_delivery(p)):
             add("交付", f"dist/{cur} 中的 {'、'.join(stale)} 不是用当前的应用图标生成的",
-                f"./logo export {p.slug} {' '.join(stale)} 重新生成后再交付")
+                f"{cli} export {p.slug} {' '.join(stale)} 重新生成后再交付")
         if motions.stale_delivery(p):
-            add("交付", f"dist/{cur}/motion 不是用当前选定的动态标志生成的", f"./logo export {p.slug} motion 重新生成后再交付")
+            add("交付", f"dist/{cur}/motion 不是用当前选定的动态标志生成的", f"{cli} export {p.slug} motion 重新生成后再交付")
         if taglines.stale_delivery(p):
             text = (f"dist/{cur}/svg 的导出记录与当前生效的标语图来源不一致。" if human else
                     f"dist/{cur}/svg 中的标语图不是当前生效的那份")
-            add("交付", text, f"./logo export {p.slug} svg 重新生成后再交付")
+            add("交付", text, f"{cli} export {p.slug} svg 重新生成后再交付")
         terms: list[str] = []
         importer.terms_warnings(p, terms)
         for w in terms:
@@ -150,16 +165,21 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
     for cdir in covers.project_covers(p):
         try:
             cfg = covers.cover_cfg(cdir)
-            notes = [covers.outdated_warning(p, cdir, cfg)] + covers.skeleton_notes(cdir, cfg["cover"])
+            outdated = covers.outdated_warning(p, cdir, cfg, with_command=False)
+            notes = covers.skeleton_notes(cdir, cfg["cover"])
         except (logo.LogoError, KeyError):
-            notes = [f"{logo.rel(cdir)}: cover.toml 无效，运行 ./logo check 查看"]
-        for n in filter(None, notes):  # 去掉封面目录前缀，只保留画幅文件名与说明
+            add("封面", f"{cdir.name}：cover.toml 无效", f"{cli} check {p.slug}")
+            continue
+        if outdated:
+            text = outdated.removeprefix(f"{logo.rel(cdir)}：")
+            add("封面", f"{cdir.name}：{text}", f"{cli} cover sync-logo {p.slug} {cdir.name[:3]}")
+        for n in notes:  # 去掉封面目录前缀，只保留画幅文件名与说明
             text = re.sub(rf"^{re.escape(logo.rel(cdir))}(/|[：:]\s*)", "", n)
-            add("封面", f"{cdir.name}：{text}", f"./logo cover … {p.slug} {cdir.name[:3]}")
+            add("封面", f"{cdir.name}：{text}", f"{cli} cover preview {p.slug} {cdir.name[:3]}")
     # -- 收件箱 --
     for it in importer.inbox_items():
         if it["meta"].get("project") == p.slug:
-            add("收件箱", f"{logo.rel(importer.INBOX)}/{it['file']} 待导入（{it['type']}）", f"./logo import / cover import … --analyze，给用户看后导入")
+            add("收件箱", f"{logo.rel(importer.INBOX)}/{it['file']} 待导入（{it['type']}）", f"{cli} import / cover import … --analyze，给用户看后导入")
     return sorted(out, key=lambda x: KINDS.index(x["kind"]))
 
 
@@ -175,17 +195,16 @@ def global_todo() -> list[dict]:
         fam = covers.Family(sid)
         for cdir in covers.project_covers(fam):
             try:
-                w = covers.family_outdated_warning(fam, cdir, covers.cover_cfg(cdir))
+                w = covers.family_outdated_warning(fam, cdir, covers.cover_cfg(cdir), with_command=False)
             except (logo.LogoError, KeyError):
                 continue
             if w:
-                out.append({"kind": "封面", "text": w, "command": f"./logo cover sync-logo {fam.slug} {cdir.name[:3]}"})
+                out.append({"kind": "封面", "text": w,
+                            "command": f"{logo.cli_prefix()} cover sync-logo {fam.slug} {cdir.name[:3]}"})
     backup: list[str] = []
     logo.check_backup(backup)
     out += [{"kind": "备份", "text": w.split("：", 1)[0],
              "command": "告知用户并核对备份目标，未经授权不添加远程或推送"} for w in backup]
-    for item in out:
-        item["command"] = logo.scope_hint(item["command"])
     return out
 
 
@@ -197,13 +216,13 @@ def cmd_status(a) -> None:
     for p in projects:
         try:
             st = p.cfg.get("state", {})
-            entry = {"slug": p.slug, "name": p.cfg.get("project", {}).get("name", ""), "stage": st.get("stage", ""),
+            name = p.cfg.get("project", {}).get("name", "")
+            entry = {"slug": p.slug, "name": name if a.json else logo.display_line(name), "stage": st.get("stage", ""),
                      "current_release": st.get("current_release", ""), "todo": project_todo(p, human=not a.json)}
         except logo.LogoError as e:  # 一个项目的配置坏了，不影响查看其他项目的待办
-            check = f"./logo check {p.slug}"
             entry = {"slug": p.slug, "name": "", "stage": "?", "current_release": "",
                      "todo": [{"kind": "访谈", "text": f"项目配置无法读取：{e}",
-                               "command": check if a.json else logo.scope_hint(check)}]}
+                               "command": f"{logo.cli_prefix()} check {p.slug}"}]}
         data["projects"].append(entry)
     if a.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
@@ -212,11 +231,11 @@ def cmd_status(a) -> None:
         print(f"设计仓库：{logo.REPOSITORY_ID}（{logo.rel(logo.PROJECTS)}）")
     if not data["projects"]:
         print(f"还没有项目：先与用户完成需求访谈（logo-workflow 第 0 步），再 {logo.cli_prefix()} new")
-    for pr in data["projects"]:
+    for p, pr in zip(projects, data["projects"]):
         if pr["stage"] == "?":
             print(f"{pr['slug']}（发布状态未知）")
         else:
-            release = f"当前发布 {pr['current_release']}" if pr["current_release"] else "尚未发布"
+            release = f"当前发布 {pr['current_release']}" if pr["current_release"] else p.no_current_release_text()
             print(f"{pr['slug']}（{pr['name']} · {pr['stage']} · {release}）")
         for i, t in enumerate(pr["todo"], 1):
             print(f"  {i}. [{t['kind']}] {t['text']}" + (f"\n     → {t['command']}" if t["command"] else ""))

@@ -321,6 +321,141 @@ class SeriesTest(SeriesBase):
 class SeriesReviewTest(SeriesBase):
     """第二期第 1 步：系列对比、评审记录与子品牌发布门槛（先给用户看、听用户结论，再发布）。"""
 
+    def test_current_rules_use_only_explicit_dated_updates(self):
+        ws = self.ws
+        self.family()
+        md = ws.projects / "_series/pets/series.md"
+        old = md.read_text().replace("共同的设计特点", "共享的视觉基因").replace("如何表明与母品牌的关系", "背书组合")
+        old = old.replace("**字体**： 测试内容", "**字体**：旧字体").replace("**表示方式**： 测试内容", "**背书写法**：旧写法")
+        old += "\n- 2024-01-01 规则调整：两种字体都可以。\n- 2024-02-01 规则调整：使用圆印。\n"
+        old += "\n### 2024-02-02 系列评审：通过\n- **对比**：brand r1、food A-v001\n- **用户意见**：右侧圆印，直径 60。\n"
+        source = len(old.splitlines())
+        old += "\n## 动效语言\n- **节奏**：一秒\n\n"
+        old += "### 附录\n- **对比**：food A-v002\n~~~\n### 2024-03-01 现行规则（印夏）\n~~~\n\n"
+        md.write_bytes(old.replace("\n", "\r\n").encode())
+        history = md.read_bytes()
+        self.assertIn("旧字体", ws.py("import series; print(series.checklist('pets'))"))
+        rule = ("series", "rule", "pets", "--section", "共享的视觉基因", "--field", "字体",
+                "--source", str(source - 5), "--text", "两种字体按需选用。")
+        preview = ws.logo(*rule, "--preview").stdout
+        self.assertIn("2024-01-01", preview)
+        self.assertEqual(history, md.read_bytes())
+        ws.logo(*rule)
+        ws.logo("series", "rule", "pets", "--section", "背书组合", "--field", "背书写法", "--source", str(source - 4),
+                "--source", str(source), "--text", "用圆印。右侧直径 60 只适用于 food。")
+        self.assertTrue(md.read_bytes().startswith(history))
+        self.assertIn("一秒", ws.py("import series; print(series.motion_language('pets'))"))
+        self.assertEqual("True", ws.py("import series; print(series.review_passed('pets','food','A-v001'))").strip())
+        self.assertEqual("False", ws.py("import series; print(series.review_passed('pets','food','A-v002'))").strip())
+        for out in (ws.logo("series", "compare", "pets").stdout, ws.logo("handoff", "brief", "food").stdout):
+            self.assertIn("共同的设计特点 · 字体：两种字体按需选用。", out)
+            self.assertIn("如何表明与母品牌的关系 · 表示方式：用圆印。右侧直径 60 只适用于 food。", out)
+            self.assertIn(f"第 {source - 4} 行（2024-02-01）、第 {source} 行（2024-02-02）", out)
+            for ignored in ("旧字体", "旧写法", "一秒", "右侧圆印，直径 60。"):
+                self.assertNotIn(ignored, out)
+        self.commit_ok("explicit rule updates")
+        self.assertTrue(md.read_bytes().startswith(history))
+
+    def test_rule_rejects_invalid_sources_ambiguous_targets_and_staged_drift(self):
+        ws = self.ws
+        md = self.series("pets", "endorsed") / "series.md"
+        md.write_text(md.read_text() + "\n- 2024-01-01 有日期的原始记录\n- 2024-02-31 无效日期\n")
+        original = md.read_bytes()
+        line = len(original.splitlines()) - 1
+        rule = ("series", "rule", "pets", "--section", "共同的设计特点")
+        for field, n, text in (("未知字段", line, "内容"), ("字体", -1, "内容"), ("字体", line + 1, "内容"),
+                               ("字体", line + 2, "内容"), ("字体", line, "  "), ("字体", line, "内容\n### 伪造评审")):
+            r = ws.logo(*rule, "--field", field, "--source", str(n), "--text", text, ok=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual(original, md.read_bytes())
+        args = (*rule, "--field", "字体", "--source", str(line), "--text", "新字体")
+        md.write_text(original.decode().replace("- **图形风格**", "- **字体**"))
+        self.assertIn("恰有一项", ws.logo(*args, ok=False).stderr)
+        md.write_bytes(original)
+        ws.logo(*args)
+        before = md.read_text()
+        md.write_text(before.replace("（2024-01-01）", "（2024-01-02）"))
+        ws.logo("index")
+        ws.git("projects", "add", "-A")
+        md.write_text(before)
+        self.assertIn("依据与原记录不一致", "\n".join(ws.blocked(ws.commit("projects", "wrong date", add=False))))
+        self.commit_ok("valid rule")
+
+    def test_review_matches_comparison_and_offline_lists_only_seen_versions(self):
+        ws = self.ws
+        self.released_family()
+        ws.new_version("food", "A", "paw")
+        ws.logo("state", "food", "selected_version=A-v002")
+        md = ws.projects / "_series/pets/series.md"
+        old = md.read_bytes()
+        review = ("series", "review", "pets", "--result", "pass", "--note", "用户同意")
+        self.assertIn("--with food=", ws.logo(*review, ok=False).stderr)
+        for action in (("series", "compare", "pets"), review):
+            r = ws.logo(*action, "--with", "food=r1", "--with", "food=A-v002", ok=False)
+            self.assertIn("重复指定", r.stderr)
+        self.assertIn("food（子品牌，r1）", ws.logo("series", "compare", "pets").stdout)
+        self.assertIn("最近的对比图", ws.logo(*review, "--with", "food=A-v002", ok=False).stderr)
+        (ws.root / ".cache/_series/pets/compare.json").unlink()
+        self.assertIn("最近的对比图", ws.logo(*review, "--with", "food=A-v002", ok=False).stderr)
+        self.assertIn("--with", ws.logo(*review, "--offline", ok=False).stderr)
+        self.assertEqual(old, md.read_bytes())
+        self.assertIn("须先做系列评审", ws.logo("release", "food", "--from", "A-v002", ok=False).stderr)
+        ws.logo(*review, "--offline", "--with", "food=A-v002")
+        added = md.read_bytes()[len(old):].decode()
+        self.assertIn("线下评审", added)
+        self.assertIn("food A-v002", added)
+        self.assertNotIn("brand", added)
+
+    def test_review_does_not_accept_or_write_hidden_records(self):
+        ws = self.ws
+        self.family()
+        md = ws.projects / "_series/pets/series.md"
+        self.review("pass")
+        original = md.read_text()
+        for start in ("```示例", "说明 <!--"):
+            md.write_text(original + "\n" + start + "\n")
+            before = md.read_bytes()
+            self.assertIn("尚未结束", self.review("revise", ok=False).stderr)
+            self.assertEqual(before, md.read_bytes())
+        md.write_text(original + "\n说明 <!-- 隐去 --> 接着 <!--\n- 2024-01-01 草稿\n-->\n")
+        n = len(md.read_text().splitlines()) - 1
+        cmd = ("series", "rule", "pets", "--section", "共同的设计特点", "--field", "字体", "--source", str(n))
+        self.assertIn("来源和日期", ws.logo(*cmd, "--text", "改字体", "--preview", ok=False).stderr)
+        self.assertIn("HTML 注释", ws.logo("series", "review", "pets", "--result", "pass", "--note",
+                                          "同意 <!--", ok=False).stderr)
+        self.review("revise")
+        self.assertIn("须先做系列评审", ws.logo("release", "food", "--from", "A-v001", ok=False).stderr)
+
+    def test_review_rechecks_rendered_sources_image_and_effective_rules(self):
+        ws = self.ws
+        p = self.family()
+        md = ws.projects / "_series/pets/series.md"
+        img = ws.root / ".cache/_series/pets/compare.png"
+        svg = p / "directions/A-paw/v001/logo.svg"
+        mono = ws.projects / "brand/releases/r1/layouts/primary.mono.svg"
+        md.write_text(md.read_text() + "\n- 2024-01-01 允许两种字体。\n")
+        source = len(md.read_text().splitlines())
+        compare = ("series", "compare", "pets", "--with", "food=A-v001")
+        ws.logo(*compare)
+        original = md.read_bytes()
+        for f in (img, svg, mono):
+            old = f.read_bytes() if f.exists() else None
+            f.write_bytes((old or SQUARE.encode()) + b"\n")
+            self.assertIn("最近的对比图", self.review("pass", ok=False).stderr)
+            self.assertEqual(original, md.read_bytes())
+            if old is None:
+                f.unlink()
+            else:
+                f.write_bytes(old)
+        ws.logo("series", "rule", "pets", "--section", "共同的设计特点", "--field", "字体",
+                "--source", str(source), "--text", "两种字体都可以")
+        self.assertIn("最近的对比图", self.review("pass", ok=False).stderr)
+        ws.logo(*compare)
+        ws.logo("series", "review", "pets", "--with", "brand=r1", "--with", "food=A-v001",
+                "--result", "pass", "--note", "通过")
+        self.assertIn("brand r1、food A-v001", md.read_text())
+
     def test_compare_and_checklist(self):
         self.family()
         out = self.ws.logo("series", "compare", "pets").stdout
@@ -707,7 +842,8 @@ except logo.LogoError as error:
         self.commit_ok("[food] A-v001 A-v002")
         self.master_update()
         out = ws.logo("check").stdout
-        self.assertIn("母品牌 brand 已发布 r2（子品牌依据 r1），secondary #666666→#777777、ink #111111→#222222、"
+        self.assertIn("母品牌 brand 已发布 r2（子品牌依据 r1），当前可同步的配色差异（子品牌→母品牌）："
+                      "secondary #666666→#777777、ink #111111→#222222、"
                       "新增 accent #ABCDEF", out)
         self.assertIn("--note", self.sync("all", "  ", ok=False).stderr)  # 必须写明用户的决定
         self.assertIn("可选：secondary, ink, accent", self.sync("nope", ok=False).stderr)
@@ -881,11 +1017,45 @@ with patch.object(series, 'toml_set', return_value='[palette]\\n[palette]\\n'):
         md = (ws.projects / "_series" / "pets" / "series.md").read_text(encoding="utf-8")
         self.assertIn("；未跟随：ink、accent", md)
 
+    def test_existing_difference_is_offered_even_when_master_palette_did_not_change(self):
+        ws = self.ws
+        cfg = self.family() / "project.toml"
+        master = self.toml("brand")["palette"]
+        cfg.write_text(cfg.read_text().replace(f'primary = "{PRIMARY}"', f'primary = "#A62521"\noriginal = "{PRIMARY}"', 1))
+        self.release_master_again()
+        self.assertEqual(master, self.toml("brand")["palette"])
+        out = ws.logo("check").stdout
+        self.assertIn(f"当前可同步的配色差异（子品牌→母品牌）：primary #A62521→{PRIMARY}", out)
+        self.assertIn("以前保留的颜色", out)
+        self.assertNotIn("母品牌这次改", out)
+        self.sync("none", "保留原来的配色")
+        self.assertEqual("#A62521", self.toml("food")["palette"]["primary"])
+        self.sync("all", "确认同步当前全部差异")
+        self.assertEqual(PRIMARY, self.toml("food")["palette"]["primary"])
+
+    def test_palette_names_equal_to_flags(self):
+        self.family()
+        path = self.ws.projects / "brand/project.toml"
+        path.write_text(path.read_text().replace("[palette]", '[palette]\nall = "#010204"\nnone = "#112244"', 1))
+        self.release_master_again()
+        out = self.ws.logo("status", "food").stdout
+        self.assertIn("--palette 'all,'", out)
+        self.assertIn("--palette 'none,'", out)
+        self.assertIn("请写明", self.sync(",", ok=False).stderr)
+        self.sync("all,")
+        self.assertNotIn("none", self.toml("food")["palette"])
+        self.assertEqual(self.toml("food")["palette"]["all"], "#010204")
+        self.sync("none,")
+        self.assertEqual(self.toml("food")["palette"]["none"], "#112244")
+
     def test_acknowledge_without_color_change(self):
         ws = self.ws
         self.family()
         self.release_master_again()  # 只出新发布、色板不变
-        self.assertIn("母品牌 brand 已发布 r2（子品牌依据 r1），色板无变化", ws.logo("check").stdout)
+        pending = ws.logo("check").stdout
+        self.assertIn("母品牌 brand 已发布 r2（子品牌依据 r1），没有需要同步的颜色", pending)
+        self.assertIn("--palette none", pending)
+        self.assertNotIn("--palette all", pending)
         before = self.toml("food")["palette"]
         self.sync("none", "用户：已知悉，暂不改版")
         self.assertEqual(self.toml("food")["palette"], before)
