@@ -45,9 +45,53 @@ class HandoffTest(unittest.TestCase):
             self.assertIn(part, out)
         self.assertNotIn("私密备注", out)  # 需求确认一节不外发
         self.assertTrue((self.ws.root / ".cache" / "handoff" / "demo-logo-brief-plain.md").exists())
+        self.assertIn("访谈确认日期：未核实", out)
+        self.assertNotIn("行业常见套路", out)
         files = self.ws.logo("handoff", "brief", "demo").stdout
         self.assertIn("inbox/demo/<英文短名>.svg", files)  # 能写文件的 Agent：直接放进收件箱并附来源说明
         self.assertIn("./logo handoff validate", files)
+        for result in (files, self.ws.read(".cache/handoff/demo-logo-brief.md")):
+            self.assertNotIn("=== 结束", result)
+            self.assertIn(".svg.import.toml", result)
+
+    def test_brief_separates_dated_interview_and_project_records(self):
+        ws = self.ws
+        brief = self.p / "brief.md"
+        text = brief.read_text(encoding="utf-8")
+        text = text.replace("**确认日期**： 测试内容", "**确认日期**：2024-01-02")
+        text = text.replace("**主要用途**： 测试内容", "**主要用途**：目前暂无仓库，./logo new 只是举例")
+        text += "\n- **内部说明**：不要转发\n<!--\n- **确认日期**：2023-01-01\n-->\n"
+        brief.write_text(text, encoding="utf-8")
+        ws.logo("repo", "new", "other", "--kind", "single")
+        ws.logo("repo", "use", "other")
+        args = ("--repo", "default", "handoff", "brief", "demo")
+        out = ws.logo(*args).stdout
+        history, current = out.split("## 当前项目记录")
+        self.assertIn("原始访谈", history)
+        self.assertIn("访谈确认日期：2024-01-02", history)
+        self.assertIn("目前暂无仓库，./logo new 只是举例", history)
+        self.assertNotIn("不要转发", out)
+        self.assertNotIn("2023-01-01", out)
+        self.assertIn("未指定当前发布", current)
+        self.assertIn("./logo --repo default outline", current)
+        self.assertIn("./logo --repo default handoff validate", current)
+        self.assertEqual(brief.read_text(encoding="utf-8"), text)
+        brief.write_text(text.replace("2024-01-02", "2024-02-31"), encoding="utf-8")
+        self.assertIn("访谈确认日期：未核实", ws.logo(*args, "--plain").stdout)
+
+    def test_validation_does_not_rewrite_user_paths(self):
+        ws = self.ws
+        ws.logo("repo", "new", "other")
+        ws.logo("repo", "use", "other")
+        prefix = ("--repo", "default")
+        src = ws.write(".cache/bad.svg", BAD)
+        for args in (("import", str(src), "--project", "demo", "--analyze"),
+                     ("handoff", "validate", str(src), "--project", "demo")):
+            result = ws.logo(*prefix, *args, ok=False)
+            self.assertIn("./logo --repo default outline", result.stdout + result.stderr)
+        path = "draft./logo new.svg"
+        result = ws.logo(*prefix, "import", path, "--project", "demo", "--analyze", ok=False)
+        self.assertIn(path, result.stderr)
 
     def test_parse_receive_and_truncation(self):
         ws = self.ws
@@ -98,6 +142,7 @@ class HandoffTest(unittest.TestCase):
         r = ws.logo("handoff", "validate", path, "--project", "demo", "--json", ok=False)
         self.assertNotEqual(r.returncode, 0)
         res = json.loads(r.stdout)
+        self.assertEqual(set(res), {"ready", "files", "problems", "palette"})
         self.assertFalse(res["ready"])
         self.assertEqual(res["files"][0]["conflicts"], ["#FF6600"])
         self.assertTrue(any("文字必须转为路径" in h for h in res["files"][0]["hard"]))
@@ -109,9 +154,17 @@ class HandoffTest(unittest.TestCase):
         out = ws.logo("handoff", "feedback", path, "--project", "demo", "--color", "#FF6600=primary").stdout
         self.assertIn(f"badge.svg：把颜色 #FF6600 改为 {PRIMARY}", out)
         self.assertIn("输出格式：按 印夏 YìnXià 交接格式 v1 输出", out)
-        self.assertIn("没有需要对方修改的硬性问题", ws.logo("handoff", "feedback", str(good), "--project", "demo").stdout)
+        raw = ws.write("revise.svg", BAD)
+        feedback = ws.logo("handoff", "feedback", str(raw), "--project", "demo").stdout
+        self.assertIn(".svg.import.toml", feedback)
+        self.assertNotIn("=== 结束", feedback)
+        no_fixes = ws.logo("handoff", "feedback", str(good), "--project", "demo").stdout
+        self.assertIn("没有需要对方修改的硬性问题", no_fixes)
+        self.assertIn("--color '#RRGGBB=色名'", no_fixes)
+        self.assertIn("--color '#RRGGBB=色名'", ws.logo("handoff", "feedback", "--help").stdout)
         r = ws.logo("handoff", "feedback", path, "--project", "demo", "--color", "#FF6600", ok=False)
         self.assertIn("--color 写法为", r.stderr)  # 可读的报错，而不是报错堆栈
+        self.assertIn("--color '#FF6600=primary'", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         dup = self.say(block(1, 2, "a.svg", GOOD) + block(1, 2, "b.svg", GOOD))
         self.assertIn("第 1/2 段重复出现", ws.logo("handoff", "validate", dup, ok=False).stdout)
@@ -134,6 +187,7 @@ class HandoffTest(unittest.TestCase):
                      "导入时只保存这段说明。接收方需另用 `./logo outline`", "## 设计质量要求", "16 / 32px 下仍能认出"):
             self.assertIn(part, text)
         self.assertNotIn(PRIMARY, text)  # 通用 skill 不含项目信息
+        self.assertIn("避开同行常用的做法", text)
 
 
 @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
@@ -143,6 +197,19 @@ class SeriesHandoffTest(SeriesBase):
         out = self.ws.logo("handoff", "brief", "food").stdout
         self.assertIn("## 品牌系列：Pets（背书型，本项目是子品牌）", out)
         self.assertIn("共同的设计特点 · 构图与网格", out)
+        self.assertNotIn("须遵守以下系列规则", out)
+        self.assertIn("请先与用户核对", out)
+        rules = self.ws.projects / "_series" / "pets" / "series.md"
+        with rules.open("a", encoding="utf-8") as f:
+            f.write("\n### 2024-01-03 确定新版配色（此处是内部评语）\n")
+        number = len(rules.read_text(encoding="utf-8").splitlines())
+        self.ws.logo("series", "rule", "pets", "--section", "色板角色", "--field", "共用色",
+                     "--source", str(number), "--text", "只共用米白色")
+        out = self.ws.logo("handoff", "brief", "food", "--plain").stdout
+        self.assertIn("色板角色 · 共用色：只共用米白色", out)
+        self.assertIn(f"第 {number} 行（2024-01-03）", out)
+        self.assertNotIn("内部评语", out)
+        self.assertNotIn("色板角色 · 共用色：测试内容", out)
 
 
 if __name__ == "__main__":

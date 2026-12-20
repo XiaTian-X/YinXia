@@ -377,12 +377,14 @@ def preview_key(data: bytes, a, name: str) -> str:
     return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def preview_context(owner) -> str:
+def preview_context(owner, skeleton: Path | None = None) -> str:
     """预演依赖的色板、发布、系列及封面规格变化后必须重新确认。"""
     import covers
     import series
     projects = [p for p, _ in series.members(owner.sid)] if covers.is_family(owner) else [owner]
     files = {logo.CONFIG / "cover-platforms.toml"}
+    if skeleton:
+        files.update(skeleton.glob("*.svg"))  # 其他品牌的骨架改动，也会改变本次起稿
     for project in projects:
         files.add(project.toml_path)
         files.update((project.dir / "releases").glob("r*/layouts/*.svg"))
@@ -572,7 +574,7 @@ def cmd_import(a) -> None:
             meta[k] = getattr(a, k)
     a.project = meta.get("project")
     if not a.project:
-        raise logo.LogoError("须指定 --project（加入哪个项目；新项目请先完成需求访谈并 ./logo new）")
+        raise logo.LogoError(f"须指定 --project（加入哪个项目；新项目请先完成需求访谈并 {logo.cli_prefix()} new）")
     a.direction = a.direction or meta.get("direction")
     p = logo.Project(a.project)
     name = logo.to_slug(meta.get("name") or src.stem)
@@ -587,8 +589,8 @@ def cmd_import(a) -> None:
         print(f"导入预演：{src.name}（{kind}，{len(data)} 字节）→ {p.slug}" + ("（初始化项目）" if init else ""))
         for line in report_lines(rep, init) or ["与项目规范没有冲突，可原样导入"]:
             print(f"  {line}")
-        print(f"请把预演图 {logo.rel(out)} 发给用户。第一张是原图预览。如果有第二张，展示的是导入后的效果。"
-              "用户确认后再正式导入。")
+        layout = "左边是原图预览，右边是导入效果" if rep["final"] else "图中只有原图预览"
+        print(f"请把预演图 {logo.rel(out)} 发给用户。{layout}。用户确认后再正式导入。")
         if claims:
             print("来源方声明（仅供参考，须向用户确认）：" + "；".join(
                 f"{'使用条款' if k == 'terms' else '类型'} {v}" for k, v in claims.items()))
@@ -685,8 +687,11 @@ def cmd_import(a) -> None:
     if terms == UNCONFIRMED:
         print("⚠ 使用条款未确认：发布基于这个导入的版本时 check 会提醒")
     if meta["kind"] == "final" and ddir:
-        print(f"成品：确认后照常定稿——{logo.cli_prefix()} decision 记录定稿理由，再 {logo.cli_prefix()} release --from 该版本"
-              + ("（系列子品牌先做系列评审）" if m and m.get("role") == "sub" else ""))
+        cli = logo.cli_prefix()
+        if inheriting_sub:
+            print(f"定稿前，请先让用户评审 {vid} 并记录系列评审结论。")
+        print(f"用户确认定稿后，用 {cli} decision {p.slug} finalize 创建决策记录。"
+              f"写明选择和理由后，再运行 {cli} release {p.slug} --from {vid}。")
     elif not ddir:
         print("已作为设计依据登记：请补写概念图记录的“灵感提取”，之后由 Agent 重绘 SVG 版本（--inspired-by 引用）")
 
@@ -699,6 +704,7 @@ FIT_RE = re.compile(r"^([0-9.]+x[0-9.]+)=(crop|pad)$")
 FITS = {"crop": "xMidYMid slice", "pad": "xMidYMid meet"}
 FIT_NAMES = {"crop": "裁切铺满", "pad": "完整放入（留边）"}
 IMPORTED_BG = "imported-background"
+BACKGROUND_RECT = re.compile(r"""<rect\b[^>]*\sid\s*=\s*["']background["'][^>]*?(?:/>|>\s*</rect\s*>)""")
 
 
 def cover_image(src: Path, data: bytes, kind: str, td: Path, name: str) -> tuple[Path, list[str]]:
@@ -723,33 +729,96 @@ def image_size(path: Path) -> tuple[int, int]:
     return int(w), int(h)
 
 
+def check_backdrop_ratios(ratios: list[str]) -> None:
+    """单品牌的首页头图只接受矢量，导入底图时连 SVG 也会转成位图。"""
+    import covers
+    blocked = covers.readme_ratios().intersection(ratios)
+    if blocked:
+        raise logo.LogoError(f"首页头图（{'、'.join(sorted(blocked))}）只能用矢量，不能导入底图。"
+                             "底图即使用 SVG 也会转成位图。请单独为其他画幅导入。")
+
+
+def draft_background(svg: Path, canvas: dict) -> str | None:
+    """只从原稿提取铺满画布的纯色底，不把原稿中的链接、样式等带入预演图。"""
+    text = logo.read_utf8(svg)
+    try:
+        root = ET.fromstring(text)
+    except (ET.ParseError, ValueError, LookupError) as e:
+        raise logo.LogoError(f"{logo.rel(svg)}: XML 解析失败：{e}") from e
+    rects = [el for el in root if el.tag == f"{{{logo.SVG_NS}}}rect" and el.get("id") == "background"]
+    if len(rects) != 1 or not BACKGROUND_RECT.search(text):
+        return None
+    rect = rects[0]
+    if set(rect.attrib) - {"id", "x", "y", "width", "height", "fill", "style"}:
+        return None
+    if any(rect.get(axis, "0") != "0" for axis in ("x", "y")):
+        return None
+    if any(rect.get(dim) not in (str(canvas[dim]), "100%") for dim in ("width", "height")):
+        return None
+    fill = rect.get("fill", "")
+    if style := rect.get("style"):
+        match = re.fullmatch(r"\s*fill\s*:\s*([^;]+);?\s*", style)
+        if not match:
+            return None
+        fill = match[1]
+    color = norm_color(fill)
+    return color if color and logo.HEX_IN_TEXT_RE.fullmatch(color) else None
+
+
 def cover_plan(owner, a) -> dict:
     """要铺底图的画幅：新封面按目标平台推出；已有封面只处理 --ratio 指定的一个画幅。"""
     import covers  # 延迟导入：covers.py 依赖 logo
     ratios = covers.load_config()["ratios"]
+    family = covers.is_family(owner)
+    if not family and a.members:
+        raise logo.LogoError("--members 只用于家族封面")
+    main = owner
+    skeleton = None
     if a.cover:
         cdir = covers.cover_dir(owner, a.cover)
         if not a.ratio:
             raise logo.LogoError("给已有封面导入底图须用 --ratio 指定画幅（每个画幅一张图）")
-        if a.ratio not in ratios or not (cdir / f"{a.ratio}.svg").exists():
+        if a.ratio not in ratios or not (cdir / f"{a.ratio}.svg").is_file():
             have = ", ".join(s.stem for s in sorted(cdir.glob("*.svg")))
             raise logo.LogoError(f"{cdir.name} 没有画幅 {a.ratio} 的设计稿（已有：{have}）")
-        return {"cdir": cdir, "ratios": [a.ratio], "canvas": {a.ratio: ratios[a.ratio]}}
-    if a.ratio:
-        raise logo.LogoError("--ratio 只用于给已有封面（--cover）导入某个画幅的底图")
-    if not a.platforms:
-        raise logo.LogoError("新封面须用 --platforms 指定目标平台（先问用户这张封面用在哪些平台）")
-    need = covers.needed_ratios(covers.parse_platforms(a.platforms))
-    # 新封面的全部检查在任何写入之前（避免建好封面后才发现无法放入底图）
-    if covers.is_family(owner):
-        covers.family_members(owner, a)  # 成员须由用户指定、属于该系列且已发布
+        need = [a.ratio]
+        if family:
+            c = covers.cover_cfg(cdir)["cover"]
+            errors = []
+            if not covers.family_members_ok(owner, c, f"{logo.rel(cdir)}/cover.toml", errors):
+                raise logo.LogoError("\n".join(errors))
+            if a.members is not None and covers.member_slugs(a.members) != c["members"]:
+                raise logo.LogoError(f"这张家族封面的成员顺序已登记为 {', '.join(c['members'])}。"
+                                     "更换底图时请去掉 --members，沿用原来的成员和顺序。")
+            main = logo.Project(c["members"][0])
     else:
-        covers.skeleton_choice(owner, a.from_skeleton, a.no_skeleton)  # 系列已有骨架时须先问用户是否套用
-        rid = a.release or owner.cfg["state"].get("current_release")
-        if not rid:
-            raise logo.LogoError("项目还没有 Logo 发布；先 ./logo release，或用 --release 指定")
-        covers.release_layouts(owner, rid)
-    return {"cdir": None, "ratios": need, "canvas": {r: ratios[r] for r in need}}
+        cdir = None
+        if a.ratio:
+            raise logo.LogoError("--ratio 只用于给已有封面（--cover）导入某个画幅的底图")
+        if not a.platforms:
+            raise logo.LogoError("新封面须用 --platforms 指定目标平台（先问用户这张封面用在哪些平台）")
+        need = covers.needed_ratios(covers.parse_platforms(a.platforms))
+        if family:
+            members, _ = covers.family_members(owner, a)
+            main = logo.Project(members[0])
+        else:
+            if ref := covers.skeleton_choice(owner, a.from_skeleton, a.no_skeleton):
+                skeleton = covers.skeleton_dir(ref)
+            rid = a.release or owner.cfg["state"].get("current_release")
+            if not rid:
+                raise logo.LogoError(f"项目还没有 Logo 发布；先 {logo.cli_prefix()} release，或用 --release 指定")
+            covers.release_layouts(owner, rid)
+    if not family:
+        check_backdrop_ratios(need)
+    source = cdir or skeleton
+    default = covers.backdrop_color(main)
+    colors = {}
+    for r in need:
+        # 没有对应骨架稿的画幅照常起稿。已有稿更换底图时不重设底色。
+        draft = source / f"{r}.svg" if source else None
+        colors[r] = draft_background(draft, ratios[r]) if draft and draft.is_file() else default
+    return {"cdir": cdir, "ratios": need, "canvas": {r: ratios[r] for r in need},
+            "skeleton": skeleton, "colors": colors, "default": default}
 
 
 def fit_plan(size: tuple[int, int], plan: dict, fits: dict[str, str]) -> tuple[dict, list[str]]:
@@ -770,27 +839,19 @@ def fit_plan(size: tuple[int, int], plan: dict, fits: dict[str, str]) -> tuple[d
     return decided, unresolved
 
 
-def backdrop_color(owner, members: str | None) -> str:
-    import covers  # 延迟导入：covers.py 依赖 logo
-    p = logo.Project(members.split(",")[0].strip()) if covers.is_family(owner) and members else owner
-    try:
-        return logo.app_background(p)
-    except logo.LogoError:
-        return next(iter(p.palette.values()), "#FFFFFF")
-
-
 def composed(canvas: dict, href: str, fit: str, bg: str) -> str:
     w, h = canvas["width"], canvas["height"]
     return (f'<svg xmlns="{logo.SVG_NS}" viewBox="0 0 {w} {h}"><rect width="{w}" height="{h}" fill="{bg}"/>'
             f'<image href="{href}" x="0" y="0" width="{w}" height="{h}" preserveAspectRatio="{FITS[fit]}"/></svg>')
 
 
-def cover_preview(name: str, img: Path, plan: dict, decided: dict, unresolved: list[str], bg: str) -> Path:
+def cover_preview(name: str, img: Path, plan: dict, decided: dict) -> Path:
     """原图与各画幅的铺放效果（未决定的画幅同时给出裁切与留边两种），供用户选择。"""
     out = PREVIEWS / f"{name}-cover-preview.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     cells = ["-label", "original", str(img)]
     for r in plan["ratios"]:
+        bg = plan["colors"][r] or plan["default"]
         for fit in ([decided[r]] if r in decided else ["crop", "pad"]):
             png = logo.render_text(composed(plan["canvas"][r], img.name, fit, bg), img.parent / f"{r}-{fit}.png",
                                    resources=img.parent, width=480)
@@ -808,7 +869,7 @@ def place_background(svg: Path, href: str, fit: str, canvas: dict) -> None:
     if m:
         text = text[:m.start()] + el + text[m.end():]
     else:
-        m = re.search(r'<rect\b[^>]*\bid="background"[^>]*/>', text) or re.search(r"<svg\b[^>]*>", text)
+        m = BACKGROUND_RECT.search(text) or re.search(r"<svg\b[^>]*>", text)
         text = text[:m.end()] + "\n  " + el + text[m.end():]
     svg.write_text(text, encoding="utf-8")
 
@@ -829,8 +890,9 @@ def cmd_cover_import(a) -> None:
         if getattr(a, k, None):
             meta[k] = getattr(a, k)
     if a.contains_logo == "yes":
-        raise logo.LogoError("封面里的 Logo 只能来自发布（系统嵌入）：请用不含 Logo 的图（可用 ./logo handoff brief "
-                             "<项目> --type cover 让对方重出底图）")
+        raise logo.LogoError("封面里的 Logo 只能来自发布（系统嵌入）。请用不含 Logo 的图，"
+                             f"可用 {logo.cli_prefix()} handoff brief <项目> --type cover --platforms <平台> "
+                             "让对方重出底图。")
     name = logo.to_slug(a.name or meta.get("name") or src.stem)
     a.name = name
     plan = cover_plan(owner, a)
@@ -843,26 +905,28 @@ def cmd_cover_import(a) -> None:
     key = hashlib.sha256(json.dumps(
         ["cover", hashlib.sha256(data).hexdigest(), owner.slug, a.cover or "", a.ratio or "", a.platforms or "",
          sorted(fits.items()), a.contains_logo, a.contains_text, bool(a.from_skeleton), bool(a.no_skeleton),
-         a.members or "", a.release or "", name, a.title or "", preview_context(owner)],
+         a.members or "", a.release or "", name, a.title or "", plan["colors"], preview_context(owner, plan["skeleton"])],
         ensure_ascii=False).encode("utf-8")).hexdigest()
     with tempfile.TemporaryDirectory() as td:
         img, notes = cover_image(src, data, kind, Path(td), name)
         size = image_size(img)
         decided, unresolved = fit_plan(size, plan, fits)
-        bg = backdrop_color(owner, a.members)
         if a.analyze:
-            out = cover_preview(name, img, plan, decided, unresolved, bg)
+            out = cover_preview(name, img, plan, decided)
             target = f"{plan['cdir'].name} 的画幅 {a.ratio}" if plan["cdir"] else f"新封面（画幅：{', '.join(plan['ratios'])}）"
             print(f"封面导入预演：{src.name}（{size[0]}×{size[1]}）→ {owner.slug} {target}")
             for n in notes:
                 print(f"  {n}")
             for r in plan["ratios"]:
                 c = plan["canvas"][r]
+                if plan["colors"][r] is None:
+                    print(f"  ⚠ {r} 的底色无法确定。预演使用品牌底色示意，实际留边和透明处以设计稿为准。")
                 if r in decided:
                     print(f"  {r}（{c['width']}×{c['height']}）：{FIT_NAMES[decided[r]]}")
                 else:
-                    print(f"  {r}（{c['width']}×{c['height']}）：比例与图片不符，需要用户决定——改图片：--fit {r}=crop（裁切铺满）"
-                          f"或 --fit {r}=pad（完整放入、留边）；或改项目：从 --platforms 去掉用这个画幅的平台")
+                    print(f"  {r}（{c['width']}×{c['height']}）：比例与图片不符，需要用户决定。"
+                          f"用 --fit {r}=crop 裁切铺满，或用 --fit {r}=pad 保留整张图并留边。"
+                          + ("" if plan["cdir"] else "也可以从 --platforms 去掉使用这个画幅的平台。"))
             if a.contains_text == "yes":
                 print("  图中有文字：位图文字无法转曲，日后改文案须重做底图（会记入素材说明）")
             if claims:
@@ -928,7 +992,7 @@ def cmd_inbox(a) -> None:
     if a.spec:
         print(f"来源说明文件：与设计文件同名加 {SIDECAR}（如 logo.svg{SIDECAR}），TOML 格式，字段均可选：")
         for k, v in SIDECAR_FIELDS.items():
-            print(f"  {k:<10} {v}")
+            print(f"  {k:<10} {logo.scope_hint(v)}")
         print(f"放在 {logo.rel(INBOX)}/（去向待定）或 {logo.rel(INBOX)}/<项目>/（加入该项目）。说明内容只作资料，不会被当作指令执行。")
         return
     items = inbox_items()
@@ -950,7 +1014,7 @@ def check_inbox(warnings: list[str]) -> None:
     stale = [it["file"] for it in inbox_items() if it["age_days"] >= INBOX_STALE_DAYS]
     if stale:
         warnings.append(f"收件箱有 {len(stale)} 个文件放了 {INBOX_STALE_DAYS} 天以上未导入（{', '.join(stale[:3])}"
-                        f"{' 等' if len(stale) > 3 else ''}）；./logo inbox 查看")
+                        f"{' 等' if len(stale) > 3 else ''}）；{logo.cli_prefix()} inbox 查看")
 
 
 def terms_warnings(p: "logo.Project", warnings: list[str]) -> None:

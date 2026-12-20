@@ -644,6 +644,101 @@ class TaglineTest(unittest.TestCase):
         fill_doc(tdir / "tagline.md")
         return tdir
 
+    def test_tagline_reminders_follow_actual_selection_history(self):
+        ws = self.ws
+        first = self.new_tagline("first")
+        second = self.new_tagline("second")
+        choose = ("tagline", "select", "demo")
+        decision = ("--decision", "002")
+        for group in (first, second):
+            ws.logo("tagline", "version", "demo", group.name[:3])
+            fill_doc(group / "v001/notes.md")
+        ws.logo(*choose, "001", "v001", *decision)
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(first / "v002/notes.md")
+        # 评语提到“取消选定”并不代表已按决策切回发布版。
+        md = second / "tagline.md"
+        initial = md.read_text()
+        md.write_text(initial + "\n### 2025-01-01 取消选定 v001，改用发布版式\n- **用户意见**：仅讨论，未决定。\n")
+        self.assertIn("标语图 002-second：已有 1 个版本，尚未选定", ws.logo("status", "demo").stdout)
+        md.write_text(initial)
+        ws.logo("repo", "new", "studio")
+        ws.logo("repo", "use", "studio")
+        repo = ("--repo", "default")
+        out = ws.logo(*repo, *choose, "002", "v001", *decision).stdout
+        for command in ("latest demo", "index --preview", "index 更新"):
+            self.assertIn(f"./logo --repo default {command}", out)
+        self.assertNotIn("尚未选定", ws.logo(*repo, "status", "demo").stdout)
+        out = ws.logo(*repo, *choose, "--release", *decision).stdout
+        self.assertIn("./logo --repo default latest demo", out)
+        ws.logo("repo", "use", "default")
+        listing = ws.logo("tagline", "list", "demo").stdout
+        self.assertIn("改用 002-second/v001", listing)
+        self.assertIn("改用发布版式", listing)
+        self.assertIn("当前生效（r1）：发布版式", listing)
+        # 模拟以前生成的记录，没有取消时最新稿号。
+        original = md.read_text()
+        md.write_text(original.replace("- **取消时最新版本**：v001\n", ""))
+        self.assertNotEqual(md.read_text(), original)
+        result = self.commit("[demo] keep previous tagline designs")
+        self.assertEqual(result.returncode, 0, ws.blocked(result))
+        for cmd in ("status", "check"):
+            report = ws.logo(cmd, "demo").stdout
+            self.assertNotRegex(report, "尚未选定|请与用户确认是否采用|tagline select")
+        ws.logo("tagline", "version", "demo", "001")
+        ws.logo("tagline", "version", "demo", "002")
+        for cmd in ("status", "check"):
+            report = ws.logo(cmd, "demo").stdout
+            self.assertIn("另有较新的稿件 v003", report)
+            self.assertIn("另有较新的稿件 v002", report)
+            self.assertNotIn("尚未选定", report)
+
+    def test_cancelled_design_requires_an_explicit_follow_to_restart(self):
+        ws = self.ws
+        group = self.new_tagline("first")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(group / "v001/notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "002")
+        ws.logo("tagline", "select", "demo", "--release", "--decision", "002")
+        ws.logo("release", "demo", "--from", "r1")
+        md = self.p / "releases/r2/release.md"
+        md.write_text(md.read_text().replace("- **英文**：Better every day", "- **英文**：Keep going"))
+        for cmd in ("status", "check"):
+            self.assertNotIn("tagline follow", ws.logo(cmd, "demo").stdout)
+        ws.logo("tagline", "follow", "demo", "001", "--result", "follow", "--note", "重新起稿")
+        for cmd in ("status", "check"):
+            self.assertIn("已决定跟进 r2 的标语", ws.logo(cmd, "demo").stdout)
+
+    def test_cancel_selection_preserves_pending_until_user_stops_it(self):
+        ws = self.ws
+        group = self.new_tagline("first")
+        ws.logo("tagline", "version", "demo", "001")
+        fill_doc(group / "v001/notes.md")
+        ws.logo("tagline", "select", "demo", "001", "v001", "--decision", "002")
+        ws.logo("release", "demo", "--from", "r1")
+        md = self.p / "releases/r2/release.md"
+        text = md.read_text().replace("- **英文**：Better every day", "- **英文**：Keep going")
+        md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n")
+        fill_doc(md)
+        fill_doc(md.with_name("guide.md"))
+        cmd = ("tagline", "follow", "demo", "001", "--result")
+        ws.logo(*cmd, "follow", "--note", "跟进新标语")
+        out = ws.logo("tagline", "select", "demo", "--release", "--decision", "002").stdout
+        self.assertIn("仍保留", out)
+        ws.logo("latest", "demo")
+        r = self.commit("cancel selection but keep pending")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+        for action in ("status", "check"):
+            self.assertIn("--result keep", ws.logo(action, "demo").stdout)
+        self.assertIn("无需跟进", ws.logo(*cmd, "follow", "--note", "重复操作", ok=False).stderr)
+        ws.logo(*cmd, "keep", "--note", "用户决定停止跟进")
+        self.assertIn("用户决定停止跟进", (group / "tagline.md").read_text())
+        for action in ("status", "check"):
+            self.assertNotIn("已决定跟进", ws.logo(action, "demo").stdout)
+        self.assertIn("无需跟进", ws.logo(*cmd, "keep", "--note", "重复操作", ok=False).stderr)
+        r = self.commit("record change of plan")
+        self.assertEqual(r.returncode, 0, ws.blocked(r))
+
     def test_selected_tagline_checks_palette_in_the_correct_view(self):
         ws, p = self.ws, self.p
         tdir = self.new_tagline("oneline")
@@ -957,6 +1052,21 @@ class LatestTest(unittest.TestCase):
         self.ws.new_version()
         assert self.ws.commit("projects", "[demo] A-v001").returncode == 0
 
+    def test_snippet_respects_current_guide_without_resizing_artwork(self):
+        ws = self.ws
+        prepare_release(ws)
+        self.assertIn("未能自动确定", ws.logo("latest", "demo").stdout)
+        ws.logo("release", "demo", "--from", "r1")
+        release = self.p / "releases/r2"
+        guide = release / "guide.md"
+        guide.write_text(guide.read_text().replace("- **最小尺寸**：", "- **最小尺寸**：主标志宽度不小于 180px。"))
+        source = (release / "layouts/primary.svg").read_bytes()
+        text = ws.logo("latest", "demo").stdout
+        self.assertIn("实际显示宽度至少为 180px", text)
+        self.assertIn('demo-primary-latest.svg" alt="Demo" height="180"', text)
+        self.assertNotIn("复制即用", text)
+        self.assertEqual((self.p / "latest/demo-primary-latest.svg").read_bytes(), source)
+
     def test_missing_committed_layouts_cannot_replace_deliveries(self):
         ws, p = self.ws, self.p
         prepare_release(ws, extra={"icon.svg": TRIANGLE.format(c=PRIMARY),
@@ -1074,6 +1184,17 @@ class ReadmeTest(unittest.TestCase):
         old = self.meta.read_text(encoding="utf-8") if self.meta.exists() else '[repository]\nkind = "workspace"\n'
         self.meta.write_text(old + '\n[readme]\ntitle = "Demo 标志仓库"\ndescription = "演示用简介"\n'
                              'notice = """\n保留所有权利。\n"""\n\n[readme.names]\ndemo = "Démo"\n', encoding="utf-8")
+
+    def test_release_history_is_not_an_unpublished_project(self):
+        self.configure()
+        prepare_release(self.ws)
+        self.ws.logo("state", "demo", "stage=iterating", "current_release=", "selected_version=")
+        self.ws.logo("index")
+        self.assertIn("未指定当前发布。", self.readme.read_text())
+        self.assertIn("未指定当前发布", self.ws.logo("status", "demo").stdout)
+        self.assertNotIn("尚未发布。", self.readme.read_text())
+        self.assertTrue((self.p / "releases/r1/layouts/primary.svg").is_file())
+        self.assertEqual(self.ws.commit("projects", "[demo] remove current selection").returncode, 0)
 
     def test_readme_generated_and_kept_current(self):
         ws = self.ws
@@ -1526,6 +1647,18 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.state()["selected_direction"], "B")
         r = ws.logo("state", "demo", "selected_direction=A", "selected_version=B-v001", ok=False)
         self.assertIn("不属于", r.stderr)
+
+    def test_selected_version_was_in_an_earlier_release(self):
+        ws = self.ws
+        ws.new_version()
+        prepare_release(ws)
+        ws.new_version()
+        ws.logo("release", "demo", "--from", "A-v002")
+        ws.logo("state", "demo", "selected_version=A-v001")
+        out = ws.logo("check").stdout
+        self.assertIn("选定版本 A-v001 曾用于 r1", out)
+        self.assertIn("当前发布 r2 基于 A-v002", out)
+        self.assertNotIn("A-v001 尚未发布", out)
 
     def test_release_needs_only_primary(self):
         ws = self.ws

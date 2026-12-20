@@ -40,7 +40,7 @@ def icon_dir(p: "logo.Project", ref: str) -> Path:
     """把 001 / 001-app 解析为图标目录。"""
     hits = [c for c in project_icons(p) if c.name == ref or c.name.split("-", 1)[0] == ref]
     if len(hits) != 1:
-        raise logo.LogoError(f"图标不存在：{ref}（./logo icon list {p.slug} 查看）")
+        raise logo.LogoError(f"图标不存在：{ref}（{logo.cli_prefix()} icon list {p.slug} 查看）")
     return hits[0]
 
 
@@ -314,10 +314,10 @@ def check_icons(p: "logo.Project", errors: list[str], warnings: list[str], stage
                     warnings.extend(selected_warnings(p, vdir, uses))
         elif versions(idir):
             warnings.append(f"{where}: 已有 {len(versions(idir))} 个版本，尚未选定；"
-                            f"给用户看后 ./logo icon select {p.slug} {idir.name[:3]} <版本> --decision <编号>")
+                            f"给用户看后 {logo.cli_prefix()} icon select {p.slug} {idir.name[:3]} <版本> --decision <编号>")
         if cur and release and release != cur:
             warnings.append(f"{where}: 依据的标志发布是 {release}，标志已更新到 {cur}；"
-                            f"问用户是否跟进后 ./logo icon follow {p.slug} {idir.name[:3]} --result follow|keep --note \"…\"")
+                            f"问用户是否跟进后 {logo.cli_prefix()} icon follow {p.slug} {idir.name[:3]} --result follow|keep --note \"…\"")
         if st.get("pending"):
             warnings.append(f"{where}: 已决定跟进标志 {st['pending']}，待按新标志出版本并选定")
     for use, names in owners.items():
@@ -373,23 +373,24 @@ def todos(p: "logo.Project") -> list[tuple[str, str]]:
         try:
             st = icon_cfg(idir)["state"]
         except logo.LogoError:
-            out.append((f"{idir.name}：icon.toml 无效", f"./logo check {p.slug}"))
+            out.append((f"{idir.name}：icon.toml 无效", f"{logo.cli_prefix()} check {p.slug}"))
             continue
         vs = [v.name for v in versions(idir)]
         sel = st.get("selected", "")
         if not vs:
-            out.append((f"{idir.name}：还没有设计版本", f"./logo icon version {p.slug} {n}"))
+            if not st.get("pending"):
+                out.append((f"{idir.name}：还没有设计版本", f"{logo.cli_prefix()} icon version {p.slug} {n}"))
         elif not sel:
             out.append((f"{idir.name}：已有 {len(vs)} 个版本，尚未选定",
-                        f"./logo icon compare {p.slug} {n} 给用户看，选定后 ./logo icon select {p.slug} {n} <版本> --decision <编号>"))
+                        f"{logo.cli_prefix()} icon compare {p.slug} {n} 给用户看，选定后 {logo.cli_prefix()} icon select {p.slug} {n} <版本> --decision <编号>"))
         elif (newer := [v for v in vs if v > sel]):
             out.append((f"{idir.name}：选定 {sel} 之后又有新版本 {'、'.join(newer)}",
-                        f"./logo icon compare {p.slug} {n} {sel} {' '.join(newer)} 给用户看后决定"))
+                        f"{logo.cli_prefix()} icon compare {p.slug} {n} {sel} {' '.join(newer)} 给用户看后决定"))
         if cur and st.get("release") and st["release"] != cur:
             out.append((f"{idir.name}：标志已更新到 {cur}（图标依据 {st['release']}）",
-                        f"问用户后 ./logo icon follow {p.slug} {n} --result follow|keep --note \"…\""))
+                        f"问用户后 {logo.cli_prefix()} icon follow {p.slug} {n} --result follow|keep --note \"…\""))
         if st.get("pending"):
-            out.append((f"{idir.name}：已决定跟进标志 {st['pending']}，待出新版本并选定", f"./logo icon version {p.slug} {n}"))
+            out.append((f"{idir.name}：已决定跟进标志 {st['pending']}，待出新版本并选定", f"{logo.cli_prefix()} icon version {p.slug} {n}"))
     return out
 
 
@@ -442,7 +443,7 @@ def cmd_list(a) -> None:
     p = logo.Project(a.slug)
     icons = project_icons(p)
     if not icons:
-        print(f"{p.slug} 还没有应用图标（./logo icon new {p.slug} <英文短名> --uses app,favicon,avatar）")
+        print(f"{p.slug} 还没有应用图标（{logo.cli_prefix()} icon new {p.slug} <英文短名> --uses app,favicon,avatar）")
     for idir in icons:
         try:
             cfg = icon_cfg(idir)
@@ -469,14 +470,15 @@ def cmd_new(a) -> None:
     uses = parse_uses(a.uses)
     rid = a.release or p.cfg["state"].get("current_release")
     if not rid:
-        raise logo.LogoError("项目还没有标志发布；应用图标须从发布的标志派生，先 ./logo release，或用 --release 指定")
+        raise logo.LogoError(f"应用图标需要一份标志发布。请用 --release 指定已有发布，或先用 {logo.cli_prefix()} release 创建发布")
     idir = create_icon(p, a.name, a.title or a.name, uses, rid)
     print(f"已创建应用图标：{logo.rel(idir)}（用途：{'、'.join(uses)}；依据标志 {rid}）")
     gi = logo.PROJECTS / ".gitignore"
     if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
         print(f"⚠ {logo.rel(gi)} 还是旧模板，icons/ 下的文件不会被 Git 记录；"
               f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
-    print(f"下一步：填写 icon.md 的“与标志的关系”“视觉说明”，再 ./logo icon version {p.slug} {idir.name[:3]} 起稿")
+    print(f"请填写 icon.md 的“与标志的关系”和“视觉说明”，再运行以下命令起稿。\n"
+          f"{logo.cli_prefix()} icon version {p.slug} {idir.name[:3]}")
 
 
 def cmd_version(a) -> None:
@@ -497,7 +499,8 @@ def cmd_version(a) -> None:
     vdir = create_version(p, idir, svg, based)
     print(f"已创建图标版本：{idir.name}/{vdir.name} → {logo.rel(vdir)}（基于 {based}）")
     print("Android 分层：底色放在 <g id=\"background\">，图形放在 <g id=\"foreground\">；16/32px 需要简化时另放 small.svg")
-    print(f"完成 icon.svg 与 notes.md 后 ./logo icon preview {p.slug} {idir.name[:3]}/{vdir.name} 给用户看；提交后冻结")
+    print(f"完成 icon.svg 和 notes.md 后，请把预览发给用户。提交后图稿会冻结。\n"
+          f"{logo.cli_prefix()} icon preview {p.slug} {idir.name[:3]}/{vdir.name}")
 
 
 def preview_target(p: "logo.Project", ref: str) -> tuple[Path, Path]:
@@ -506,7 +509,7 @@ def preview_target(p: "logo.Project", ref: str) -> tuple[Path, Path]:
     idir = icon_dir(p, icon)
     vid = vid or icon_cfg(idir)["state"].get("selected") or (versions(idir)[-1].name if versions(idir) else "")
     if not vid:
-        raise logo.LogoError(f"图标 {idir.name} 还没有版本（./logo icon version {p.slug} {idir.name[:3]}）")
+        raise logo.LogoError(f"图标 {idir.name} 还没有版本（{logo.cli_prefix()} icon version {p.slug} {idir.name[:3]}）")
     return idir, version_dir(idir, vid)
 
 
@@ -611,7 +614,7 @@ def cmd_select(a) -> None:
         raise logo.LogoError(f"{logo.rel(vdir)} 缺少 icon.svg")
     hits = sorted((p.dir / "decisions").glob(f"{a.decision}-*.md")) if re.fullmatch(r"\d{3}", a.decision) else []
     if len(hits) != 1:
-        raise logo.LogoError(f"决策记录不存在：{a.decision}（先用 ./logo decision {p.slug} … 记下为什么选定这个版本，再传编号如 003）")
+        raise logo.LogoError(f"决策记录不存在：{a.decision}（先用 {logo.cli_prefix()} decision {p.slug} … 记下为什么选定这个版本，再传编号如 003）")
     based = logo.checked_asset_release(vdir)
     cfg = icon_cfg(idir)
     uses = cfg["icon"]["uses"]
@@ -636,8 +639,8 @@ def cmd_select(a) -> None:
     logo.append_text(idir / "icon.md", f"\n\n### {logo.today()} 选定 {vdir.name}\n- **决策**：decisions/{hits[0].name}\n")
     print(f"已选定 {idir.name}/{vdir.name}（用途：{'、'.join(uses)}）；导出时这些用途改用它")
     if (p.dir / "latest").exists():
-        print(f"项目有 latest/：运行 ./logo latest {p.slug} 更新图标的固定地址，与本次改动一起提交")
-    print("仓库首页会列出选定的图标：运行 ./logo index 后一起提交")
+        print(f"请更新 latest/ 里的图标，与本次改动一起提交。\n{logo.cli_prefix()} latest {p.slug}")
+    print(logo.index_hint())
 
 
 @logo.project_lock()
@@ -661,7 +664,8 @@ def cmd_follow(a) -> None:
     logo.append_text(idir / "icon.md", f"\n\n### {logo.today()} 标志 {old} → {cur}：{FOLLOW_RESULTS[a.result]}\n"
                                         f"- **用户意见**：{note}\n")
     if a.result == "follow":
-        print(f"已记录跟进标志 {cur}：按新标志 ./logo icon version {p.slug} {idir.name[:3]} 出版本，选定后跟进完成")
+        print(f"已记录按标志 {cur} 更新图标的决定。请另建一版，按新标志调整并选定后才算完成。\n"
+              f"{logo.cli_prefix()} icon version {p.slug} {idir.name[:3]}")
     else:
         print(f"已记录不跟进：{idir.name} 继续使用 {st.get('selected') or '当前设计'}，依据改为 {cur}")
 
@@ -682,8 +686,10 @@ def cmd_adopt(a) -> None:
         "（这个版本做了什么设计或修改；新起稿时写下构造：画布、底色、图形占比、圆角）",
         f"由 releases/{a.release}/layouts/{a.layout}.svg 原样转入（原为发布中的手工覆盖文件），未做改动。"), encoding="utf-8")
     print(f"已转入：{logo.rel(src)} → {logo.rel(vdir / 'icon.svg')}")
-    print(f"请与用户补写 icon.md 与 {vdir.name}/notes.md 的占位，再 ./logo decision 记录后 "
-          f"./logo icon select {p.slug} {idir.name[:3]} {vdir.name} --decision <编号>")
+    print(f"请与用户填完 icon.md 和 {vdir.name}/notes.md，再创建决策记录。\n"
+          f"{logo.cli_prefix()} decision {p.slug} <英文短名>\n"
+          "写明选定理由后，请用决策编号选定图标。\n"
+          f"{logo.cli_prefix()} icon select {p.slug} {idir.name[:3]} {vdir.name} --decision <编号>")
 
 
 def register(sub) -> None:

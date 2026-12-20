@@ -180,6 +180,23 @@ class MotionWorkflowTest(unittest.TestCase):
         fill_doc(vdir / "notes.md")
         return mdir, vdir
 
+    def test_motion_commands_keep_repository_and_leave_title_unchanged(self):
+        ws = self.ws
+        ws.logo("repo", "new", "studio")
+        ws.logo("repo", "use", "studio")
+        repo = ("--repo", "default")
+        title = "开场 ./logo motion new"
+        hint = ws.logo(*repo, "motion", "new", "demo", "intro", "--title", title).stdout
+        self.assertIn("./logo --repo default motion version demo 001", hint)
+        self.assertIn(title, ws.logo(*repo, "motion", "list", "demo").stdout)
+        hint = ws.logo(*repo, "motion", "version", "demo", "001").stdout
+        self.assertIn("./logo --repo default motion preview demo 001/v001", hint)
+        ws.logo(*repo, "latest", "demo")
+        selected = ws.logo(*repo, "motion", "select", "demo", "001", "v001", "--decision", "001").stdout
+        for cmd in ("latest demo", "index --preview", "index 更新"):
+            self.assertIn(f"./logo --repo default {cmd}", selected)
+        self.assertNotIn("./logo motion", selected)
+
     def test_motion_flows_to_preview_export_latest_and_readme(self):
         ws = self.ws
         mdir, vdir = self.new_motion()

@@ -658,9 +658,11 @@ class CoverReviewTest(unittest.TestCase):
 
     def test_outdated_warnings(self):
         self.new_release()
-        self.assertTrue(any("使用的 Logo 发布 r1 不是当前发布 r2" in w for w in self.review()))
+        self.assertTrue(any("使用的 Logo 发布 r1 不是当前发布 r2" in w and "./logo cover sync-logo demo 001" in w
+                            for w in self.review()))
         self.ws.logo("cover", "status", "demo", "001", "live", "--on", "x")
-        self.assertTrue(any("上线中的封面（x）仍在使用旧 Logo r1" in w for w in self.review()))
+        self.assertTrue(any("上线中的封面（x）仍在使用旧 Logo r1" in w and "./logo cover sync-logo demo 001" in w
+                            for w in self.review()))
         self.ws.logo("cover", "status", "demo", "001", "archived")
         self.assertFalse(any("旧 Logo" in w or "不是当前发布" in w for w in self.review()))
 

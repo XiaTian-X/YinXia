@@ -79,7 +79,19 @@ class StatusTest(unittest.TestCase):
         (ws.root / "repositories/studio/solo/project.toml").write_text("[state\nbroken", encoding="utf-8")
         self.assertIn("./logo --repo studio check solo", ws.logo("status", "--all-repos").stdout)
         entry = json.loads(ws.logo("--repo", "studio", "status", "solo", "--json").stdout)["projects"][0]
-        self.assertEqual(entry["todo"][0]["command"], "./logo check solo")
+        self.assertEqual(entry["todo"][0]["command"], "./logo --repo studio check solo")
+
+    def test_project_title_uses_one_line_without_rewriting_json(self):
+        ws = self.ws
+        name = "第一行\n第二行\u2028第三行 ./logo new"
+        ws.logo("repo", "new", "studio")
+        ws.logo("--repo", "studio", "new", "solo", "--name", name)
+        for args in (("--repo", "studio", "status"), ("status", "--all-repos")):
+            self.assertIn("solo（第一行 第二行 第三行 ./logo new · briefing · 尚未发布）", ws.logo(*args).stdout)
+            data = json.loads(ws.logo(*args, "--json").stdout)
+            if "repositories" in data:
+                data = next(repo for repo in data["repositories"] if repo["repository"] == "studio")
+            self.assertEqual(data["projects"][0]["name"], name)
 
     def test_git_failure_reports_unknown_changes_without_hiding_project(self):
         self.ws.logo("new", "solo")
@@ -170,9 +182,39 @@ class SeriesStatusTest(SeriesBase):
         self.release_master_again()
         items = texts(todo(ws, "food"))
         self.assertIn("母品牌 brand 已发布 r2（本项目依据 r1）", items)
-        self.assertIn("母品牌 brand 的当前发布是 r2。这个子品牌依据的是 r1。", ws.logo("status", "food").stdout)
+        report = ws.logo("status", "food").stdout
+        self.assertIn("母品牌 brand 的当前发布是 r2。这个子品牌依据的是 r1。", report)
+        self.assertIn("--palette none", report)
+        self.assertNotIn("哪些颜色要同步", report)
+        self.assertIn("图形是否需要调整", report)
+        cfg = ws.projects / "food/project.toml"
+        cfg.write_text(cfg.read_text().replace("#00897B", "#A62521"))
+        report = ws.logo("status", "food").stdout
+        self.assertIn("#A62521→#00897B", report)
+        self.assertIn("哪些颜色要同步，哪些要保留", report)
+        self.assertNotIn("--palette none", report)
         ws.logo("series", "review", "pets", "--result", "pass", "--note", "通过", "--with", "food=A-v001")
         self.assertNotIn("系列评审", texts(todo(ws, "food")))
+
+    @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+    def test_cover_sync_commands_appear_once_in_the_correct_repository(self):
+        ws = self.ws
+        self.released_family()
+        ws.logo("cover", "new", "series:pets", "pair", "--members", "brand,food", "--platforms", "x")
+        ws.logo("cover", "new", "brand", "spring", "--platforms", "x")
+        self.release_master_again()
+        ws.logo("repo", "new", "studio")
+        ws.logo("repo", "use", "studio")
+        report = ws.logo("status", "--all-repos").stdout
+        self.assertEqual(report.count("cover sync-logo"), 2)
+        data = json.loads(ws.logo("--repo", "default", "status", "--json").stdout)
+        brand = next(p for p in data["projects"] if p["slug"] == "brand")
+        for owner, items in (("brand", brand["todo"]), ("series:pets", data["global"])):
+            cmd = f"./logo --repo default cover sync-logo {owner} 001"
+            self.assertEqual(report.count(cmd), 1)
+            cover = next(t for t in items if t["kind"] == "封面")
+            self.assertEqual(cover["command"], cmd)
+            self.assertNotIn("./logo", cover["text"])
 
 
 @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
@@ -185,6 +227,38 @@ class DeliveryStatusTest(unittest.TestCase):
         self.ws.new_version()
         assert self.ws.commit("projects", "[demo] A-v001").returncode == 0
         prepare_release(self.ws)
+
+    def test_no_current_release_keeps_publication_history(self):
+        ws = self.ws
+        ws.logo("state", "demo", "stage=iterating", "current_release=")
+        for args in (("demo",), ("--all-repos",)):
+            report = ws.logo("status", *args).stdout
+            self.assertIn("demo（Demo · iterating · 未指定当前发布）", report)
+            self.assertNotIn("尚未发布", report)
+            self.assertNotIn("release demo --from", report)
+        project = json.loads(ws.logo("status", "demo", "--json").stdout)["projects"][0]
+        self.assertEqual(project["current_release"], "")
+        self.assertNotIn("尚未发布", texts(project["todo"]))
+
+    def test_guide_status_matches_export_for_indented_empty_and_missing_fields(self):
+        ws = self.ws
+        ws.logo("release", "demo", "--from", "r1")
+        guide = self.p / "releases/r2/guide.md"
+        fill_doc(guide.parent / "release.md")
+        fill_doc(guide)
+        line = "- **最小尺寸**："
+        filled = guide.read_text().replace(line + " 测试内容", line + "\n  120 px")
+        self.assertIn(line + "\n  120 px", filled)
+        guide.write_text(filled)
+        ws.logo("export", "demo", "svg")
+        self.assertNotIn("无法导出", texts(todo(ws, "demo")))
+        for text in (filled + "\n- **补充说明**：\n", "# 只有标题\n"):
+            guide.write_text(text)
+            self.assertIn("guide.md 未填完，无法导出", texts(todo(ws, "demo")))
+            self.assertIn("未填写", ws.logo("export", "demo", "svg", ok=False).stderr)
+        guide.unlink()
+        self.assertIn("缺少 guide.md，无法导出", texts(todo(ws, "demo")))
+        self.assertIn("缺少 guide.md", ws.logo("export", "demo", "svg", ok=False).stderr)
 
     def test_covers_inbox_and_delivery(self):
         ws = self.ws

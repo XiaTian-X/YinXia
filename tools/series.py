@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import datetime as dt
+import hashlib
 import json
 import re
 import tempfile
@@ -41,7 +43,7 @@ def load_series(sid: str) -> dict:
     found = all_series()
     if sid not in found:
         names = ", ".join(found) or "（无）"
-        raise logo.LogoError(f"系列不存在：{sid}（已有：{names}；用 ./logo series new 创建）")
+        raise logo.LogoError(f"系列不存在：{sid}（已有：{names}；用 {logo.cli_prefix()} series new 创建）")
     return found[sid]
 
 
@@ -125,7 +127,7 @@ def check_join(sid: str, role: str, slug: str) -> "logo.Project | None":
         return None
     if not master:
         raise logo.LogoError(f"{ARCHITECTURES[s['architecture']]}系列 {sid} 还没有母品牌：先用 "
-                             f"./logo new <slug> --series {sid} --role master 创建并完成发布")
+                             f"{logo.cli_prefix()} new <slug> --series {sid} --role master 创建并完成发布")
     if not master.cfg["state"].get("current_release"):
         raise logo.LogoError(f"母品牌 {master.slug} 还没有发布；子品牌要以母品牌定稿的标志与色板为准，请先发布母品牌")
     return master
@@ -222,7 +224,7 @@ def ref_text(p: "logo.Project", ref: str, mode: str) -> str:
     return logo.recolor_svg(p.version_dir(ref) / "logo.svg", p.mode_map(mode))
 
 
-def compare_set(sid: str, with_: list[str] | None) -> list[tuple["logo.Project", str, str]]:
+def compare_set(sid: str, with_: list[str] | None, *, explicit_only: bool = False) -> list[tuple["logo.Project", str, str]]:
     """参与对比的 [(项目, 角色, 版本)]：母品牌在前；--with slug=版本 覆盖默认版本。没有版本的成员跳过。"""
     load_series(sid)
     ms = sorted(members(sid), key=lambda x: (x[1] != "master", x[0].slug))
@@ -232,12 +234,16 @@ def compare_set(sid: str, with_: list[str] | None) -> list[tuple["logo.Project",
         if not ref:
             raise logo.LogoError(f"--with 写法为 项目=版本，如 food=A-v003、brand=r2、应用图标 food=icon:001/v002 "
                                  f"或动态标志 food=motion:001/v002，收到：{item}")
+        if slug in picks:
+            raise logo.LogoError(f"--with 重复指定了 {slug}。每个成员只能选一稿，比较新旧两稿时请分别生成两张对比图。")
         picks[slug] = ref
     unknown = [s for s in picks if s not in {p.slug for p, _ in ms}]
     if unknown:
         raise logo.LogoError(f"不是系列 {sid} 的成员：{', '.join(unknown)}")
     out = []
     for p, role in ms:
+        if explicit_only and p.slug not in picks:
+            continue
         ref = picks.get(p.slug) or default_ref(p)
         if not ref:
             continue
@@ -285,21 +291,153 @@ def motion_language_set(sid: str) -> bool:
     return any(line.split("：", 1)[-1].strip() not in MOTION_UNSET for line in motion_language(sid))
 
 
-def checklist(sid: str) -> list[str]:
-    """评审清单：series.md 中评审追加区之前的规则条目（字段与段落），供 Agent 逐条向用户提问。"""
-    out, section = [], ""
-    for line in rules_lines(sid):
+RULE_RECORD = "现行规则（印夏）"
+RULE_FIELDS = ("原章节", "原字段", "依据", "当前要求")
+DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _rule_date(value: str) -> str:
+    try:
+        if DATE_RE.fullmatch(value) and dt.date.fromisoformat(value) <= dt.date.today():
+            return value
+    except ValueError:
+        pass
+    raise logo.LogoError(f"现行规则的日期须为有效的 YYYY-MM-DD，不能晚于今天，收到 {value!r}")
+
+
+def _rule_sources(lines: list[str], numbers: list[int], start: int, end: int, recorded: str) -> str:
+    """行号从 1 起。只引用已有的带日期记录，不从评语推断替代关系或规则内容。"""
+    refs = []
+    if not numbers or len(set(numbers)) != len(numbers):
+        raise logo.LogoError("现行规则须引用已有的记录，行号不能重复")
+    for n in numbers:
+        if not start < n <= end:
+            raise logo.LogoError(f"现行规则的依据须在评审追加区内，且早于本条记录，请核对第 {n} 行")
+        source = lines[n - 1]
+        date = re.match(r"(?:- |### )(" + DATE_RE.pattern + r")\s+\S", source)
+        if re.match(r"^- \*\*用户意见\*\*[:：]\s*\S", source) and n - 2 > start:
+            date = re.match(r"### (" + DATE_RE.pattern + r")\s+\S", lines[n - 3])
+        if not date or source.endswith(RULE_RECORD) or _rule_date(date[1]) > recorded:
+            raise logo.LogoError(f"请在第 {n} 行核对现行规则的来源和日期。可引用带日期的记录或相应的用户意见。")
+        refs.append(f"第 {n} 行（{date[1]}）")
+    return "、".join(refs)
+
+
+def _rule_updates(lines: list[str], start: int, targets: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """只接受追加区内有专用标题、固定字段和可查日期的记录。同一字段取最后一次明确更新。"""
+    updates = {}
+    for i in range(start, len(lines)):
+        if not lines[i].startswith("### ") or not lines[i].endswith(" " + RULE_RECORD):
+            continue
+        recorded = _rule_date(lines[i][4:-(len(RULE_RECORD) + 1)])
+        values = []
+        for j, name in enumerate(RULE_FIELDS, 1):
+            prefix = f"- **{name}**："
+            if i + j >= len(lines) or not lines[i + j].startswith(prefix) or not (v := lines[i + j][len(prefix):].strip()):
+                raise logo.LogoError(f"第 {i + 1} 行的现行规则须按顺序填写{'、'.join(RULE_FIELDS)}")
+            values.append(v)
+        section, field, sources, text = values
+        key = section, field
+        if targets.count(key) != 1:
+            raise logo.LogoError(f"请核对原章节和原字段。标志评审清单中须恰有一项「{section} · {field}」。")
+        numbers = [int(n) for n in re.findall(r"第 ([1-9][0-9]{0,8}) 行", sources)]
+        if _rule_sources(lines, numbers, start, i, recorded) != sources:
+            raise logo.LogoError(f"第 {i + 1} 行现行规则的依据与原记录不一致，请核对来源行号和日期")
+        updates[key] = f"{text}（依据：{sources}）"
+    return updates
+
+
+def _record_lines(lines: list[str], *, for_append: bool = False) -> list[str]:
+    """保留原始行号，避免将代码示例或注释中的内容读作用户决定。"""
+    out, fence, comment = [], "", False
+    for line in lines:
+        s = line.strip()
+        if fence:
+            if re.fullmatch(re.escape(fence[0]) + "{" + str(len(fence)) + ",}", s):
+                fence = ""
+        elif not comment and (marker := re.match(r"^(`{3,}|~{3,})", s)):
+            fence = marker[1]
+        else:
+            visible = []
+            while line:
+                prefix, marker, line = line.partition("-->" if comment else "<!--")
+                if not comment:
+                    visible.append(prefix)
+                if marker:
+                    comment = not comment
+            out.append("".join(visible).rstrip())
+            continue
+        out.append("")
+    if for_append and (fence or comment):
+        raise logo.LogoError("series.md 中的代码块或注释尚未结束，请先核实并补齐结束标记，再追加记录。")
+    return out
+
+
+def _checklist(lines: list[str]) -> list[str]:
+    lines = _record_lines(lines)
+    rules, section = [], ""
+    start = len(lines)
+    for i, line in enumerate(lines):
         s = line.strip()
         if s.startswith("## "):
             section = s[3:]
             if "追加" in section:
+                start = i + 1
                 break
             continue
         if not s or s.startswith(("#", ">")) or not section or section in PROCESS_SECTIONS:  # 首个 ## 之前是标题与元数据
             continue
         m = RULE_LINE_RE.match(s)
-        out.append(f"{section} · {m.group(1)}：{m.group(2)}" if m else f"{section}：{s}")
+        rules.append((section, m[1] if m else "", m[2] if m else s))
+    updates = _rule_updates(lines, start, [(s, f) for s, f, _ in rules])
+    out = []
+    for section, field, value in rules:
+        value = updates.get((section, field), value)
+        # 旧模板保留原名用于定位，展示时与新模板一致。
+        if section == "背书组合" and field == "背书写法":
+            field = "表示方式"
+        section = {"共享的视觉基因": "共同的设计特点", "背书组合": "如何表明与母品牌的关系"}.get(section, section)
+        out.append(f"{section} · {field}：{value}" if field else f"{section}：{value}")
     return out
+
+
+def checklist(sid: str) -> list[str]:
+    """原始静态规则及明确登记的更新，供系列评审与交接共用。"""
+    try:
+        return _checklist(rules_lines(sid))
+    except logo.LogoError as e:
+        raise logo.LogoError(f"{rules_path(sid)}: {e}") from e
+
+
+@logo.project_lock()
+def cmd_rule(a) -> None:
+    """将已确认的调整逐项追加到原记录中，不改写原始规则或历史意见。"""
+    load_series(a.id)
+    md = SERIES_DIR / a.id / "series.md"
+    if not md.is_file():
+        raise logo.LogoError(f"缺少系列规则 {rules_path(a.id)}")
+    raw = md.read_bytes()
+    lines = logo.decode_utf8(raw, md).splitlines()
+    visible = _record_lines(lines, for_append=True)
+    start = next((i for i, line in enumerate(visible, 1) if line.startswith("## ") and "追加" in line), None)
+    if start is None:
+        raise logo.LogoError("请先核对 series.md 的评审追加区")
+    recorded = logo.today()
+    sources = _rule_sources(visible, a.source, start, len(lines), recorded)
+    values = [a.section, a.field, sources, a.text]
+    for name, value in zip(RULE_FIELDS, values):
+        if not value.strip() or value.splitlines() != [value]:
+            raise logo.LogoError(f"{name}须写在一行，不能为空")
+        if "<!--" in value:
+            raise logo.LogoError(f"{name}请使用可直接阅读的文字，不能含 HTML 注释。")
+    record = (f"\n\n### {recorded} {RULE_RECORD}\n"
+              + "".join(f"- **{k}**：{v.strip()}\n" for k, v in zip(RULE_FIELDS, values)))
+    _checklist(logo.decode_utf8(raw + record.encode(), md).splitlines())  # 预览、写入和提交检查共用同一套校验
+    if a.preview:
+        print(f"将向 {rules_path(a.id)} 追加以下内容，本次未写入。{record}")
+        return
+    logo.replace_documents({md: (raw, raw + record.encode())})
+    print(f"已将「{a.section} · {a.field}」的现行规则追加到 {rules_path(a.id)}。")
 
 
 def compare_motions(sid: str, items: list, frames: int) -> None:
@@ -334,17 +472,29 @@ def compare_motions(sid: str, items: list, frames: int) -> None:
     print("动态标志是标志的延伸，选定不要求系列评审；用户的意见追加到对应版本的 notes.md。")
 
 
+def _comparison(items: list, rules: list[str]) -> tuple[list[dict[str, str]], dict]:
+    """摘要使用真正交给渲染器的内容。32px 是同一份彩色稿，单色可能另有原稿。"""
+    artwork = [{mode: ref_text(p, ref, mode) for mode in ("color", "mono")} for p, _, ref in items]
+    labels = [[p.slug, role, ref] for p, role, ref in items]
+    digest = hashlib.sha256(json.dumps([labels, rules, artwork], ensure_ascii=False).encode()).hexdigest()
+    return artwork, {"members": labels, "digest": digest}
+
+
+@logo.project_lock()
 def cmd_compare(a) -> None:
     items = compare_set(a.id, a.with_)
     if any(ref.startswith("motion:") for _, _, ref in items):
         compare_motions(a.id, items, a.frames)
         return
+    shown = [f"{p.slug} {ref}" for p, _, ref in items if ref.startswith("icon:")]
+    rules = [] if shown else checklist(a.id)
+    artwork, snapshot = _comparison(items, rules)
     out = logo.CACHE / "_series" / a.id / "compare.png"
     with tempfile.TemporaryDirectory() as td:
         cells = []
         for row, (mode, size) in enumerate((("color", 300), ("mono", 300), ("color", 32))):
             for i, (p, role, ref) in enumerate(items):
-                png = logo.render_text(ref_text(p, ref, mode), Path(td) / f"{row}-{i}.png", size)
+                png = logo.render_text(artwork[i][mode], Path(td) / f"{row}-{i}.png", size)
                 if size < 100:  # 小尺寸放大显示，看清像素级效果
                     logo.run(["magick", str(png), "-filter", "point", "-resize", "800%", str(png)])
                 cell = Path(td) / f"cell-{row}-{i}.png"
@@ -354,31 +504,41 @@ def cmd_compare(a) -> None:
         out.parent.mkdir(parents=True, exist_ok=True)
         logo.run(["magick", "montage", *logo.label_font_args(), *cells, "-tile", f"{len(items)}x3", "-geometry", "+8+8",
                   "-background", "#DDDDDD", str(out)])
+    snapshot["image"] = logo.sha256_file(out)
+    logo.write_atomic(out.with_suffix(".json"), json.dumps(snapshot))
     print(f"系列对比图：{logo.rel(out)}")
     print("每列一个成员：" + "、".join(f"{p.slug}（{ROLES.get(role, role)}，{ref}）" for p, role, ref in items))
     print("三行依次为：彩色、单色（看结构是否一致）、32px 放大（看小尺寸下是否还像一家）")
-    if (shown := [f"{p.slug} {ref}" for p, _, ref in items if ref.startswith("icon:")]):
+    if shown:
         # 应用图标是标志的延伸，风格可以与系列不同：对比只供参考，不列评审清单、不要求记录
         print(f"\n对比含应用图标（{'、'.join(shown)}）：只供用户参考，选定图标不要求系列评审；"
               "用户的意见可追加到该图标版本的 notes.md。评审标志时请不带 icon: 重新对比")
         return
-    rules = checklist(a.id)
     if rules:
-        print(f"\n评审清单（来自 {rules_path(a.id)}，请逐条向用户确认）：")
+        print(f"\n评审清单来自 {rules_path(a.id)}。请先核对后续决定，再逐条向用户确认。")
         for i, r in enumerate(rules, 1):
             print(f"  {i}. {r}")
+    else:
+        print(f"\n未找到标志评审条目，请先向用户核实 {rules_path(a.id)} 中的约定。")
     with_ = " ".join(f"--with {p.slug}={ref}" for p, _, ref in items)
-    print(f"\n用户给出结论后记录：{logo.cli_prefix()} series review {a.id} --result pass|revise --note \"用户意见\" {with_}")
+    print("\n请核对图中的稿号。若待评稿与图中不同，请用 --with 指定后重新对比。请把图给用户看。")
+    print(f"用户给出结论后，保留下列全部稿号。把结果换成 pass（通过）或 revise（需修改），填入用户意见。\n"
+          f"{logo.cli_prefix()} series review {a.id} --result 结果 --note \"用户意见\" {with_}")
 
 
 def reviews(sid: str) -> list[dict]:
     """series.md 中的评审记录（按出现顺序）：[{date, result, pairs: {(slug, 版本)}}]。"""
     out: list[dict] = []
-    for line in rules_lines(sid):
+    in_review = False
+    for line in _record_lines(rules_lines(sid)):
         if (m := REVIEW_HEAD_RE.match(line)):
             out.append({"date": m.group(1), "result": m.group(2), "pairs": set()})
-        elif out and (m := REVIEW_WITH_RE.match(line)):
+            in_review = True
+        elif in_review and (m := REVIEW_WITH_RE.match(line)):
             out[-1]["pairs"] |= {tuple(x.split(" ", 1)) for x in m.group(1).split("、") if " " in x}
+            in_review = False
+        elif line.startswith("#"):
+            in_review = False
     return out
 
 
@@ -395,24 +555,66 @@ def release_gate(p: "logo.Project", vid: str) -> None:
         return
     if not review_passed(m["id"], p.slug, vid):
         raise logo.LogoError(
-            f"{p.slug} 是系列 {m['id']} 的子品牌，发布 {vid} 前须先做系列评审：./logo series compare {m['id']} "
-            f"--with {p.slug}={vid}，按清单向用户逐条确认，用户通过后 ./logo series review {m['id']} --result pass "
-            f"--note \"用户意见\" --with {p.slug}={vid}")
+            f"{p.slug} 是系列 {m['id']} 的子品牌，发布 {vid} 前须先做系列评审。请运行 "
+            f"{logo.cli_prefix()} series compare {m['id']} --with {p.slug}={vid}，把图给用户看，"
+            "按清单逐条确认，再沿用对比结果中的全部成员和稿号记录结论。")
 
 
+def _verify_review(a, items: list) -> None:
+    """线下评审由用户明确列出稿件。仅有旧记录时，保留无歧义的默认取稿方式。"""
+    rules = checklist(a.id)
+    if a.offline:
+        return
+    image = logo.CACHE / "_series" / a.id / "compare.png"
+    snapshot = image.with_suffix(".json")
+    if image.exists() or snapshot.exists():
+        previous = logo.load_cache(snapshot)
+        if image.is_file() and previous.get("image") == logo.sha256_file(image):
+            _, current = _comparison(items, rules)
+            if all(previous.get(k) == v for k, v in current.items()):
+                return
+        raise logo.LogoError(
+            f"无法确认本次评审与最近的对比图一致。请核对成员、稿号、图样和系列规则，再用 "
+            f"{logo.cli_prefix()} series compare {a.id} --with 项目=待评稿 重新对比。"
+            "若用户已在线下评审，请用 --offline 和 --with 逐一列出实际看过的稿件。")
+    explicit = {s.partition("=")[0] for s in a.with_ or []}
+    for p, role, ref in items:
+        if p.slug in explicit:
+            continue
+        selected = p.cfg["state"].get("selected_version")
+        single_version = sum(len(p.versions_in(d)) for d in p.directions()) == 1
+        if logo.RELEASE_RE.fullmatch(ref):
+            if (role == "master" or single_version) and (not selected or selected == p.release_root_version(ref)):
+                continue
+        elif single_version:
+            continue
+        raise logo.LogoError(f"未找到可核对的对比记录，{p.slug} 有多个可选稿件。请用 --with {p.slug}=稿号 指定用户看过的稿件。")
+    print("未找到可核对的对比记录。本次按指定稿件和其余成员的默认稿件记录。")
+
+
+@logo.project_lock()
 def cmd_review(a) -> None:
-    items = compare_set(a.id, a.with_)
+    if a.offline and not a.with_:
+        raise logo.LogoError("线下评审请用 --with 项目=稿号 逐一列出用户实际看过的稿件。")
+    items = compare_set(a.id, a.with_, explicit_only=a.offline)
     note = " ".join(a.note.split())  # 合并为一行，保持记录格式固定
     if not note:
         raise logo.LogoError("--note 须写明用户的意见（原话或要点）")
     md = SERIES_DIR / a.id / "series.md"
     if not md.exists():
         raise logo.LogoError(f"缺少系列规则 {rules_path(a.id)}，无法记录评审")
+    _record_lines(rules_lines(a.id), for_append=True)
+    if "<!--" in note:
+        raise logo.LogoError("请用可直接阅读的文字记录用户意见，不能含 HTML 注释。")
+    _verify_review(a, items)
+    refs = "、".join(f"{p.slug} {ref}" for p, _, ref in items)
     record = (f"\n\n### {logo.today()} 系列评审：{REVIEW_RESULTS[a.result]}\n"
-              f"- **对比**：{'、'.join(f'{p.slug} {ref}' for p, _, ref in items)}\n"
+              f"- **对比**：{refs}\n"
               f"- **用户意见**：{note}\n")
+    if a.offline:
+        record += "- **评审方式**：线下评审\n"
     logo.append_text(md, record)
-    print(f"已记录系列评审（{REVIEW_RESULTS[a.result]}）→ {rules_path(a.id)}")
+    print(f"已记录系列评审（{REVIEW_RESULTS[a.result]}）→ {rules_path(a.id)}\n参与评审的稿件：{refs}")
     if a.result == "revise":
         print("结论为需修改：按用户意见出新版本后重新对比与评审")
 
@@ -421,7 +623,7 @@ def cmd_review(a) -> None:
 # 改版跟进：母品牌出新发布后，逐个子品牌征求用户意见并同步色板
 # ---------------------------------------------------------------------------
 def palette_diff(sub: "logo.Project", master: "logo.Project") -> tuple[dict, dict]:
-    """母品牌色板相对子品牌的变化：(改了值的 {色名: (旧, 新)}, 新增的 {色名: 值})。子品牌已有相同值的不算变化。"""
+    """比较当前色板。返回同名不同值的颜色（子品牌、母品牌）和仅母品牌有的颜色。"""
     mine, theirs = sub.palette, master.palette
     changed = {k: (mine[k], v) for k, v in theirs.items() if k in mine and mine[k] != v}
     added = {k: v for k, v in theirs.items() if k not in mine}
@@ -430,7 +632,18 @@ def palette_diff(sub: "logo.Project", master: "logo.Project") -> tuple[dict, dic
 
 def diff_text(changed: dict, added: dict) -> str:
     parts = [f"{k} {a}→{b}" for k, (a, b) in changed.items()] + [f"新增 {k} {v}" for k, v in added.items()]
-    return "、".join(parts) or "色板无变化"
+    return "当前可同步的配色差异（子品牌→母品牌）：" + "、".join(parts) if parts else "没有需要同步的颜色"
+
+
+def sync_advice(changed: dict, added: dict) -> tuple[str, str]:
+    """供检查与状态共用的提问建议和 --palette 参数。"""
+    if not changed and not added:
+        return "请确认图形是否需要调整。", "none"
+    special = "".join(f"若只同步名为 {k} 的颜色，写成 --palette '{k},'，保留末尾的逗号。"
+                      for k in ("all", "none") if k in changed or k in added)
+    return ("请与用户确认哪些颜色要同步，哪些要保留。请另行确认图形是否需要调整。"
+            "同步部分颜色时用逗号分隔色名，全部保留用 none。"
+            "all 会同步上述全部差异，也可能包括以前保留的颜色。" + special, "色名或选项")
 
 
 def pending_update(p: "logo.Project") -> tuple[str, "logo.Project", str, str] | None:
@@ -618,7 +831,7 @@ def cmd_sync(a) -> None:
     changed, added = palette_diff(p, master)
     offered = {**{k: v[1] for k, v in changed.items()}, **added}
     if m.get("master_release") == latest and not offered:
-        print(f"{p.slug} 已跟进母品牌 {master.slug} {latest}，色板一致，无需同步")
+        print(f"{p.slug} 已跟进母品牌 {master.slug} {latest}，目前无需同步颜色")
         return
     if a.palette == "all":
         keys = list(offered)
@@ -626,14 +839,18 @@ def cmd_sync(a) -> None:
         keys = []
     else:
         keys = list(dict.fromkeys(k.strip() for k in a.palette.split(",") if k.strip()))
+        if not keys:
+            raise logo.LogoError("请写明要同步的色名，保留原色用 --palette none")
         bad = [k for k in keys if k not in offered]
         if bad:
-            raise logo.LogoError(f"不是母品牌有变化的颜色：{', '.join(bad)}（可选：{', '.join(offered) or '无'}）")
+            raise logo.LogoError(f"以下颜色不在当前可同步的范围内：{', '.join(bad)}（可选：{', '.join(offered) or '无'}）")
     md = SERIES_DIR / m["id"] / "series.md"
     if not md.is_file():
         raise logo.LogoError(f"缺少系列规则 {rules_path(m['id'])}，无法记录跟进，未写入配置")
     history = md.read_bytes()
-    logo.decode_utf8(history, md)
+    _record_lines(logo.decode_utf8(history, md).splitlines(), for_append=True)
+    if "<!--" in note:
+        raise logo.LogoError("请用可直接阅读的文字记录用户意见，不能含 HTML 注释。")
     original = p.toml_path.read_bytes()
     text = logo.decode_utf8(original, p.toml_path).replace("\r\n", "\n").replace("\r", "\n")
     master_modes = master.cfg.get("color_modes", {})
@@ -673,7 +890,7 @@ def cmd_sync(a) -> None:
     print(f"{p.slug} 已跟进母品牌 {master.slug} {latest}：" + ("；".join(report) or "色板不改"))
     if skipped:
         print(f"未跟随：{'、'.join(skipped)}")
-    print(f"如母品牌的图形也有调整、子品牌需要改版：出新版本后用 {logo.cli_prefix()} series compare 与用户重新评审")
+    print(f"如用户决定调整图形，请出新稿后运行 {logo.cli_prefix()} series compare {m['id']} --with {p.slug}=新稿号，再请用户评审。")
 
 
 # ---------------------------------------------------------------------------
@@ -799,9 +1016,14 @@ def check_series(errors: list[str], warnings: list[str]) -> None:
             errors.append(f"{where}/series.toml: 缺少 name")
         if not logo.present(d / "series.md", staged):
             errors.append(f"{where}: 缺少系列规则 series.md" + ("（未暂存）" if staged else ""))
+        else:
+            try:
+                checklist(d.name)
+            except logo.LogoError as e:
+                errors.append(str(e))
         if (ref := s and logo.load_toml(d / "series.toml").get("covers", {}).get("skeleton")):
             if (problem := skeleton_problem(d.name, ref)):
-                errors.append(f"{where}/series.toml: {problem}（重新 ./logo series skeleton 登记）")
+                errors.append(f"{where}/series.toml: {problem}（重新用 {logo.cli_prefix()} series skeleton 登记）")
         valid[d.name] = s
     masters: dict[str, list[str]] = {}
     children: dict[str, dict[str, str]] = {}
@@ -846,12 +1068,14 @@ def check_series(errors: list[str], warnings: list[str]) -> None:
             root = None  # 追溯链问题由 check_project 报告
         if root and not review_passed(m["id"], p.slug, root):
             warnings.append(f"{logo.rel(p.dir)}: 当前发布 {cur}（{root}）没有通过的系列评审记录；"
-                            f"可 ./logo series compare {m['id']} 后与用户补做评审")
+                            f"可运行 {logo.cli_prefix()} series compare {m['id']} --with {p.slug}={root} 后与用户补做评审")
         if (up := pending_update(p)):
             _, master, based, latest = up
+            changed, added = palette_diff(p, master)
+            advice, palette = sync_advice(changed, added)
             warnings.append(f"{logo.rel(p.dir)}: 母品牌 {master.slug} 已发布 {latest}（子品牌依据 {based}），"
-                            f"{diff_text(*palette_diff(p, master))}；请向用户确认是否跟进：./logo series sync {p.slug} "
-                            "--palette all|none|色名,… --note \"用户的决定\"")
+                            f"{diff_text(changed, added)}。{advice}确认后用 {logo.cli_prefix()} series sync {p.slug} "
+                            f"--palette {palette} --note \"用户的决定\"")
     # 首个成员的配置也可能漏交，不能靠本次提交中已经存在子品牌才发现跟进记录。
     for sid, info in valid.items():
         if info.get("architecture") in INHERITING:
@@ -982,10 +1206,19 @@ def register(sub) -> None:
                    help="unified 统一型（沿用母品牌标志） / endorsed 背书型（各有标志，并表明与母品牌的关系） / "
                         "independent 独立型（只分组管理）")
     c.set_defaults(fn=cmd_new)
+    c = ss.add_parser("rule", help="依据已有的用户决定，追加一项现行标志规则")
+    c.add_argument("id", help="系列名")
+    c.add_argument("--section", required=True, help="series.md 追加区之前的原章节名")
+    c.add_argument("--field", required=True, help="原章节中的字段名")
+    c.add_argument("--source", required=True, type=int, action="append", metavar="行号",
+                   help="series.md 追加区已有决定的行号，从 1 开始。依据有多条时可重复指定")
+    c.add_argument("--text", required=True, help="用户已确认的完整要求，将替代原字段用于评审和交接")
+    c.add_argument("--preview", action="store_true", help="核对来源并预览将追加的记录，不写入")
+    c.set_defaults(fn=cmd_rule)
     c = ss.add_parser("compare", help="系列对比图（彩色/单色/小尺寸）与评审清单")
     c.add_argument("id", help="系列名")
     c.add_argument("--with", dest="with_", action="append", metavar="项目=版本",
-                   help="指定某成员参与对比的版本，如 food=A-v003（默认：当前发布 → 选定版本 → 最新版本），可重复；"
+                   help="定稿评审时指定待评稿，如 food=A-v003。未指定时依次取当前发布、选定版本、最新版本。每个成员限一稿。"
                         "应用图标写 food=icon:001，动态标志写 food=motion:001（改为逐帧对比节奏）")
     c.add_argument("--frames", type=int, default=6, help="动态标志对比时每行的关键帧数量（默认 6）")
     c.set_defaults(fn=cmd_compare)
@@ -993,12 +1226,15 @@ def register(sub) -> None:
     c.add_argument("id", help="系列名")
     c.add_argument("--result", required=True, choices=list(REVIEW_RESULTS), help="pass 通过 / revise 需修改")
     c.add_argument("--note", required=True, help="用户的意见（原话或要点）")
-    c.add_argument("--with", dest="with_", action="append", metavar="项目=版本", help="同 compare")
+    c.add_argument("--with", dest="with_", action="append", metavar="项目=版本",
+                   help="沿用对比结果列出的全部成员和稿号，每个成员限一稿")
+    c.add_argument("--offline", action="store_true", help="记录线下评审。用 --with 逐一列出用户看过的稿件，不补入其他成员")
     c.set_defaults(fn=cmd_review)
     c = ss.add_parser("sync", help="子品牌跟进母品牌新发布：按用户决定同步色板并记录到 series.md")
     c.add_argument("slug", help="子品牌项目")
     c.add_argument("--palette", required=True,
-                   help="all 同步本次列出的所有新增或变更颜色。只同步其中几种时，用逗号分隔色名。"
+                   help="all 同步当前所有同名不同值的颜色，并补入仅母品牌有的颜色，包括以往决定保留的差异。"
+                        "只同步其中几种时，用逗号分隔色名。单选名为 all 或 none 的颜色，写 'all,' 或 'none,'。"
                         "所选颜色的配色设置也会同步。none 只记录已核对的母品牌发布，不改颜色。")
     c.add_argument("--note", required=True, help="用户的决定（原话或要点）")
     c.set_defaults(fn=cmd_sync)

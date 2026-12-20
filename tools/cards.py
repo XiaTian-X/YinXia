@@ -40,7 +40,7 @@ DEPRECATED = ("repository.toml [readme.card] 已废弃：展示卡改由封面�
 def reject_config(cfg: dict | None) -> None:
     """[readme.card] 已废弃：仍有配置时报错并给出迁移方法。"""
     if cfg and "card" in cfg:
-        raise logo.LogoError(DEPRECATED)
+        raise logo.LogoError(logo.scope_hint(DEPRECATED))
 
 
 def card_name(slug: str, size: str, dark: bool) -> str:
@@ -74,7 +74,7 @@ def the_cover(p: "logo.Project", read=None) -> tuple[Path, dict] | None:
     hits = selected(p, read)
     if len(hits) > 1:
         raise logo.LogoError(f"{p.slug} 有 {len(hits)} 个封面设为首页头图（{'、'.join(c.name for c, _ in hits)}），"
-                             f"只能有一个；用 ./logo cover select 重新选定")
+                             f"只能有一个；用 {logo.cli_prefix()} cover select 重新选定")
     return hits[0] if hits else None
 
 
@@ -244,10 +244,10 @@ def platform_problems(p: "logo.Project", cdir: Path, cfg: dict) -> list[str]:
     if unknown := set(c["platforms"]) - set(covers.platforms_by_id()):
         return [f"{where}: 未登记的平台 {', '.join(sorted(unknown))}"]
     if not wide or wide not in c["platforms"]:
-        return [f"{where}: 目标平台没有首页头图 {wide or 'readme'}（./logo cover retarget 加入，起稿后给用户看）"]
+        return [f"{where}: 目标平台没有首页头图 {wide or 'readme'}（{logo.cli_prefix()} cover retarget 加入，起稿后给用户看）"]
     if st.get("status") != "live" or wide not in st.get("live_on", []):
-        out.append(f"{where}: 首页头图须已上线：给用户看过后 ./logo cover status {p.slug} {cdir.name[:3]} live；"
-                   f"不再用作首页头图时 ./logo cover select {p.slug} --readme --clear --decision <编号>")
+        out.append(f"{where}: 首页头图须已上线：给用户看过后 {logo.cli_prefix()} cover status {p.slug} {cdir.name[:3]} live；"
+                   f"不再用作首页头图时 {logo.cli_prefix()} cover select {p.slug} --readme --clear --decision <编号>")
     return out
 
 
@@ -261,7 +261,7 @@ def selection_problems(p: "logo.Project", cdir: Path, cfg: dict, read=None) -> l
     cur = p.cfg.get("state", {}).get("current_release")
     if c.get("release") != cur:
         out.append(f"{where}: 首页头图的 Logo 来自 {c.get('release')}，不是当前发布 {cur}；"
-                   f"./logo cover sync-logo {p.slug} {cdir.name[:3]} 后给用户看")
+                   f"{logo.cli_prefix()} cover sync-logo {p.slug} {cdir.name[:3]} 后给用户看")
     elif cur:
         want = covers.effective_source(p, cur, read)
         for _, _, name in designs(cfg):
@@ -275,7 +275,7 @@ def selection_problems(p: "logo.Project", cdir: Path, cfg: dict, read=None) -> l
             for group in root.iter(f"{{{logo.SVG_NS}}}g"):
                 if group.get("id") == "tagline" and (src := group.get("data-source")) != want:
                     out.append(f"{where}/{name}: 标语分组用的是 {src}，当前生效的标语图是 {want or '（没有）'}；"
-                               f"./logo cover sync-logo {p.slug} {cdir.name[:3]} 后给用户看")
+                               f"{logo.cli_prefix()} cover sync-logo {p.slug} {cdir.name[:3]} 后给用户看")
     return out
 
 
@@ -292,7 +292,7 @@ def check_cards(p: "logo.Project", errors: list[str], warnings: list[str], stage
         return
     if len(hits) > 1:
         errors.append(f"{logo.rel(p.dir / 'covers')}: 只能有一个封面设为首页头图，现在有 "
-                      f"{'、'.join(c.name for c, _ in hits)}；用 ./logo cover select 重新选定")
+                      f"{'、'.join(c.name for c, _ in hits)}；用 {logo.cli_prefix()} cover select 重新选定")
     for cdir, cfg in hits:
         ref = cfg["state"]["readme"]
         if not logo.present(p.dir / ref, staged):
@@ -308,7 +308,7 @@ def check_cards(p: "logo.Project", errors: list[str], warnings: list[str], stage
     hero = rcfg.get("hero", {})
     if hits and isinstance(hero, dict) and p.slug in hero:
         errors.append(f"repository.toml [readme.hero] {p.slug} 与首页头图封面 {hits[0][0].name} 冲突：头图只记一处，"
-                      f"删掉 [readme.hero] 中的 {p.slug}，或 ./logo cover select {p.slug} --readme --clear --decision <编号>")
+                      f"删掉 [readme.hero] 中的 {p.slug}，或 {logo.cli_prefix()} cover select {p.slug} --readme --clear --decision <编号>")
     d = p.dir / "latest"
     if not staged and not d.is_dir():
         return
@@ -472,7 +472,7 @@ def starter(p: "logo.Project", ldir: Path, rid: str, size: str, on_ratio: list[d
     if source:
         tf = covers.tagline_file(p, source, dark)
         if not tf.exists():
-            raise logo.LogoError(f"{logo.rel(tf)} 不存在：深色稿需要标语图的深色版（./logo tagline dark 生成）")
+            raise logo.LogoError(f"{logo.rel(tf)} 不存在：深色稿需要标语图的深色版（{logo.cli_prefix()} tagline dark 生成）")
         lines = covers.tagline_lines(logo.read_utf8(tf), logo.rel(tf))
     places, tag_h, note = tagline_places(lines, logo.rel(tf), size, W / 2, 0.0) if lines else ([], 0.0, None)
     natural = s["top"] + lh + (s["gap"] + s["tag_gap"] + tag_h + s["bottom"] if lines else s["top"])

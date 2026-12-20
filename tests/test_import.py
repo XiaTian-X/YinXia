@@ -25,6 +25,12 @@ CLEAN = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fi
 RESOLVE = ("--resolve", "#FF6600=palette:accent", "--resolve", "#112233=map:ink")
 
 
+def pixel(png: Path, x: int, y: int) -> str:
+    """预演拼图可能是 16 位通道，统一按每通道 8 位读取 RGB。"""
+    return subprocess.run(["magick", str(png), "-depth", "8", "-format", f"%[hex:p{{{x},{y}}}]", "info:"],
+                          capture_output=True, text=True, check=True).stdout[:6].upper()
+
+
 @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
 class ImportTest(unittest.TestCase):
     def setUp(self):
@@ -59,13 +65,15 @@ class ImportTest(unittest.TestCase):
                      "颜色 #123 写作 #112233"):
             self.assertIn(part, out)
         self.assertIn("需要用户决定（颜色不在色板中）：#FF6600、#112233", out)
+        self.assertIn("图中只有原图预览", out)
         self.assertTrue((self.ws.root / ".cache" / "import" / "badge-preview.png").exists())
         # 未预演 / 预演后改了参数 → 拒绝
         self.assertIn("来源方声明（仅供参考，须向用户确认）：类型 final", out)
         args = ("--direction", "A", *RESOLVE, "--terms", "可商用", "--kind", "final", "--note", "用户：橙色加入色板，深色换 ink")
         self.assertIn("请先用同样的文件与参数", self.imp("badge.svg", *args, ok=False).stderr)
-        self.assertIn("改图片——换成色板色：#112233→ink（#111111）",
-                      self.imp("badge.svg", "--direction", "A", *RESOLVE, "--analyze").stdout)
+        resolved = self.imp("badge.svg", "--direction", "A", *RESOLVE, "--analyze").stdout
+        self.assertIn("改图片——换成色板色：#112233→ink（#111111）", resolved)
+        self.assertIn("左边是原图预览，右边是导入效果", resolved)
         self.assertIn("请先用同样的文件", self.imp("badge.svg", "--direction", "A", "--resolve", "#FF6600=palette:accent",
                                               "--resolve", "#112233=map:primary", "--terms", "x", "--note", "x", ok=False).stderr)
         missing = self.imp("badge.svg", "--direction", "A", *RESOLVE, ok=False).stderr
@@ -167,6 +175,7 @@ class ImportTest(unittest.TestCase):
         (self.inbox / "photo.jpg.import.toml").write_text('source = "ImageTool"\nkind = "candidate"\n', encoding="utf-8")
         out = self.imp("photo.jpg", "--analyze").stdout
         self.assertIn("位图：只能登记为概念图", out)
+        self.assertIn("图中只有原图预览", out)
         self.imp("photo.jpg", "--terms", "可商用", "--kind", "candidate")
         saved = self.p / "concepts" / "001-photo.png"
         self.assertTrue(saved.exists())
@@ -374,6 +383,111 @@ class ImportHardeningTest(unittest.TestCase):
 
 @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
 class SeriesImportTest(SeriesBase):
+    def import_final(self, arch: str) -> str:
+        self.family(arch)
+        source = self.ws.write(".cache/badge.svg", CLEAN.replace(PRIMARY, self.toml("food")["palette"]["primary"]))
+        args = ("import", str(source), "--project", "food", "--direction", "A")
+        self.ws.logo(*args, "--analyze")
+        return self.ws.logo(*args, "--source", "Other", "--terms", "可商用", "--kind", "final").stdout
+
+    def test_endorsed_final_requires_review(self):
+        self.assertIn("系列评审", self.import_final("endorsed"))
+
+    def test_independent_final_skips_review(self):
+        out = self.import_final("independent")
+        self.assertIn("release food --from A-v002", out)
+        self.assertNotIn("系列评审", out)
+
+    def test_family_cover_uses_registered_members(self):
+        ws = self.ws
+        self.released_family()
+        source = ws.write(".cache/art.svg", CLEAN)
+        args = ("cover", "import", "series:pets", str(source), "--contains-logo", "no", "--contains-text", "no")
+        new = (*args, "--platforms", "x,youtube", "--members", ", food, brand", "--fit", "3x1=crop", "--fit", "16x9=pad")
+        meta = ("--source", "Other", "--terms", "可商用", "--kind", "final")
+        ws.logo(*new, "--analyze")
+        ws.logo(*new, *meta)
+        cdir = ws.projects / "_series" / "pets" / "covers" / "001-art"
+        svg = cdir / "3x1.svg"
+        before = svg.read_text(encoding="utf-8").replace(PRIMARY, "#EEBBCC", 1)
+        svg.write_text(before, encoding="utf-8")
+        self.assertIn('preserveAspectRatio="xMidYMid slice"', before)
+        other = (cdir / "16x9.svg").read_bytes()
+        cfg = cdir / "cover.toml"
+        original = cfg.read_bytes()
+        self.release_master_again()  # 已有封面仍按登记的 r1 使用 Logo
+        existing = (*args, "--cover", "001", "--ratio", "3x1")
+        out = ws.logo(*existing, "--analyze").stdout
+        sheet = ws.root / ".cache/import/art-cover-preview.png"
+        self.assertEqual(pixel(sheet, 1020, 235), "EEBBCC")  # 原图、裁切、留边三格
+        for part in ("--fit 3x1=crop", "--fit 3x1=pad"):
+            self.assertIn(part, out)
+        self.assertNotIn("--platforms", out)
+        self.assertIn("--members", ws.logo(*existing, "--members", "brand,food", "--analyze", ok=False).stderr)
+        chosen = (*existing, "--fit", "3x1=pad")
+        ws.logo(*chosen, "--analyze")
+        self.assertEqual(pixel(sheet, 520, 235), "EEBBCC")  # 选定后只显示原图和留边
+        self.assertEqual(before, svg.read_text(encoding="utf-8"))
+        ws.logo(*chosen, *meta)
+        self.assertEqual(svg.read_text(encoding="utf-8"), before.replace("001-art.png", "002-art.png")
+                         .replace("xMidYMid slice", "xMidYMid meet"))
+        self.assertEqual(other, (cdir / "16x9.svg").read_bytes())
+        self.assertEqual(original, cfg.read_bytes())
+        ws.logo("cover", "export", "series:pets", "001", "x")
+        actual = ws.projects / "_series/pets/dist/covers/001-art/x-1500x500.png"
+        self.assertEqual(pixel(actual, 32, 234), "EEBBCC")
+
+    def test_cover_inherits_skeleton_background_per_ratio(self):
+        ws = self.ws
+        food = self.released_family()
+        ws.logo("cover", "new", "brand", "main", "--platforms", "x")
+        svg = ws.projects / "brand/covers/001-main/3x1.svg"
+        svg.write_text(svg.read_text().replace(PRIMARY, "#ABCDEF", 1))
+        ws.logo("series", "skeleton", "pets", "--from", "brand", "001", "--note", "沿用这张")
+        source = ws.write(".cache/art.svg", CLEAN)
+        args = ("cover", "import", "food", str(source), "--contains-logo", "no", "--contains-text", "no",
+                "--platforms", "youtube,x", "--from-skeleton", "--fit", "16x9=pad", "--fit", "3x1=pad")
+        meta = ("--source", "Other", "--terms", "可商用", "--kind", "final")
+        ws.logo(*args, "--analyze")
+        sheet = ws.root / ".cache/import/art-cover-preview.png"
+        self.assertEqual(pixel(sheet, 520, 235), PRIMARY[1:])  # 骨架没有 16x9，照常起稿
+        self.assertEqual(pixel(sheet, 1020, 235), "ABCDEF")
+        svg.write_text(svg.read_text().replace("#ABCDEF", "#C0FFEE", 1))
+        self.assertIn("请先用同样的文件", ws.logo(*args, *meta, ok=False).stderr)
+        ws.logo(*args, "--analyze")
+        self.assertEqual(pixel(sheet, 1020, 235), "C0FFEE")
+        ws.logo(*args, *meta)
+        ws.logo("cover", "export", "food", "001", "x")
+        self.assertEqual(pixel(food / "dist/covers/001-art/x-1500x500.png", 32, 234), "C0FFEE")
+
+    def test_invalid_family_members_stop_before_import(self):
+        ws = self.ws
+        self.released_family()
+        ws.logo("cover", "new", "series:pets", "fam", "--platforms", "x", "--members", "food,brand")
+        cdir = ws.projects / "_series" / "pets" / "covers" / "001-fam"
+        cfg = cdir / "cover.toml"
+        original = cfg.read_text(encoding="utf-8")
+        source = ws.write(".cache/art.svg", CLEAN)
+        args = ("cover", "import", "series:pets", str(source), "--contains-logo", "no", "--contains-text", "no",
+                "--cover", "001", "--ratio", "3x1", "--fit", "3x1=pad")
+        ws.logo(*args, "--analyze")
+        for key, replacement, expected in (
+            ('members = ["food", "brand"]', '', "members"),
+            ('["food", "brand"]', '[]', "members"),
+            ('["food", "brand"]', '[1, "brand"]', "members"),
+            ('["food", "brand"]', '["food", "food"]', "members"),
+            ('["food", "brand"]', '["food", "missing"]', "missing"),
+            ('"brand" = "r1"', '"brand" = "r8"', "r8"),
+        ):
+            with self.subTest(replacement=replacement):
+                self.assertIn(key, original)
+                cfg.write_text(original.replace(key, replacement), encoding="utf-8")
+                for extra in (("--analyze",), ("--source", "Other", "--terms", "可商用", "--kind", "final")):
+                    error = ws.logo(*args, *extra, ok=False).stderr
+                    self.assertIn(expected, error)
+                    self.assertNotIn("Traceback", error)
+                self.assertFalse(list((cdir / "assets").iterdir()))
+
     def test_sub_new_color_needs_series_decision(self):
         ws = self.ws
         food = self.family()
@@ -440,6 +554,7 @@ class CoverImportTest(unittest.TestCase):
         self.assertIn("16x9（2560×1440）：裁切铺满", out)  # 比例一致
         self.assertIn("3x1（1500×500）：比例与图片不符，需要用户决定", out)
         self.assertIn("--fit 3x1=crop", out)
+        self.assertIn("--platforms", out)
         self.assertTrue((ws.root / ".cache" / "import" / "hero-cover-preview.png").exists())
         self.assertIn("请先用同样的文件", self.ci(*base, "--terms", "可商用", "--kind", "final", ok=False).stderr)
         self.ci(*base, "--fit", "3x1=pad", "--analyze")
@@ -490,13 +605,43 @@ class CoverImportTest(unittest.TestCase):
         self.ci(*base, "--terms", "可商用", "--kind", "final")
         self.assertIn("imported-background", (c / "3x1.svg").read_text(encoding="utf-8"))
         self.assertNotIn("imported-background", (c / "16x9.svg").read_text(encoding="utf-8"))  # 只动指定画幅
-        img2 = self.image("banner2.png", "1500x500", "#264653")
+        img2 = self.image("banner2.png", "500x500", "#264653")
         base2 = (img2, "--cover", "001", "--ratio", "3x1", *common)
+        out = self.ci(*base2, "--analyze").stdout
+        self.assertIn("--fit 3x1=crop", out)
+        self.assertNotIn("--platforms", out)
+        base2 += ("--fit", "3x1=crop")
         self.ci(*base2, "--analyze")
         self.ci(*base2, "--terms", "可商用", "--kind", "final")
         text = (c / "3x1.svg").read_text(encoding="utf-8")
         self.assertEqual(text.count('id="imported-background"'), 1)  # 再导入是替换，不是叠加
         self.assertIn("assets/002-banner2.png", text)
+
+    def test_readme_artwork_cannot_take_a_bitmap(self):
+        ws = self.ws
+        img = self.image("card.png", "1280x600")
+        args = (img, "--contains-logo", "no", "--contains-text", "no")
+        self.assertIn("只能用矢量", self.ci(*args, "--platforms", "readme,x", "--analyze", ok=False).stderr)
+        ws.logo("cover", "new", "demo", "card", "--platforms", "readme,readme-narrow,x")
+        for ratio in ("readme", "readme-narrow"):
+            self.assertIn("只能用矢量", self.ci(*args, "--cover", "001", "--ratio", ratio, "--analyze", ok=False).stderr)
+        self.assertIn("3x1", self.ci(*args, "--cover", "001", "--ratio", "3x1", "--analyze").stdout)
+        self.assertFalse(list((self.p / "covers" / "001-card" / "assets").iterdir()))
+
+    def test_existing_cover_previews_custom_background(self):
+        self.ws.logo("cover", "new", "demo", "spring", "--platforms", "x")
+        svg = self.p / "covers/001-spring/3x1.svg"
+        original = svg.read_text(encoding="utf-8")
+        args = (self.image("pad.png", "400x400"), "--cover", "001", "--ratio", "3x1", "--fit", "3x1=pad",
+                "--contains-logo", "no", "--contains-text", "no")
+        svg.write_text(original.replace('id="background"', 'id="background" opacity="0.5"'))
+        self.assertIn("预演使用品牌底色示意", self.ci(*args, "--analyze").stdout)
+        svg.write_text(original.replace(f'fill="{PRIMARY}"', "style='fill: #123456;'", 1))
+        self.assertNotIn("示意", self.ci(*args, "--analyze").stdout)
+        self.assertEqual(pixel(self.ws.root / ".cache/import/pad-cover-preview.png", 520, 235), "123456")
+        self.ci(*args, "--terms", "可商用", "--kind", "final")
+        self.ws.logo("cover", "export", "demo", "001", "x")
+        self.assertEqual(pixel(self.p / "dist/covers/001-spring/x-1500x500.png", 32, 234), "123456")
 
     def test_svg_image_rendered(self):
         f = self.inbox / "art.svg"
@@ -532,3 +677,5 @@ class CoverImportTest(unittest.TestCase):
             self.assertIn(part, out)
         self.assertNotIn("SVG 硬性要求", out)
         self.assertIn("--platforms", self.ws.logo("handoff", "brief", "demo", "--type", "cover", ok=False).stderr)
+        self.assertIn("只能用矢量", self.ws.logo("handoff", "brief", "demo", "--type", "cover",
+                                           "--platforms", "readme", ok=False).stderr)

@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import tomllib
@@ -27,6 +28,7 @@ VERSION = "v1"
 SKILL_ID = f"{logo.SYSTEM_NAME_ASCII.lower()}-handoff"
 PROTOCOL_HEADER = f"=== {logo.SYSTEM_NAME_ASCII} 交接 {VERSION} · 文件 "
 REMINDER = f"按 {logo.SYSTEM_DISPLAY_NAME} 交接格式 {VERSION} 输出（每个文件一段，以“=== 结束 n/N ===”收尾）"
+FILE_REMINDER = "请把每个 SVG 文件保存到说明书指定的收件箱，在旁边附上同名的 .svg.import.toml 来源说明。"
 BLOCK_RE = re.compile(rf"^{re.escape(PROTOCOL_HEADER)}(\d+)/(\d+) ===[ \t]*$(.*?)^=== 结束 \1/\2 ===[ \t]*$", re.M | re.S)
 HEAD_RE = re.compile(rf"^{re.escape(PROTOCOL_HEADER)}(\d+)/(\d+) ===", re.M)
 FILE_RE = re.compile(r"^\[文件 ([a-z0-9][a-z0-9-]*\.svg)\][ \t]*$", re.M)
@@ -44,7 +46,7 @@ SVG_RULES = [
 ]
 # 设计质量：与 logo-workflow 的 design-method 自查清单一致，给外部工具的精简版
 DESIGN_RULES = [
-    "先想清楚一句话的理念：标志只表达一个想法，不要把产品照着画出来，避开行业常见套路",
+    "先用一句话说清设计理念。标志只表达一个想法，别照着产品画，避开同行常用的做法。",
     "先用一种深色画出结构，站得住再上色；只靠颜色才认得出的设计不合格",
     "16 / 32px 下仍能认出；不要发丝细线、过小的细节和会合上的窄缝；带文字的组合版另给一个纯图形 icon",
     "几何干净：锚点少，角度用整数（0 / 15 / 30 / 45 / 60 / 90°），同类元素线宽与圆角一致，镂空用真正的挖空",
@@ -57,13 +59,20 @@ DESIGN_RULES = [
 # 说明书与 skill
 # ---------------------------------------------------------------------------
 def brief_points(p: "logo.Project") -> list[str]:
-    """brief.md 中已填写的字段（跳过模板占位与系统写入的项目类型行）。"""
-    out = []
-    for line in logo.read_utf8(p.dir / "brief.md").splitlines():
-        m = re.match(r"^- \*\*(.+?)\*\*[:：]\s*(.+)$", line.strip())
-        if m and not m.group(2).startswith("（") and m.group(1) not in ("系列规则", "生成目标", "确认日期", "用户确认的要点"):
-            out.append(f"{m.group(1)}：{m.group(2)}")
-    return out
+    """提取访谈时填写的内容。需求确认一节只取可核实的日期，不外发用户意见。"""
+    fields = logo.brief_fields(logo.read_utf8(p.dir / "brief.md"))
+    dates = fields.get("需求确认", {}).get("确认日期", [])
+    date = "未核实"
+    if len(dates) == 1 and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", dates[0]):
+        try:
+            if dt.date.fromisoformat(dates[0]) <= dt.date.today():
+                date = dates[0]
+        except ValueError:
+            pass
+    skip = {"系列规则", "生成目标", "确认日期", "用户确认的要点"}
+    points = [f"{key}：{v}" for section, items in fields.items() if section != "需求确认"
+              for key, values in items.items() if key not in skip for v in values if v and not v.startswith("（")]
+    return [f"访谈确认日期：{date}", *(points or ["（项目简报尚未填写）"])]
 
 
 def format_text(plain: bool, slug: str) -> list[str]:
@@ -100,12 +109,14 @@ def cover_sections(p: "logo.Project", platforms: str | None, plain: bool) -> lis
     if not platforms:
         raise logo.LogoError("封面说明书须用 --platforms 指定目标平台（先问用户这张封面用在哪些平台）")
     targets = covers.parse_platforms(platforms)
+    need = covers.needed_ratios(targets)
+    importer.check_backdrop_ratios(need)
     plats, ratios = covers.platforms_by_id(), covers.load_config()["ratios"]
     n = logo.fmt_num
     lines = ["", "## 只要底图（主视觉）", "- **不要画任何 Logo、品牌标志或商标**。印夏会按定稿版本嵌入 Logo。",
              "- 尽量不放文字（标题由印夏用已登记字体加上）。确需文字时在说明里写明。",
              "- 每个画幅一张 PNG，尺寸与画布完全一致；色调与上面的色板协调", "", "## 各画幅要求"]
-    for r in covers.needed_ratios(targets):
+    for r in need:
         c = ratios[r]
         on = [plats[t] for t in targets if plats[t]["ratio"] == r]
         x, y, w, h = covers.common_safe(on, c) or (0, 0, c["width"], c["height"])
@@ -132,11 +143,14 @@ def cmd_brief(a) -> None:
     p = logo.Project(a.slug)
     task = "设计封面底图" if a.type == "cover" else "设计 Logo"
     lines = [f"# 为 {logo.SYSTEM_DISPLAY_NAME} 项目「{p.cfg['project'].get('name', p.slug)}」{task}",
-             "", "请按以下要求交付。用户确认后会将设计导入印夏。", "", "## 需求要点"]
-    if logo.REPOSITORY_ID != "default":
+             "", "请按以下要求交付。用户确认后会将设计导入印夏。", "", "## 需求要点（原始访谈）",
+             "以下内容记录访谈时的情况。“目前”“暂无”等说法只指当时，涉及现况请先向用户核实。"]
+    if logo.cli_prefix() != "./logo":
         lines[2:2] = [f"设计仓库：{logo.REPOSITORY_ID}；命令前缀：`{logo.cli_prefix()}`；收件箱：`{logo.rel(importer.INBOX)}/`。", ""]
-    lines += [f"- {x}" for x in brief_points(p)] or ["- （项目简报尚未填写）"]
-    if (rid := p.cfg["state"].get("current_release")) and (slogan := logo.read_release_slogan(p.release_dir(rid))):
+    lines += [f"- {x}" for x in brief_points(p)]
+    rid = p.cfg["state"].get("current_release")
+    lines += ["", "## 当前项目记录", f"- 当前发布：{rid}" if rid else "- 未指定当前发布"]
+    if rid and (slogan := logo.read_release_slogan(p.release_dir(rid))):
         lines.append("- 标语（当前发布 " + rid + "）：" + " / ".join(f"{k} {v}" for k, v in slogan.items()))
         if (sub := logo.read_release_subslogan(p.release_dir(rid))):
             lines.append("- 副标语（可作文案，不进标语图）：" + " / ".join(sub.values()))
@@ -145,16 +159,19 @@ def cmd_brief(a) -> None:
         s = series.load_series(m["id"])
         lines += ["", f"## 品牌系列：{s.get('name', m['id'])}（{series.ARCHITECTURES.get(s.get('architecture'), '?')}，"
                       f"本项目是{series.ROLES.get(m.get('role'), '?')}）",
-                  "须遵守以下系列规则："] + [f"- {r}" for r in series.checklist(m["id"])]
+                  "以下清单来自系列规则。已确认的调整列有依据和日期。"
+                  "若早期要求与后续决定有出入，请先与用户核对，不能把评语直接当作新规则。"]
+        lines += [f"- {r}" for r in series.checklist(m["id"])]
     if a.type == "cover":
         lines += ["", "## 品牌色板（底图色调要与之协调）"] + [f"- {k}：{v}" for k, v in p.palette.items()]
         lines += cover_sections(p, a.platforms, a.plain)
     else:
         lines += ["", "## 色板（只能用这些颜色）"] + [f"- {k}：{v}" for k, v in p.palette.items()]
-        lines += ["", "## SVG 硬性要求"] + [f"{i}. {r}" for i, r in enumerate(SVG_RULES, 1)]
+        lines += ["", "## SVG 硬性要求"] + [f"{i}. {logo.scope_hint(r)}" for i, r in enumerate(SVG_RULES, 1)]
         lines += ["", "## 设计质量要求"] + [f"- {r}" for r in DESIGN_RULES]
         lines += ["", "## 交付格式"] + format_text(a.plain, p.slug)
-        lines += ["", f"若后续回复格式走样，用户会提醒：“{REMINDER}”。"]
+        reminder = REMINDER if a.plain else FILE_REMINDER
+        lines += ["", reminder]
     text = "\n".join(lines) + "\n"
     out = logo.CACHE / "handoff" / f"{p.slug}-{a.type}-brief{'-plain' if a.plain else ''}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -162,7 +179,8 @@ def cmd_brief(a) -> None:
     print(text)
     print(f"（已保存到 {logo.rel(out)}；说明书含项目需求与色板，发给外部工具前请确认用户同意）")
     if a.type == "logo":
-        print(f"可把下面这句话发给对方，提醒对方按交接格式回复。\n{REMINDER}")
+        action = "按交接格式回复" if a.plain else "保存文件和来源说明"
+        print(f"可把下面这句话发给对方，提醒对方{action}。\n{reminder}")
 
 
 SKILL_TEXT = """---
@@ -202,7 +220,7 @@ def cmd_skill(a) -> None:
                                         design="\n".join(f"- {r}" for r in DESIGN_RULES),
                                         fields=fields, skill_id=SKILL_ID, display_name=logo.SYSTEM_DISPLAY_NAME,
                                         protocol_header=PROTOCOL_HEADER))
-    print(f"已生成：{f}（安装到其他 Agent 的 skill 目录即可；项目专属要求仍用 ./logo handoff brief 生成）")
+    print(f"已生成：{f}（安装到其他 Agent 的 skill 目录即可；项目专属要求仍用 {logo.cli_prefix()} handoff brief 生成）")
 
 
 # ---------------------------------------------------------------------------
@@ -285,12 +303,13 @@ def cmd_receive(a) -> None:
 # ---------------------------------------------------------------------------
 # 自查与修改意见
 # ---------------------------------------------------------------------------
-def inspect(path: str, project: str | None) -> dict:
-    """只读检查：SVG 文件或交接文本；返回 {ready, files: [{file, format, hard, conflicts}], problems}。"""
+def _inspect(path: str, project: str | None) -> tuple[dict, str]:
+    """按内容识别输入。修改意见沿用交付方式，格式提醒不写入 validate 的 JSON。"""
     p = logo.Project(project) if project else None
     raw = Path(path)
     data = raw.read_bytes() if raw.is_file() and not raw.is_symlink() else b""
-    if importer.sniff(data) == "svg":
+    is_svg = importer.sniff(data) == "svg"
+    if is_svg:
         items, problems = [{"file": raw.name, "svg": data.decode("utf-8", errors="replace")}], []
     else:
         items, problems = parse_text(read_input(path))
@@ -304,8 +323,14 @@ def inspect(path: str, project: str | None) -> dict:
             entry["hard"] = [str(e)]
         files.append(entry)
     ready = not problems and all(not f["hard"] and not f["conflicts"] for f in files)
-    return {"ready": ready, "files": files, "problems": problems,
-            "palette": dict(p.palette) if p else {}}
+    report = {"ready": ready, "files": files, "problems": problems,
+              "palette": dict(p.palette) if p else {}}
+    return report, FILE_REMINDER if is_svg else REMINDER
+
+
+def inspect(path: str, project: str | None) -> dict:
+    """只读检查 SVG 文件或交接文本。"""
+    return _inspect(path, project)[0]
 
 
 def cmd_validate(a) -> None:
@@ -343,10 +368,10 @@ ADVICE = [  # 硬性问题 → 对方能照做的修改要求
 
 def cmd_feedback(a) -> None:
     """把检查出的硬性问题（以及用户决定“请对方改”的颜色）写成一段可直接粘贴给对方的修改意见。"""
-    res = inspect(a.path, a.project)
+    res, reminder = _inspect(a.path, a.project)
     bad = [c for c in (a.colors or []) if not re.fullmatch(r"#[0-9A-Fa-f]{6}=[a-z][a-z0-9_]*", c.strip())]
     if bad:
-        raise logo.LogoError(f"--color 写法为 #RRGGBB=色板色名（如 #FF6600=primary），收到：{', '.join(bad)}")
+        raise logo.LogoError(f"--color 写法为 '#RRGGBB=色板色名'，如 --color '#FF6600=primary'。收到：{', '.join(bad)}")
     fixes = importer.parse_resolves([f"{c.split('=')[0]}=map:{c.split('=')[1]}" for c in (a.colors or [])])
     pal = logo.Project(a.project).palette if a.project else {}
     seen = {c for f in res["files"] for c in f["conflicts"]}
@@ -369,9 +394,9 @@ def cmd_feedback(a) -> None:
         for ask in dict.fromkeys(asks):
             lines.append(f"- {f['file']}：{ask}")
     if len(lines) == 1:
-        print("没有需要对方修改的硬性问题。色板外颜色是否让对方改，由用户决定（用 --color #RRGGBB=色名 加入修改意见）。")
+        print("没有需要对方修改的硬性问题。用户决定让对方换色时，用 --color '#RRGGBB=色名' 加入修改意见。")
         return
-    lines.append(f"- 输出格式：{REMINDER}")
+    lines.append(f"- 输出格式：{reminder}")
     print("\n".join(lines))
 
 
@@ -399,6 +424,6 @@ def register(sub) -> None:
     c = hs.add_parser("feedback", help="把问题写成可粘贴给对方的修改意见（色板外颜色须用户决定后用 --color 加入）")
     c.add_argument("path", help="SVG 文件或交接文本文件")
     c.add_argument("--project", help="按该项目的色板检查")
-    c.add_argument("--color", dest="colors", action="append", metavar="#RRGGBB=色名",
+    c.add_argument("--color", dest="colors", action="append", metavar="'#RRGGBB=色名'",
                    help="用户决定请对方把这个颜色改成色板中的某色")
     c.set_defaults(fn=cmd_feedback)
