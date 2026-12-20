@@ -653,12 +653,16 @@ def svg_viewbox(root: ET.Element, where: str) -> tuple[float, float, float, floa
     return x, y, width, height
 
 
+# 校验诊断也出现在 status 和 handoff 的 JSON 里。保留原诊断，只在检查报告中展开说明。
+ROOT_SIZE_ISSUE = "根元素不要写死 width/height，只用 viewBox"
+
+
 def validate_svg_canvas(root: ET.Element, where: str) -> tuple[float, float, float, float]:
     """原稿、固定副本和首页使用同样的画布约束，内嵌的 viewBox 也须有效。"""
     if root.tag != f"{{{SVG_NS}}}svg":
         raise LogoError(f"{where}: 根元素必须是带 xmlns 的 <svg>")
     if "width" in root.attrib or "height" in root.attrib:
-        raise LogoError(f"{where}: 根元素不要写死 width/height，只用 viewBox")
+        raise LogoError(f"{where}: {ROOT_SIZE_ISSUE}")
     box = svg_viewbox(root, where)
     for el in root.iter():
         if el is not root and "viewBox" in el.attrib:
@@ -1251,7 +1255,7 @@ def cmd_version(a) -> None:
     svg = read_utf8(base_svg) if base_svg else template_text("blank.svg")
     vid, vdir = create_version(p, ddir, svg, base or "（无，全新起稿）", inspired)
     print(f"已创建版本：{vid} → {rel(vdir)}")
-    print("提示：完成 logo.svg 与 notes.md 后再提交；提交后该版本即冻结")
+    print("提示：完成 logo.svg 和 notes.md 后再提交。提交后不能改动或删除 logo.svg，notes.md 只能在末尾追加记录。")
 
 
 def create_version(p: Project, ddir: Path, svg_text: str, based_on: str, inspired: str) -> tuple[str, Path]:
@@ -2143,7 +2147,7 @@ def cmd_export(a) -> None:
     for use, origin in sources.items():
         print(f"  {use}（{icons.USES[use]}）← {icons.describe(origin)}")
         if "auto" in origin:
-            print(f"⚠ {use} 尚未设计专门的应用图标，按标志自动排版；需要时 ./logo icon new {p.slug} <英文短名> --uses {use}")
+            print(f"⚠ {use} 本次按标志自动排版。已有图标请检查是否选定。需要新建时运行 {cli_prefix()} icon new {p.slug} <英文短名> --uses {use}")
     for w in warnings:
         print(f"⚠ {w}")
 
@@ -3118,7 +3122,7 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
         try:
             release_versions[rd.name] = p.release_root_version(rd.name)
         except LogoError as e:
-            errors.append(f"{rel(rd)}: 追溯链断裂：{e}")
+            errors.append(f"{rel(rd)}: 无法追溯到这次发布所依据的设计稿，原因是 {e}")
         ldir = rd / "layouts"
         if not present(ldir / "primary.svg"):
             errors.append(f"{rel(ldir)}: 缺少主版 primary.svg（发布唯一必需的版式）" + ("（未暂存）" if staged else ""))
@@ -3536,6 +3540,37 @@ def check_backup(warnings: list[str], *, system_only: bool = False) -> None:
             warnings.append(f"{label}仓库有 {ahead} 个提交尚未推送到 {up.stdout.decode().strip()}")
 
 
+# 已生成但尚未填完的文档仍可能使用旧提示。只匹配完整占位行，不把旧标题或已填写的内容当作缺项。
+LEGACY_PLACEHOLDERS = {
+    "brief.md": (
+        "- **核心关键词**：（3–5 个描述品牌性格的形容词，如“可靠、温暖、利落”，设计时转成视觉线索）",
+        "- **不喜欢的风格（禁忌）**：（不喜欢的风格，以及要避开的行业常见套路，如金融类的盾牌与上升箭头）",
+        "- **中文**：（fonts.toml id，例如 `source-han-sans-sc-bold`；不用写“无”）",
+        "- **英文**：（fonts.toml id，例如 `inter`；不用写“无”）",
+    ),
+    "cover.md": (
+        "- **行动号召**：（如“立即订阅”，没有则写“无”）",
+    ),
+    "release-guide.md": (
+        "（品牌名在文字中的标准写法：中文、英文或拼音，大小写、连写或分写，如“印夏 Yìn Xià”）",
+    ),
+    "release.md": (
+        "- **拼音**：（带声调的拼音，如 Yìn Xià；没有写“无”）",
+        "- **拼音**：（带声调的拼音，逐字分写，如 Yìn xià；标语图按音节注在汉字下方；没有写“无”）",
+    ),
+    "series-endorsed.md": (
+        "- **背书写法**：（如“cat-dog 出品”）",
+        "- **位置与比例**：（背书放在子品牌标志的哪个位置、大小比例）",
+        "- **共同的一拍**：（子品牌动效须保留的母品牌动作，如“都以母品牌印章落下收尾”；其余可各自设计；暂不做动态标志写“暂不规定”）",
+        "- **节奏**：（一遍的时长范围与缓动；暂不规定写“暂不规定”）",
+        "- **含义**：（这一拍对整个系列表达什么；暂不规定写“暂不规定”）",
+    ),
+    "series-unified.md": (
+        "- **节奏**：（一遍的时长范围与缓动，如“0.8–1.5 秒，先快后慢”；暂不规定写“暂不规定”）",
+    ),
+}
+
+
 @functools.lru_cache(maxsize=None)
 def template_placeholders(template_name: str) -> tuple[str, ...]:
     """模板中必须被替换的占位行：含（提示）或以冒号结尾的空字段；“追加区”、{{变量}} 行与 > 说明除外。"""
@@ -3549,12 +3584,13 @@ def template_placeholders(template_name: str) -> tuple[str, ...]:
             continue  # 空行、追加区、变量行与“>”引用的说明文字都不是占位
         if "（" in s or re.search(r"[:：]$", s):
             out.append(s)
-    if template_name == "release-guide.md":
-        # 已创建的指南保留旧模板文字，检查和导出时仍须识别整行占位。
-        out.append("（品牌名在文字中的标准写法：中文、英文或拼音，大小写、连写或分写，如“印夏 Yìn Xià”）")
-    if template_name == "release.md":  # 同理：用旧模板起稿、还没填的拼音提示
-        out += ["- **拼音**：（带声调的拼音，如 Yìn Xià；没有写“无”）",
-                "- **拼音**：（带声调的拼音，逐字分写，如 Yìn xià；标语图按音节注在汉字下方；没有写“无”）"]
+    legacy = LEGACY_PLACEHOLDERS.get(template_name, ())
+    if template_name == "brief.md":
+        # status 用第一个缺项作例子。旧简报仍按字段在模板中的先后顺序提示。
+        by_field = {line.partition("：")[0]: line for line in legacy}
+        out = [item for line in out for item in (line, by_field.get(line.partition("：")[0])) if item]
+    else:
+        out.extend(legacy)
     return tuple(out)
 
 
@@ -3629,6 +3665,8 @@ def document_issues(path: str, text: str) -> list[str]:
     if not re.fullmatch(r"[^/]+/brief\.md", path):
         return issues
     required = brief_fields(template_text("brief.md"))
+    # 整行匹配无法覆盖改过缩进、冒号或空格的旧简报。按与当前模板相同的方式核对字段值。
+    legacy = brief_fields("## 旧提示\n" + "\n".join(LEGACY_PLACEHOLDERS["brief.md"]))["旧提示"]
     actual = brief_fields(text)
     for section, fields in required.items():
         if section not in actual:
@@ -3638,7 +3676,7 @@ def document_issues(path: str, text: str) -> list[str]:
             values = actual[section].get(field)
             if values is None:
                 issues.append(f"{section}：缺少字段“{field}”")
-            elif not any(v and v not in hints and not re.search(r"\{\{.*?\}\}", v) for v in values):
+            elif not any(v and v not in hints and v not in legacy.get(field, ()) and not re.search(r"\{\{.*?\}\}", v) for v in values):
                 # 原样保留的占位已在 issues 中，避免同一空字段重复计数。
                 if not any(f"**{field}**" in issue for issue in issues):
                     issues.append(f"{section}：字段“{field}”未填写")
@@ -3858,13 +3896,19 @@ def build_index() -> str:
     """项目看板：独立项目一张表；有系列时每个系列一张表（含角色，母品牌在前）。"""
     import series  # 延迟导入：series.py 依赖本模块
     groups = series.index_groups()
-    grouped = {p.slug for _, ms in groups for p, _, _ in ms}
-    solo = [index_row(p) for p in all_projects() if p.slug not in grouped]
-    return render_index(groups, solo)
+    grouped = {p.slug for _, _, ms in groups for p, _, _ in ms}
+    projects = list(all_projects())
+    solo = [index_row(p) for p in projects if p.slug not in grouped]
+    board = render_index(groups, solo)
+    if any(p.cfg.get("state", {}).get("stage") == "releasing" for p in projects):
+        board += "\n阶段为 `releasing` 表示项目已创建发布，系统中还没标为“已交付”。\n"
+    return board
 
 
 def render_index(groups: list, solo: list[str]) -> str:
-    header = "| 项目 | 名称 | 阶段 | 方向数 | 选定方向 | 选定版本 | 当前发布 | 更新 |"
+    header = "| 项目 | 名称 | 阶段 | 方案数 | 已选方案 | 已选设计稿 | 当前发布 | 更新 |"
+    if not groups and not solo:  # 保持初始空看板逐字节一致，旧仓库首次生成时仍能核实来源。
+        header = "| 项目 | 名称 | 阶段 | 方向数 | 选定方向 | 选定版本 | 当前发布 | 更新 |"
     lines = ["# 项目看板", "", "<!-- 由 ./logo index 自动生成，请勿手改 -->", ""]
     if groups and solo:
         lines += ["## 独立项目", ""]
@@ -3872,9 +3916,11 @@ def render_index(groups: list, solo: list[str]) -> str:
         lines += [header, "|---|---|---|---|---|---|---|---|"] + (solo or ["| — | 暂无项目 | | | | | | |"])
     else:
         lines.pop()  # 去掉表头前的空行，系列表自带分隔
-    for title, ms in groups:
-        lines += ["", f"## {markdown_text(display_line(title))}", "",
-                  header.replace("| 项目 |", "| 项目 | 角色 | 母品牌发布 |"), "|---" * 10 + "|"]
+    for title, note, ms in groups:
+        lines += ["", f"## {markdown_text(display_line(title))}", ""]
+        if note:
+            lines += [note, ""]
+        lines += [header.replace("| 项目 |", "| 项目 | 角色 | 所依据的母品牌发布 |"), "|---" * 10 + "|"]
         lines += [index_row(p, f"{role} | {based}") for p, role, based in ms] or ["| — | | | 暂无成员 | | | | | | |"]
     return "\n".join(lines) + "\n"
 
@@ -4324,9 +4370,8 @@ def build_readme() -> str | None:
             lines += [tagline, ""]
         m = series.membership(p)
         if m:
-            arch = series.ARCHITECTURES.get(groups.get(m["id"], {}).get("architecture"), "")
-            role = (f'{series.ROLES.get(m.get("role"), "?")} · <a href="_series/{m["id"]}/series.md">{series_label(m["id"])}</a>'
-                    f" 系列" + (f"（{arch}）" if arch else ""))
+            role = (f'<a href="_series/{m["id"]}/series.md">{series_label(m["id"])}</a>'
+                    f' 系列的{series.ROLES.get(m.get("role"), "?")}')
         else:
             role = "独立品牌"
         rdir = f"{p.slug}/releases/{rid}"
@@ -4335,9 +4380,9 @@ def build_readme() -> str | None:
         rows = []
         if p.slug in card_cfgs:  # 展示卡是宣传图，表格第一行放主版原件
             rows.append(f'<tr><td colspan="2" align="center"><a href="{primary}"><img src="{primary}" '
-                        f'alt="{html.escape(names[p.slug])}" height="96"></a><br><sub>主版原件 · 点击打开 SVG'
-                        f'（上方为宣传图，不是标志组合）</sub></td></tr>')
-        rows.append(info_row("品牌", role))
+                        f'alt="{html.escape(names[p.slug])}" height="96"></a><br><sub>点击打开标志主版（SVG 原件）。'
+                        f'上方是宣传图，请勿当作标志组合使用。</sub></td></tr>')
+        rows.append(info_row("品牌关系", role))
         if "用途" in extra:
             rows.append(info_row("用途", extra["用途"]))
         if slogan:  # 第一行加粗，拼音用小字
@@ -4348,12 +4393,17 @@ def build_readme() -> str | None:
         if (sub := read_release_subslogan(p.release_dir(rid), read)):
             rows.append(info_row("副标语", "<br>".join(f"<sub>{slogan_html(v)}</sub>" if k.endswith("拼音") else slogan_html(v)
                                                      for k, v in sub.items())))
-        rows.append(info_row("发布", f'<a href="{rdir}/release.md">{rid}</a> · <a href="{rdir}/guide.md">使用指南</a>'))
-        take = [f'<a href="{(p.dir / "latest" / latest_name(p.slug, "primary", mode)).relative_to(PROJECTS).as_posix()}">{title}</a>'
-                for mode, title in MODE_NAMES.items() if exists(p.dir / "latest" / latest_name(p.slug, "primary", mode))]
+        rows.append(info_row("当前发布", f'<a href="{rdir}/release.md">{rid} 发布说明</a> · <a href="{rdir}/guide.md">使用指南</a>'))
+        take = []
+        for mode, title in MODE_NAMES.items():
+            path = p.dir / "latest" / latest_name(p.slug, "primary", mode)
+            if exists(path):
+                if mode == "reversed":
+                    title += "（深色底上用浅色图形）"
+                take.append(f'<a href="{path.relative_to(PROJECTS).as_posix()}">{title}</a>')
         if exists(latest):
-            take.append(f'<a href="{p.slug}/latest/">全部 <code>latest/</code></a>')
-        rows.append(info_row("取用", " · ".join(take) or f'<a href="{primary}">主版</a>'))
+            take.append(f'<a href="{p.slug}/latest/">查看当前文件（<code>latest/</code>）</a>')
+        rows.append(info_row("查看文件", " · ".join(take) or f'<a href="{primary}">主版</a>'))
         if "链接" in extra:
             rows.append(info_row("链接", extra["链接"]))
         if (lockup := layout_src(p, ldir, "slogan", exists)):
@@ -4369,8 +4419,11 @@ def build_readme() -> str | None:
         members = sorted(series.members(sid), key=lambda x: (x[1] != "master", x[0].slug))
         if not members:
             continue
-        arch = series.ARCHITECTURES.get(s.get("architecture"), "")
+        key = s.get("architecture")
+        arch = series.ARCHITECTURES.get(key, "")
         rows = [("系列", f'<a href="_series/{sid}/series.md">{series_label(sid)}</a>' + (f" · {arch}" if arch else ""))]
+        if note := series.ARCHITECTURE_NOTES.get(key):
+            rows.append(("设计约定", note))
         for role, title in series.ROLES.items():
             if (who := [brand_link(p.slug) for p, r in members if r == role]):
                 rows.append((title, "、".join(who)))
@@ -4521,6 +4574,8 @@ def cmd_check(a) -> None:
     for w in warnings:
         print(f"⚠ {w if system_only else scope_hint(w)}")
     for e in errors:
+        if e.endswith(ROOT_SIZE_ISSUE):
+            e = e.removesuffix(ROOT_SIZE_ISSUE) + "请移除最外层 <svg> 的宽高属性（width/height），用 viewBox 定义画布"
         print(f"✗ {e if system_only else scope_hint(e)}")
     if errors:
         print(f"\n检查未通过：{len(errors)} 个错误，{len(warnings)} 个提醒")
@@ -4656,7 +4711,7 @@ def cmd_setup(a) -> None:
 # ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="logo", description=f"{SYSTEM_DISPLAY_NAME} 项目管理工具")
-    ap.add_argument("--repo", dest="repository", help="本次操作的设计仓库名（默认：本机 active，初始为 default）")
+    ap.add_argument("--repo", dest="repository", help="指定本次使用的设计仓库。省略时用本机选定的仓库，初始值为 default。")
     ap.add_argument("--repo-path", help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<命令>")
 
@@ -4667,7 +4722,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("slug", help="项目短名（小写英文/数字/短横线）")
     s.add_argument("--name", help="项目显示名称，可用中文")
     s.add_argument("--series", help="所属系列（先用 ./logo series new 创建）；独立项目不填")
-    s.add_argument("--role", choices=["master", "sub"], help="在系列中的角色：master 母品牌 / sub 子品牌")
+    s.add_argument("--role", choices=["master", "sub"], help="master 母品牌（每个系列最多一个） / sub 子品牌（可有多个）")
     s.add_argument("--targets", help="生成目标，逗号分隔（默认 svg,favicon）：" + ", ".join(TARGET_NAMES))
     s.set_defaults(fn=cmd_new)
 
@@ -4684,7 +4739,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--from", dest="based_on", help="基于哪个版本，如 B-v002（默认：该方向最新版本）")
     s.add_argument("--blank", action="store_true", help="从空白画布开始")
     s.add_argument("--from-master", action="store_true",
-                   help="系列子品牌（统一型/背书型）以母品牌发布的主版起稿")
+                   help="统一型或背书型的子品牌可从母品牌的主版起稿，所用发布号以子品牌的记录为准")
     s.add_argument("--inspired-by", help="灵感来源的概念图编号，如 001 或 001-mountain（须先用 ./logo concept 登记）")
     s.set_defaults(fn=cmd_version)
 
@@ -4704,7 +4759,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("release", help="新建发布（定稿版式集）")
     s.add_argument("slug")
-    s.add_argument("--from", dest="based_on", required=True, help="基于版本（A-v004）或上一个发布（r1）")
+    s.add_argument("--from", dest="based_on", required=True, help="指定要沿用的设计稿（如 A-v004）或已有发布（如 r1）")
     s.set_defaults(fn=cmd_release)
 
     s = sub.add_parser("state", help="查看或更新项目状态")
@@ -4712,14 +4767,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("assignments", nargs="*", help="key=value，如 stage=iterating selected_version=A-v003")
     s.set_defaults(fn=cmd_state)
 
-    s = sub.add_parser("outline", help="文字转路径（仅限已登记字体）")
+    summary = "把文字转成 SVG 路径（转曲），仅限已登记的字体"
+    s = sub.add_parser("outline", help=summary, description=summary)
     s.add_argument("--font", required=True, help="fonts.toml 中的字体 id")
     s.add_argument("--text", required=True, help="要转曲的文字；以 - 开头时须写成 --text=-文字")
     s.add_argument("--size", type=float, default=100, help="字号（SVG 单位）")
     s.add_argument("--tracking", type=float, default=0, help="字间距（SVG 单位）")
     s.add_argument("--fill", required=True, help="填充色（须在项目色板中）")
     s.add_argument("--project", help="项目短名：校验填充色在色板中，并把字体自动写入该项目的 [fonts] used")
-    s.add_argument("--no-kern", action="store_true", help="不应用字距调整（等同 --features=-kern）")
+    s.add_argument("--no-kern", action="store_true", help="关闭字体对特定字符组合的字距调整（等同 --features=-kern），不影响 --tracking 设置的间距")
     s.add_argument("--features", help="OpenType 特性，逗号分隔：calt 开启、-kern 关闭、cv05=2 选替代；"
                                       "默认只开字距，连字与上下文替换关闭。以 - 开头时须写成 --features=-kern")
     s.add_argument("--lang", help="语言标签，影响地区字形（如 zh-Hans、zh-Hant）；默认按文字推断")
@@ -4729,10 +4785,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("fonts", help="查看已登记字体、下载并校验（字体文件不进 Git）、创建授权复核")
     s.add_argument("action", nargs="?", choices=["list", "fetch", "review"], default="list",
                    help="list 查看；fetch 下载并校验；review 为非开源字体创建授权复核记录")
-    s.add_argument("ids", nargs="*", help="字体 id（默认全部）")
+    s.add_argument("ids", nargs="*", help="字体 ID。list 和 fetch 省略时处理全部字体，review 必须指定一款。")
     s.set_defaults(fn=cmd_fonts)
 
-    s = sub.add_parser("preview", help="渲染预览图（彩色/单色/反白/小尺寸/剪影、眯眼、镜像、倒转）")
+    summary = "预览设计稿或版式的彩色、单色、反白、小尺寸、剪影、模糊、左右镜像和旋转 180° 效果。指定发布号时汇总版式、App 图标和头像"
+    s = sub.add_parser("preview", help=summary, description=summary)
     s.add_argument("slug")
     s.add_argument("target", help="A-v001、r1（全部版式）、r1/icon 或 SVG 路径")
     s.set_defaults(fn=cmd_preview)
@@ -4750,14 +4807,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--list", action="store_true", help="列出可用目标及项目已声明的目标")
     s.set_defaults(fn=cmd_export)
 
-    s = sub.add_parser("latest", help="把当前发布的版式写入 latest/（固定文件名，供外部引用，需提交）")
+    summary = "按当前发布和生效的设计更新 latest/ 中供外部引用的固定副本，并删除不再生成的 *-latest.svg。请先核对引用，更新后与相关改动一起提交。"
+    s = sub.add_parser("latest", help=summary, description=summary)
     s.add_argument("slug")
     s.set_defaults(fn=cmd_latest)
 
     s = sub.add_parser("render", help="按需生成单张图：任意版式、配色、尺寸（输出到 dist/，不提交）")
     s.add_argument("slug")
     s.add_argument("layout", nargs="?", default="primary",
-                   help="primary / icon / horizontal / wordmark-cn / wordmark-en / wordmark-pinyin，或导出用的 app-icon / avatar")
+                   help="primary（默认）、icon、horizontal、wordmark-cn、wordmark-en、wordmark-pinyin、slogan（标志和标语组合）、tagline（仅标语），或导出用的 app-icon、avatar")
     s.add_argument("--mode", help="color（默认）/ mono / reversed；app-icon / avatar 按导出来源原样（自动排版由 [export] icon_mode 决定）")
     s.add_argument("--size", type=int, default=1024)
     s.add_argument("--format", choices=["png", "svg"], default="png")

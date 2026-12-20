@@ -1311,7 +1311,8 @@ def swap_tagline(text: str, p: "logo.Project", source: str | None) -> tuple[str,
     try:
         new = tagline_group(p, source, dark, places)
     except logo.LogoError as e:
-        raise logo.LogoError(f"无法更新标语分组：{e}；行数变了时请重新起稿（./logo cover retarget 或新建封面）")
+        raise logo.LogoError(f"无法更新标语分组，原因是 {e}。如果标语行数变了，请新建封面重新排版。"
+                             "./logo cover retarget 不会重排已有画幅的标语。")
     if text[a0:a1] == new:
         return text, None
     return text[:a0] + new + text[a1:], f"{old.get('data-source')} → {source}"
@@ -1973,9 +1974,12 @@ def register(sub) -> None:
     c.add_argument("--release", help="所用 Logo 发布（默认 current_release）")
     c.add_argument("--title", help="中文标题")
     sk = c.add_mutually_exclusive_group()
-    sk.add_argument("--from-skeleton", action="store_true", help="套用所在系列登记的封面骨架（系列成员）")
+    sk.add_argument("--from-skeleton", action="store_true",
+                    help="沿用系列已登记的封面布局（封面骨架）。有对应画幅时换成本品牌的标志，照片需另行登记。"
+                         "缺少的画幅按常规起稿。")
     sk.add_argument("--no-skeleton", action="store_true", help="系列已有骨架但这张封面不套用")
-    c.add_argument("--members", help="家族封面的成员，逗号分隔，第一个为主品牌（先问用户），如 brand,food")
+    c.add_argument("--members", help="做家族封面时，先问用户展示哪些品牌、重点突出哪一个。用逗号分隔项目短名，"
+                                     "把要突出的品牌排第一，如 brand,food。起稿时它的标志更大，底色也取自它。")
     c.add_argument("--background", help="首页头图起稿的底色（色名，默认图标底色）")
     c.add_argument("--rule", help="首页头图起稿在标志与标语之间的短线颜色（色名，默认不画）")
     c.add_argument("--dark-background", help="另起首页头图的深色稿 <画幅>.dark.svg：底色（色名）")
@@ -1987,18 +1991,22 @@ def register(sub) -> None:
     c.add_argument("file", help="图片路径，或收件箱 inbox/ 中的相对路径")
     c.add_argument("--contains-logo", required=True, choices=["yes", "no"], help="图里是否已画了 Logo（先问用户；yes 会被拒绝）")
     c.add_argument("--contains-text", required=True, choices=["yes", "no"], help="图里是否有文字（先问用户）")
-    c.add_argument("--analyze", action="store_true", help="只预演：生成各画幅铺放效果图，不写入")
+    c.add_argument("--analyze", action="store_true", help="预览底图在各画幅上的效果。预演会写入本地缓存，不改动项目文件。")
     c.add_argument("--platforms", help="新封面的目标平台，逗号分隔")
     c.add_argument("--cover", help="给已有封面的某个画幅导入底图（配合 --ratio）")
     c.add_argument("--ratio", help="已有封面中要放入底图的画幅，如 3x1")
     c.add_argument("--fit", action="append", metavar="画幅=crop|pad",
-                   help="比例不符时的处理（逐个问用户）：crop 裁切铺满 / pad 完整放入留边")
+                   help="图片与画幅比例不符时，逐个画幅问用户。crop 会居中裁切并铺满画布，"
+                        "pad 会保留整张图，空余处露出底色。")
     c.add_argument("--name", help="英文短名（默认取文件名）")
     c.add_argument("--title", help="新封面的中文标题")
     c.add_argument("--release", help="新封面所用 Logo 发布（默认 current_release）")
-    c.add_argument("--members", help="家族封面的成员，第一个为主品牌")
+    c.add_argument("--members", help="新建家族封面时，先问用户展示哪些品牌、重点突出哪一个。用逗号分隔项目短名，"
+                                     "把要突出的品牌排第一，如 brand,food。")
     skf = c.add_mutually_exclusive_group()
-    skf.add_argument("--from-skeleton", action="store_true", help="套用系列封面骨架")
+    skf.add_argument("--from-skeleton", action="store_true",
+                     help="新建封面时沿用系列已登记的封面布局（封面骨架）。有对应画幅时换成本品牌的标志，"
+                          "照片需另行登记。缺少的画幅按常规起稿。")
     skf.add_argument("--no-skeleton", action="store_true", help="系列已有骨架但不套用")
     c.add_argument("--source", help="来源：哪个工具 / Agent / 模型")
     c.add_argument("--prompt", help="生成时的提示词")
@@ -2041,7 +2049,8 @@ def register(sub) -> None:
     c.add_argument("--clear", action="store_true", help="取消首页头图")
     c.add_argument("--decision", required=True, help="决策记录编号，如 003")
     c.set_defaults(fn=cmd_select)
-    c = cs.add_parser("status", help="记录封面状态：draft / live / archived")
+    summary = "在本地记录封面状态，draft 为草稿，live 为已上线，下线后用 archived 标为已归档。此命令不会上传或下架封面。"
+    c = cs.add_parser("status", help=summary, description=summary)
     c.add_argument("slug")
     c.add_argument("cover")
     c.add_argument("status", choices=COVER_STATUSES)

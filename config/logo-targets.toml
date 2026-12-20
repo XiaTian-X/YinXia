@@ -1,6 +1,8 @@
 # Logo 资产的按需生成目标（./logo export <slug> [目标…]）。
-# 图形来自发布中的 icon.svg（缺省时 primary.svg）；App 图标与头像默认按 [compose] 规则自动排版，
-# 发布中放 app-icon.svg / avatar.svg 时改用手工覆盖。规格依据与复核日期规则同封面（basis/source/verified_on）。
+# 导出 App 图标（方图）与头像时，优先使用为该用途选定的图标。未选定时，
+# 沿用本次导出的旧发布中对应的 app-icon.svg 或 avatar.svg。没有对应文件才自动排版。
+# [compose] 只控制自动排版，图形取自发布中的 icon.svg，缺少时用 primary.svg。
+# 规格依据与复核日期规则同封面（basis/source/verified_on）。
 
 [compose]
 app_icon_content = 0.64  # App 图标：品牌底色铺满，图形占画布边长的比例

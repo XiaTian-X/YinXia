@@ -28,6 +28,7 @@ class StatusTest(unittest.TestCase):
         items = todo(ws, "solo")
         self.assertEqual(items[0]["kind"], "访谈")  # 访谈排在最前
         self.assertIn("brief.md 还有", items[0]["text"])
+        self.assertIn("请和用户补齐需求说明 brief.md", ws.logo("status", "solo").stdout)
         self.assertIn("未提交", texts(items))
         self.assertIn("文档缺失内容或仍有模板占位：solo/brief.md", texts(items))
         hint = next(t["command"] for t in items if t["kind"] == "未提交")
@@ -75,6 +76,10 @@ class StatusTest(unittest.TestCase):
         self.assertIn("获准后提交", hint)
         for unsafe in ("add -A", " commit ", " push ", "git -C projects"):
             self.assertNotIn(unsafe, hint)
+        (ws.root / "repositories/studio/solo/project.toml").write_text("[state\nbroken", encoding="utf-8")
+        self.assertIn("./logo --repo studio check solo", ws.logo("status", "--all-repos").stdout)
+        entry = json.loads(ws.logo("--repo", "studio", "status", "solo", "--json").stdout)["projects"][0]
+        self.assertEqual(entry["todo"][0]["command"], "./logo check solo")
 
     def test_git_failure_reports_unknown_changes_without_hiding_project(self):
         self.ws.logo("new", "solo")
@@ -105,6 +110,11 @@ logo.main(["status", "solo", "--json"])
         by = {p["slug"]: p for p in data["projects"]}
         self.assertIn("项目配置无法读取", by["bad"]["todo"][0]["text"])
         self.assertEqual(by["good"]["stage"], "briefing")  # 其他项目照常显示
+        self.assertEqual(by["bad"]["todo"][0]["command"], "./logo check bad")
+        for args in ((), ("--all-repos",)):
+            report = ws.logo("status", *args).stdout
+            self.assertIn("bad（发布状态未知）", report)
+            self.assertIn("good（Good · briefing · 尚未发布）", report)
 
     def test_legacy_brief_is_reported_and_blocks_new_direction(self):
         ws = self.ws
@@ -136,6 +146,7 @@ logo.main(["status", "solo", "--json"])
         items = texts(todo(ws, "solo"))
         self.assertIn("选定版本 A-v001 之后又有新版本：A-v002", items)
         self.assertNotIn("尚未选定", items)
+        self.assertIn("目前选的是 A-v001。同一方案还有更新的稿件：A-v002", ws.logo("status", "solo").stdout)
         ws.logo("state", "solo", "stage=paused")
         self.assertEqual(todo(ws, "solo")[0]["text"], "项目已暂停（以下待办供恢复时参考）")
 
@@ -159,6 +170,7 @@ class SeriesStatusTest(SeriesBase):
         self.release_master_again()
         items = texts(todo(ws, "food"))
         self.assertIn("母品牌 brand 已发布 r2（本项目依据 r1）", items)
+        self.assertIn("母品牌 brand 的当前发布是 r2。这个子品牌依据的是 r1。", ws.logo("status", "food").stdout)
         ws.logo("series", "review", "pets", "--result", "pass", "--note", "通过", "--with", "food=A-v001")
         self.assertNotIn("系列评审", texts(todo(ws, "food")))
 
@@ -177,6 +189,10 @@ class DeliveryStatusTest(unittest.TestCase):
     def test_covers_inbox_and_delivery(self):
         ws = self.ws
         self.assertEqual([t["text"] for t in todo(ws, "demo")], ["当前发布 r1 尚未标记交付"])
+        for args in (("demo",), ("--all-repos",)):
+            message = ws.logo("status", *args).stdout
+            self.assertIn("r1 还没标为“已交付”", message)
+            self.assertIn("需要生成文件时运行 ./logo export demo。确认已交付后，再运行 ./logo state demo stage=delivered", message)
         ws.logo("state", "demo", "stage=delivered")
         self.assertEqual([t for t in todo(ws, "demo") if t["kind"] != "未提交"], [])
         ws.logo("cover", "new", "demo", "spring", "--platforms", "x")

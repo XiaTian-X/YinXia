@@ -39,7 +39,8 @@ class HandoffTest(unittest.TestCase):
         out = self.ws.logo("handoff", "brief", "demo", "--plain").stdout
         for part in ("# 为 印夏 YìnXià 项目「Demo」设计 Logo", "## 色板（只能用这些颜色）", f"- primary：{PRIMARY}", "## SVG 硬性要求", "必须有 viewBox",
                      "=== YinXia 交接 v1 · 文件 1/N ===", "=== 结束 1/N ===", "不要写使用条款与授权判断",
-                     "发给外部工具前请确认用户同意", "复用口令：按 印夏 YìnXià 交接格式 v1 输出",
+                     "发给外部工具前请确认用户同意", "提醒对方按交接格式回复。\n按 印夏 YìnXià 交接格式 v1 输出",
+                     "导入时只保存这段说明。接收方需另用 `./logo outline`",
                      "wordmark-pinyin", "## 设计质量要求", "先用一种深色画出结构"):
             self.assertIn(part, out)
         self.assertNotIn("私密备注", out)  # 需求确认一节不外发
@@ -117,7 +118,7 @@ class HandoffTest(unittest.TestCase):
         two = self.say(block(1, 2, "badge.svg", BAD) + block(2, 2, "icon.svg", GOOD))
         out = ws.logo("handoff", "feedback", two, "--project", "demo", "--color", "#FF6600=primary").stdout
         self.assertNotIn("icon.svg：", out)  # 只对用到这个颜色的文件提出
-        self.assertIn("不在任何文件的色板外颜色中：#123456",
+        self.assertIn("本次检查列出的色板外颜色不包括 #123456。请用 --project 指定项目，按检查结果填写 --color。",
                       ws.logo("handoff", "feedback", two, "--project", "demo", "--color", "#123456=primary", ok=False).stderr)
         r = ws.logo("handoff", "validate", self.say(block(1, 1, "x.svg", '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "b">]>' + GOOD)),
                     ok=False)
@@ -130,7 +131,7 @@ class HandoffTest(unittest.TestCase):
         text = (ws.tmp / "skills" / "yinxia-handoff" / "SKILL.md").read_text(encoding="utf-8")
         for part in ("name: yinxia-handoff", "description: 为 印夏 YìnXià 生成 Logo", "# 印夏 YìnXià 交接",
                      "必须有 viewBox", "=== YinXia 交接 v1 · 文件 n/N ===", "=== 结束 n/N ===", "不要写使用条款",
-                     "## 设计质量要求", "16 / 32px 下仍能认出"):
+                     "导入时只保存这段说明。接收方需另用 `./logo outline`", "## 设计质量要求", "16 / 32px 下仍能认出"):
             self.assertIn(part, text)
         self.assertNotIn(PRIMARY, text)  # 通用 skill 不含项目信息
 
@@ -141,7 +142,7 @@ class SeriesHandoffTest(SeriesBase):
         self.family()
         out = self.ws.logo("handoff", "brief", "food").stdout
         self.assertIn("## 品牌系列：Pets（背书型，本项目是子品牌）", out)
-        self.assertIn("共享的视觉基因 · 构图与网格", out)
+        self.assertIn("共同的设计特点 · 构图与网格", out)
 
 
 if __name__ == "__main__":

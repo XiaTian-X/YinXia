@@ -16,6 +16,11 @@ import logo
 
 SERIES_DIR = logo.PROJECTS / "_series"
 ARCHITECTURES = {"unified": "统一型", "endorsed": "背书型", "independent": "独立型"}
+ARCHITECTURE_NOTES = {
+    "unified": "子品牌沿用母品牌的标志，只加上子品牌名称或换个主题色。",
+    "endorsed": "子品牌各有自己的标志，按系列约定用名称、文字或图形表明与母品牌的关系。",
+    "independent": "各品牌独立取名、设计标志，只放在一起管理，外观不要求统一。",
+}
 ROLES = {"master": "母品牌", "sub": "子品牌"}
 INHERITING = ("unified", "endorsed")  # 子品牌继承母品牌色板、需要母品牌先发布的架构
 
@@ -853,8 +858,8 @@ def check_series(errors: list[str], warnings: list[str]) -> None:
             check_sync_records(sid, next(iter(masters.get(sid, [])), None), children.get(sid, {}), errors)
 
 
-def index_groups() -> list[tuple[str, list[tuple["logo.Project", str, str]]]]:
-    """看板分组：[(系列标题, [(项目, 角色名, 母品牌发布)])]，母品牌在前；子品牌落后于母品牌当前发布时标出最新。"""
+def index_groups() -> list[tuple[str, str, list[tuple["logo.Project", str, str]]]]:
+    """看板分组：[(系列标题, 类型说明, [(项目, 角色名, 母品牌发布)])]，母品牌在前；子品牌落后于母品牌当前发布时标出最新。"""
     out = []
     for sid, s in all_series().items():
         ms = sorted(members(sid), key=lambda x: (x[1] != "master", x[0].slug))
@@ -866,7 +871,7 @@ def index_groups() -> list[tuple[str, list[tuple["logo.Project", str, str]]]]:
             shown = "—" if not based else based if based == latest else f"{based}（最新 {latest or '—'}）"
             rows.append((p, ROLES.get(role, role), shown))
         title = f"系列：{s.get('name', sid)}（{sid}，{ARCHITECTURES.get(s.get('architecture'), '?')}）"
-        out.append((title, rows))
+        out.append((title, ARCHITECTURE_NOTES.get(s.get("architecture"), ""), rows))
     return out
 
 
@@ -974,7 +979,8 @@ def register(sub) -> None:
     c.add_argument("id", help="系列名（小写英文/数字/短横线），如 pets")
     c.add_argument("--name", help="系列显示名称，可用中文")
     c.add_argument("--architecture", required=True, choices=list(ARCHITECTURES),
-                   help="unified 统一型 / endorsed 背书型 / independent 独立型")
+                   help="unified 统一型（沿用母品牌标志） / endorsed 背书型（各有标志，并表明与母品牌的关系） / "
+                        "independent 独立型（只分组管理）")
     c.set_defaults(fn=cmd_new)
     c = ss.add_parser("compare", help="系列对比图（彩色/单色/小尺寸）与评审清单")
     c.add_argument("id", help="系列名")
@@ -991,7 +997,9 @@ def register(sub) -> None:
     c.set_defaults(fn=cmd_review)
     c = ss.add_parser("sync", help="子品牌跟进母品牌新发布：按用户决定同步色板并记录到 series.md")
     c.add_argument("slug", help="子品牌项目")
-    c.add_argument("--palette", required=True, help="all 全部跟随 / none 不改色（仅确认已知悉）/ 逗号分隔的色名")
+    c.add_argument("--palette", required=True,
+                   help="all 同步本次列出的所有新增或变更颜色。只同步其中几种时，用逗号分隔色名。"
+                        "所选颜色的配色设置也会同步。none 只记录已核对的母品牌发布，不改颜色。")
     c.add_argument("--note", required=True, help="用户的决定（原话或要点）")
     c.set_defaults(fn=cmd_sync)
     c = ss.add_parser("skeleton", help="登记系列封面骨架：成员立项封面时可套用")
@@ -1003,5 +1011,6 @@ def register(sub) -> None:
     c = ss.add_parser("add", help="已有项目加入系列（新项目用 ./logo new --series）")
     c.add_argument("id", help="系列名")
     c.add_argument("slug", help="项目短名")
-    c.add_argument("--role", required=True, choices=list(ROLES), help="master 母品牌 / sub 子品牌")
+    c.add_argument("--role", required=True, choices=list(ROLES),
+                   help="master 母品牌（每个系列最多一个） / sub 子品牌（可有多个）")
     c.set_defaults(fn=cmd_add)

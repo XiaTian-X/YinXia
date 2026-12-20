@@ -21,6 +21,20 @@ class SystemNameTest(unittest.TestCase):
         self.assertIn(f">{logo.SYSTEM_DISPLAY_NAME}</h1>", readme)
         self.assertIn(f'alt="{logo.SYSTEM_DISPLAY_NAME} Logo"', readme)
 
+    def test_specific_command_help_explains_effects(self):
+        import contextlib
+        import io
+        root = logo.build_parser()
+        for command, words in (("latest", ("删除", "*-latest.svg")), ("outline", ("转曲", "路径")),
+                               ("preview", ("模糊", "180")), ("cover status", ("本地", "不会上传"))):
+            with self.subTest(command=command):
+                with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exit_info:
+                    root.parse_args([*command.split(), "--help"])
+                self.assertEqual(exit_info.exception.code, 0)
+                help_text = "".join(out.getvalue().split())
+                for word in words:
+                    self.assertIn(word, help_text)
+
 
 class SloganTest(unittest.TestCase):
     @staticmethod
@@ -309,6 +323,20 @@ class PlaceholderTest(unittest.TestCase):
             self.assertEqual(logo.unfilled_placeholders(path, hint), [hint])
         self.assertEqual(logo.unfilled_placeholders(path, "历史读音标注为 Yìn Xià。"), [])
 
+    def test_wording_changes_still_detect_unfinished_older_documents(self):
+        for path, old, current in (
+            ("x/brief.md", "- **英文**：（fonts.toml id，例如 `inter`；不用写“无”）",
+             "- **英文**：（填写 fonts.toml 中的字体 ID，例如 `inter`。不使用英文字体时填“无”）"),
+            ("_series/x/series.md", "- **背书写法**：（如“cat-dog 出品”）",
+             "- **表示方式**：（名称本身能看出品牌关系吗？还需要加什么文字或图形？）"),
+            ("x/covers/001-a/cover.md", "- **行动号召**：（如“立即订阅”，没有则写“无”）",
+             "- **行动号召**：（希望读者看完后做什么？填入封面上引导读者行动的短句，例如“立即订阅”。没有则填“无”）"),
+        ):
+            with self.subTest(path=path):
+                for line in (old, current):
+                    self.assertEqual(logo.unfilled_placeholders(path, line), [line])
+                    self.assertEqual(logo.unfilled_placeholders(path, line.split("：")[0] + "：无"), [])
+
     def test_fill_doc_clears_all_placeholders(self):
         for pat, tpl in logo.DOC_TEMPLATES:
             with self.subTest(tpl=tpl), tempfile.TemporaryDirectory() as td:
@@ -344,6 +372,22 @@ class BriefCompletenessTest(unittest.TestCase):
     def test_complete_brief_and_colon_spacing(self):
         self.assertEqual(self.issues(self.text), [])
         self.assertEqual(self.issues(self.text.replace("**：", "** :  ")), [])
+
+    def test_legacy_brief_hints_with_edited_spacing_are_not_answers(self):
+        for label, hint in (("中文", "（fonts.toml id，例如 `source-han-sans-sc-bold`；不用写“无”）"),
+                            ("英文", "（fonts.toml id，例如 `inter`；不用写“无”）"),
+                            ("核心关键词", "（3–5 个描述品牌性格的形容词，如“可靠、温暖、利落”，设计时转成视觉线索）")):
+            for colon in ("： ", " :  "):
+                with self.subTest(label=label, colon=colon):
+                    old = self.text.replace(f"**{label}**： 测试内容", f"**{label}**{colon}{hint}")
+                    self.assertNotEqual(old, self.text)
+                    self.assertTrue(any(label in error for error in self.issues(old)))
+                    self.assertEqual(self.issues(old.replace(hint, "已填写")), [])
+
+    def test_legacy_brief_holes_follow_field_order(self):
+        first = "- **核心关键词**：（3–5 个描述品牌性格的形容词，如“可靠、温暖、利落”，设计时转成视觉线索）"
+        second = "- **品牌故事/愿景**："
+        self.assertEqual(logo.unfilled_placeholders("demo/brief.md", first + "\n" + second), [first, second])
 
     def test_missing_sections_including_empty_legacy_brief(self):
         self.assertIn("缺少章节“需求确认”", self.issues("# 旧简报\n"))

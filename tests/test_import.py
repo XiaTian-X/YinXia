@@ -401,7 +401,7 @@ class SeriesImportTest(SeriesBase):
         f.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="#FF6600" d="M1 1h9v9z"/></svg>',
                      encoding="utf-8")
         r = ws.logo("import", str(f), "--project", "shop", "--init", "--new-direction", "x", "--analyze", ok=False)
-        self.assertIn("继承型系列的子品牌", r.stderr)
+        self.assertIn("shop 是统一型或背书型系列的子品牌，不能用 --init 重设色板", r.stderr)
 
 
 if __name__ == "__main__":

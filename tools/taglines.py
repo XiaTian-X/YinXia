@@ -673,7 +673,8 @@ def cmd_version(a) -> None:
             if p.add_font(fid):
                 print(f"已将字体 {fid} 写入 {p.slug} 的 [fonts] used")
         for line in skipped:
-            print(f"⚠ 没有字体能排这一行，已跳过：{line}（用 --font 补充字体后可重新起稿）")
+            print(f"⚠ 当前选用的字体无法排出这一行，已跳过“{line}”。请用 --font 指定合适的字体，"
+                  "并加 --draft 重新排版。--draft 不能与 --from 同用。")
         based = f"{rid} 登记的标语（{', '.join(used)} 转曲起稿）"
     vdir = create_version(tdir, svg, based)
     print(f"已创建标语图版本：{tdir.name}/{vdir.name} → {logo.rel(vdir)}（基于 {based}）")
@@ -854,17 +855,17 @@ def cmd_select(a) -> None:
     cur = p.cfg["state"].get("current_release")
     if a.release:
         if a.tagline or a.version:
-            raise logo.LogoError("--release 表示取消独立标语图、改用发布里的 tagline.svg，不再指定编号与版本")
+            raise logo.LogoError("--release 用于取消对独立标语图的选定。请去掉标语图编号和版本。")
         if not chosen:
-            raise logo.LogoError("现在没有选定的独立标语图，已经在用发布里的 tagline.svg（没有时不显示标语图）")
+            raise logo.LogoError("现在没有选定的独立标语图。发布里有 tagline.svg 就用它，没有就不显示标语图。")
         for folder, old in chosen.items():
             record(folder, "", f"取消选定 {old}，改用发布版式")
         dropped = "、".join(f"{folder.name}/{old}" for folder, old in chosen.items())
-        message = f"已取消独立标语图 {dropped}，改用发布里的 tagline.svg（没有时不显示标语图）"
+        message = f"已取消对独立标语图 {dropped} 的选定，原稿已保留。发布里有 tagline.svg 就用它，没有就不显示标语图。"
     else:
         if not (a.tagline and a.version):
             raise logo.LogoError("用法：./logo tagline select <项目> <编号> <版本> --decision <编号>；"
-                                 "改用发布版式时 ./logo tagline select <项目> --release --decision <编号>")
+                                 "取消选定时 ./logo tagline select <项目> --release --decision <编号>")
         tdir = tagline_dir(p, a.tagline)
         vdir = version_dir(tdir, a.version)
         svg = vdir / "tagline.svg"
@@ -955,7 +956,7 @@ def register(sub) -> None:
     c.set_defaults(fn=cmd_version)
     c = ss.add_parser("preview", help="预览：各配色（反白放深色底）与小尺寸")
     c.add_argument("slug")
-    c.add_argument("target", help="001 或 001/v002（默认选定版本或最新版本）")
+    c.add_argument("target", help="填 001 时优先预览已选定的版本，尚未选定时看最新版本。填 001/v002 可指定版本。")
     c.set_defaults(fn=cmd_preview)
     c = ss.add_parser("dark", help="按色名映射生成版本的深色版 tagline.dark.svg（封面深色稿用，提交后冻结）")
     c.add_argument("slug")
@@ -968,11 +969,12 @@ def register(sub) -> None:
     c.add_argument("tagline")
     c.add_argument("versions", nargs="*", help="版本，如 v001 v002（默认全部）")
     c.set_defaults(fn=cmd_compare)
-    c = ss.add_parser("select", help="选定版本，或用 --release 取消独立标语图、改用发布版式（须引用决策记录）")
+    c = ss.add_parser("select", help="选定版本，或用 --release 取消选定并保留原稿（须引用决策记录）")
     c.add_argument("slug")
     c.add_argument("tagline", nargs="?")
     c.add_argument("version", nargs="?", help="如 v002")
-    c.add_argument("--release", action="store_true", help="取消选定的独立标语图，改用发布里的 tagline.svg")
+    c.add_argument("--release", action="store_true",
+                   help="取消对独立标语图的选定，保留原稿。发布里有 tagline.svg 就用它，没有就不显示标语图。")
     c.add_argument("--decision", required=True, help="决策记录编号，如 003")
     c.set_defaults(fn=cmd_select)
     c = ss.add_parser("follow", help="发布的标语改了以后，记录标语图是否跟进（用户的决定）")

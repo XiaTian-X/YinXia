@@ -261,7 +261,7 @@ def check_selected(errors: list[str], staged: bool = False) -> None:
         if staged and value == "single":
             paths_ = logo.projects_paths("ls-files", "-z", "--cached")
             if sum(bool(re.fullmatch(r"[^/]+/project\.toml", p)) for p in paths_) > 1:
-                errors.append("single 仓库暂存区包含多个品牌项目")
+                errors.append("单品牌仓库（single）最多容纳一个独立品牌。暂存区包含多个品牌项目，请核对准备提交的内容。")
             if any(p.startswith("_series/") for p in paths_):
                 errors.append("single 仓库暂存区不能包含系列记录")
             for path_ in paths_:
@@ -306,7 +306,7 @@ def cmd_new(a) -> None:
     path = REPOSITORIES / a.id
     validate_location(path, paths(data))
     if path.exists():
-        raise logo.LogoError(f"目录已存在，拒绝覆盖；已有设计仓库请用 repo add 登记：{path}")
+        raise logo.LogoError(f"目录 {path} 已存在，未覆盖。如果这里已有设计仓库，请用 ./logo repo add 登记。")
     setup_data_repository(path)
     logo.write_new(path / "repository.toml", f'[repository]\nkind = "{a.kind}"\n')
     data["repositories"][a.id] = path.relative_to(logo.ROOT).as_posix()
@@ -375,27 +375,27 @@ def all_repositories(a) -> None:
         if name == "default" and not (path / ".git").exists():
             continue
         command = [sys.executable, str(logo.ROOT / "tools/logo.py"), "--repo", name, a.cmd]
-        command += ["--json"] if a.cmd == "status" else ["--scope", "projects"]
+        if a.cmd == "check":
+            command += ["--scope", "projects"]
+        elif a.json:
+            command.append("--json")
         r = subprocess.run(command, cwd=logo.ROOT, capture_output=True, text=True)
         item = {"repository": name, "path": str(path)}
         if r.returncode:
             failed = True
             item["error"] = (r.stdout + r.stderr).strip()
-        elif a.cmd == "status":
+        elif a.cmd == "status" and a.json:
             item.update(json.loads(r.stdout))
         results.append(item)
         if a.cmd == "check":
             print(f"[设计仓库 {name}]\n" + r.stdout + r.stderr, end="")
         elif not a.json:
-            print(f"[设计仓库 {name}] {path}")
+            if name == "default" or "error" in item:  # 其他仓库的正常输出已带仓库名和路径。
+                print(f"[设计仓库 {name}] {path}")
             if "error" in item:
                 print("✗ " + item["error"])
-            for project in item.get("projects", []):
-                print(f"  {project['slug']} · {project['stage']} · {project['current_release'] or '尚未发布'}")
-                for todo in project["todo"]:
-                    print(f"    [{todo['kind']}] {todo['text']}" + (f" → {todo['command']}" if todo['command'] else ""))
-            for todo in item.get("global", []):
-                print(f"  [{todo['kind']}] {todo['text']}")
+            else:  # 使用与单仓一致的提示，保留 --json 的原有格式。
+                print(r.stdout, end="")
     if a.cmd == "status" and a.json:
         print(json.dumps({"repositories": results}, ensure_ascii=False, indent=2))
     elif not results:

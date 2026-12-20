@@ -666,7 +666,7 @@ class ReadmeCoverTest(unittest.TestCase):
         readme = (self.ws.projects / "README.md").read_text(encoding="utf-8")
         self.assertIn('<img src="demo/latest/demo-card-latest.svg" alt="Demo 宣传图" width="100%">', readme)
         self.assertIn('srcset="demo/latest/demo-card-narrow-dark-latest.svg"', readme)
-        self.assertIn("上方为宣传图，不是标志组合", readme)
+        self.assertIn("上方是宣传图，请勿当作标志组合使用。", readme)
         self.assertNotIn('height="200"', readme)  # 展示卡取代头图
         self.assertNotIn("demo-tagline-latest.svg", readme)  # 也取代头图下的标语图
         # 手改 latest/ 中的卡片：与封面对不上，提交被拦截

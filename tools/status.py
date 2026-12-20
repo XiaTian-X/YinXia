@@ -22,7 +22,8 @@ def uncommitted(p: "logo.Project") -> list[str] | None:
     return [x[3:] for x in r.stdout.decode("utf-8").split("\0") if len(x) > 3]
 
 
-def project_todo(p: "logo.Project") -> list[dict]:
+def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
+    """面向用户的提示可展开说明，--json 仍返回原有的待办文字与命令。"""
     import covers  # 延迟导入：均依赖 logo
     import icons
     import importer
@@ -40,7 +41,9 @@ def project_todo(p: "logo.Project") -> list[dict]:
     brief = p.dir / "brief.md"
     holes = logo.document_issues(f"{p.slug}/brief.md", logo.read_utf8(brief)) if brief.exists() else ["缺少 brief.md"]
     if holes:
-        add("访谈", f"brief.md 还有 {len(holes)} 处缺失或未填写（如“{holes[0]}”），需求访谈未完成", "与用户完成 logo-workflow 第 0 步访谈")
+        text = (f"请和用户补齐需求说明 brief.md。还有 {len(holes)} 处没填完整，例如“{holes[0]}”。" if human else
+                f"brief.md 还有 {len(holes)} 处缺失或未填写（如“{holes[0]}”），需求访谈未完成")
+        add("访谈", text, "与用户完成 logo-workflow 第 0 步访谈")
     if (rh := series.rules_holes(p)):
         sid = series.membership(p)["id"]
         add("访谈", f"系列规则 {series.rules_path(sid)} 还有 {len(rh)} 处未填写", "与用户确定系列规则")
@@ -85,7 +88,8 @@ def project_todo(p: "logo.Project") -> list[dict]:
         letter, num = sel.split("-v")
         newer = [v for v in versions if v.startswith(f"{letter}-v") and v.split("-v")[1] > num]
         if newer:
-            add("设计", f"选定版本 {sel} 之后又有新版本：{'、'.join(newer)}",
+            text = f"目前选的是 {sel}。同一方案还有更新的稿件" if human else f"选定版本 {sel} 之后又有新版本"
+            add("设计", f"{text}：{'、'.join(newer)}",
                 f"./logo compare {p.slug} {sel} {' '.join(newer)} 给用户看后决定是否选定")
     if sel and sel != root:
         if inheriting_sub and not series.review_passed(m["id"], p.slug, sel):
@@ -94,11 +98,17 @@ def project_todo(p: "logo.Project") -> list[dict]:
     # -- 系列 --
     if (up := series.pending_update(p)):
         _, master, based, latest = up
-        add("系列", f"母品牌 {master.slug} 已发布 {latest}（本项目依据 {based}），{series.diff_text(*series.palette_diff(p, master))}",
+        text = (f"母品牌 {master.slug} 的当前发布是 {latest}。这个子品牌依据的是 {based}。" if human else
+                f"母品牌 {master.slug} 已发布 {latest}（本项目依据 {based}），")
+        add("系列", text + series.diff_text(*series.palette_diff(p, master)),
             f"逐项问用户后 ./logo series sync {p.slug} --palette … --note \"…\"")
     # -- 交付 --
     if cur and stage == "releasing" and sel == root:
-        add("交付", f"当前发布 {cur} 尚未标记交付", f"./logo export {p.slug} 交付后 ./logo state {p.slug} stage=delivered")
+        if human:
+            add("交付", f"{cur} 还没标为“已交付”。请先核实交付情况。",
+                f"需要生成文件时运行 ./logo export {p.slug}。确认已交付后，再运行 ./logo state {p.slug} stage=delivered")
+        else:
+            add("交付", f"当前发布 {cur} 尚未标记交付", f"./logo export {p.slug} 交付后 ./logo state {p.slug} stage=delivered")
     if cur:
         guide = p.dir / "releases" / cur / "guide.md"
         if guide.exists() and logo.unfilled_placeholders(f"{p.slug}/releases/{cur}/guide.md", logo.read_utf8(guide)):
@@ -120,7 +130,9 @@ def project_todo(p: "logo.Project") -> list[dict]:
         if motions.stale_delivery(p):
             add("交付", f"dist/{cur}/motion 不是用当前选定的动态标志生成的", f"./logo export {p.slug} motion 重新生成后再交付")
         if taglines.stale_delivery(p):
-            add("交付", f"dist/{cur}/svg 中的标语图不是当前生效的那份", f"./logo export {p.slug} svg 重新生成后再交付")
+            text = (f"dist/{cur}/svg 的导出记录与当前生效的标语图来源不一致。" if human else
+                    f"dist/{cur}/svg 中的标语图不是当前生效的那份")
+            add("交付", text, f"./logo export {p.slug} svg 重新生成后再交付")
         terms: list[str] = []
         importer.terms_warnings(p, terms)
         for w in terms:
@@ -186,10 +198,12 @@ def cmd_status(a) -> None:
         try:
             st = p.cfg.get("state", {})
             entry = {"slug": p.slug, "name": p.cfg.get("project", {}).get("name", ""), "stage": st.get("stage", ""),
-                     "current_release": st.get("current_release", ""), "todo": project_todo(p)}
+                     "current_release": st.get("current_release", ""), "todo": project_todo(p, human=not a.json)}
         except logo.LogoError as e:  # 一个项目的配置坏了，不影响查看其他项目的待办
+            check = f"./logo check {p.slug}"
             entry = {"slug": p.slug, "name": "", "stage": "?", "current_release": "",
-                     "todo": [{"kind": "访谈", "text": f"项目配置无法读取：{e}", "command": f"./logo check {p.slug}"}]}
+                     "todo": [{"kind": "访谈", "text": f"项目配置无法读取：{e}",
+                               "command": check if a.json else logo.scope_hint(check)}]}
         data["projects"].append(entry)
     if a.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
@@ -199,7 +213,11 @@ def cmd_status(a) -> None:
     if not data["projects"]:
         print(f"还没有项目：先与用户完成需求访谈（logo-workflow 第 0 步），再 {logo.cli_prefix()} new")
     for pr in data["projects"]:
-        print(f"{pr['slug']}（{pr['name']} · {pr['stage']}" + (f" · 当前发布 {pr['current_release']}" if pr["current_release"] else "") + "）")
+        if pr["stage"] == "?":
+            print(f"{pr['slug']}（发布状态未知）")
+        else:
+            release = f"当前发布 {pr['current_release']}" if pr["current_release"] else "尚未发布"
+            print(f"{pr['slug']}（{pr['name']} · {pr['stage']} · {release}）")
         for i, t in enumerate(pr["todo"], 1):
             print(f"  {i}. [{t['kind']}] {t['text']}" + (f"\n     → {t['command']}" if t["command"] else ""))
         if not pr["todo"]:
