@@ -639,7 +639,7 @@ def build_gif(text: str, out: Path, cfg: dict | None = None) -> tuple[float, boo
 
 
 def describe_timeline(end: float, loops: bool) -> str:
-    return f"一遍 {end:.2f}s，" + ("循环播放" if loops else "播放一次后停在最后一帧")
+    return f"一遍 {end:.2f}s，" + ("循环播放" if loops else "SVG 动画结束后停止，GIF 在结束画面停留后重播")
 
 
 # ---------------------------------------------------------------------------
@@ -1151,7 +1151,9 @@ def cmd_follow(a) -> None:
     logo.append_text(mdir / "motion.md", f"\n\n### {logo.today()} 标志 {old} → {cur}：{FOLLOW_RESULTS[a.result]}\n"
                                           f"- **用户意见**：{note}\n")
     if a.result == "follow":
-        print(f"已记录跟进标志 {cur}：按新标志 ./logo motion version {p.slug} {mdir.name[:3]} --layout primary 重新起稿或改旧版本，选定后跟进完成")
+        print(f"已记录按标志 {cur} 更新动画的决定。用下面的命令从主版起稿。\n"
+              f"{logo.cli_prefix()} motion version {p.slug} {mdir.name[:3]} --layout primary\n"
+              "已有动画稿时，也可以去掉 --layout primary，从最新稿另建一版，再按新标志调整。选定新版后才算完成。")
     else:
         print(f"已记录不跟进：{mdir.name} 继续使用 {st.get('selected') or '当前设计'}，依据改为 {cur}")
 
@@ -1179,7 +1181,7 @@ def register(sub) -> None:
     c.set_defaults(fn=cmd_version)
     c = ss.add_parser("preview", help="预览：静态画面与关键帧拼图，以及 GIF 动画")
     c.add_argument("slug")
-    c.add_argument("target", help="001 或 001/v002（默认选定版本或最新版本）")
+    c.add_argument("target", help="填 001 时优先预览已选定的版本，尚未选定时看最新版本。填 001/v002 可指定版本。")
     c.add_argument("--frames", type=int, help="关键帧数量（默认见 [motion] preview_frames）")
     c.set_defaults(fn=cmd_preview)
     c = ss.add_parser("compare", help="对比同一动态标志的多个版本（每个版本一行关键帧）")

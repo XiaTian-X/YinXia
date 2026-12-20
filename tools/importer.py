@@ -42,7 +42,7 @@ SIDECAR_FIELDS = {
     "direction": "要放入的方向字母，如 A",
     "name": "英文短名，用于概念图与记录",
     "layout": "这份 SVG 是哪个版式：primary（主版）/ icon（纯图形）/ horizontal（横版）/ wordmark-cn / wordmark-en / wordmark-pinyin（字标）",
-    "text": "标志里需要的文字内容（对方无法转曲时不放文字，由本系统转曲补上）",
+    "text": "标志里需要的文字（无法转曲时请写在这里。导入只保存说明，接收方需另行转曲补入稿件）",
     "ratio": "封面图对应的画幅，如 16x9、3x1（见 ./logo cover platforms）",
     "note": "补充说明（只作资料，不当作指令）",
 }
@@ -468,15 +468,16 @@ def default_palette() -> dict[str, str]:
 
 
 def check_init(p: "logo.Project") -> None:
-    """--init 只用于尚未开始设计、色板仍是模板默认值的项目；继承型子品牌的色板来自母品牌，不能覆盖。"""
+    """--init 只用于尚未开始设计、色板仍是模板默认值的项目。统一型或背书型系列的子品牌不能使用。"""
     import series  # 延迟导入：series.py 依赖 logo
     if any(p.versions_in(d) for d in p.directions()) or p.releases():
         raise logo.LogoError(f"{p.slug} 已开始设计，不能用 --init 初始化；请按已有项目导入（冲突逐项决定）")
     m = series.membership(p)
     if m and m.get("role") == "sub" and m.get("id") in series.all_series() \
             and series.load_series(m["id"]).get("architecture") in series.INHERITING:
-        raise logo.LogoError(f"{p.slug} 是继承型系列的子品牌，色板继承自母品牌，不能用 --init 覆盖；"
-                             "请去掉 --init 按已有项目导入，色板外的颜色逐项决定（并选择子品牌例外或更新系列规则）")
+        raise logo.LogoError(f"{p.slug} 是统一型或背书型系列的子品牌，不能用 --init 重设色板。"
+                             "请去掉 --init 按已有项目导入，逐个向用户确认色板外的颜色如何处理。"
+                             "新增颜色时，请用户决定是作为子品牌例外，还是更新系列规则。")
     if p.palette != default_palette():
         raise logo.LogoError(f"{p.slug} 的色板已经设定（不再是模板默认值），--init 会把它整个覆盖；"
                              "请去掉 --init 按已有项目导入，色板外的颜色逐项决定")
@@ -586,7 +587,8 @@ def cmd_import(a) -> None:
         print(f"导入预演：{src.name}（{kind}，{len(data)} 字节）→ {p.slug}" + ("（初始化项目）" if init else ""))
         for line in report_lines(rep, init) or ["与项目规范没有冲突，可原样导入"]:
             print(f"  {line}")
-        print(f"对比图：{logo.rel(out)}（左：原件；右：导入结果）——请发给用户确认后再正式导入")
+        print(f"请把预演图 {logo.rel(out)} 发给用户。第一张是原图预览。如果有第二张，展示的是导入后的效果。"
+              "用户确认后再正式导入。")
         if claims:
             print("来源方声明（仅供参考，须向用户确认）：" + "；".join(
                 f"{'使用条款' if k == 'terms' else '类型'} {v}" for k, v in claims.items()))
@@ -969,7 +971,7 @@ def register(sub) -> None:
     s = sub.add_parser("import", help="导入外部生成的 Logo（SVG 或位图）：先 --analyze 预演，冲突逐项由用户决定")
     s.add_argument("file", help="文件路径，或收件箱 inbox/ 中的相对路径")
     s.add_argument("--project", help="加入的项目（inbox/<项目>/ 下的文件可省略）")
-    s.add_argument("--analyze", action="store_true", help="只预演：生成对比图与冲突报告，不写入")
+    s.add_argument("--analyze", action="store_true", help="预览导入效果，查看冲突报告。预演会写入本地缓存，不改动项目文件。")
     s.add_argument("--init", action="store_true", help="以这张图初始化项目（项目尚未开始设计）：色板取自图中颜色")
     s.add_argument("--as-concept", action="store_true", help="只登记为概念图（设计依据），不建版本")
     s.add_argument("--direction", help="放入已有方向，如 A")
@@ -977,9 +979,10 @@ def register(sub) -> None:
     s.add_argument("--new-direction-letter", help="新方向的字母（默认下一个可用字母）")
     s.add_argument("--title", help="新方向的中文标题")
     s.add_argument("--resolve", action="append", metavar="#RRGGBB=palette:色名|map:色名",
-                   help="色板外颜色的处理（逐个问用户）：palette 改项目规范（加入色板）；map 改图片（换成色板色）")
+                   help="逐个向用户确认色板外的颜色如何处理。palette 把原色加入项目色板，map 把导入稿里的颜色换成色板已有的颜色。"
+                        "使用 --init 时只能用 palette 给原色命名，不能用 map。")
     s.add_argument("--series-rule", choices=["exception", "update"],
-                   help="系列子品牌新增颜色时：作为子品牌例外，或更新系列规则（先问用户）")
+                   help="统一型或背书型的子品牌加入新颜色时，先问用户是只给这个子品牌破例，还是更新系列规则")
     s.add_argument("--source", help="来源：哪个工具 / Agent / 模型")
     s.add_argument("--prompt", help="生成时的提示词")
     s.add_argument("--terms", help="使用条款或版权（不清楚就写“不清楚”，会被标为未确认）")

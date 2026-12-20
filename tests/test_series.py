@@ -162,7 +162,7 @@ class SeriesTest(SeriesBase):
             ws.logo("series", "new", f"s-{arch}", "--architecture", arch)
             text = (ws.projects / "_series" / f"s-{arch}" / "series.md").read_text(encoding="utf-8")
             self.assertIn(word, text)
-        self.assertIn("共享的视觉基因", (ws.projects / "_series" / "s-endorsed" / "series.md").read_text(encoding="utf-8"))
+        self.assertIn("共同的设计特点", (ws.projects / "_series" / "s-endorsed" / "series.md").read_text(encoding="utf-8"))
         self.assertIn("系列已存在", ws.logo("series", "new", "s-unified", "--architecture", "unified", ok=False).stderr)
         ws.logo("index")
         r = ws.commit("projects", "series")
@@ -295,6 +295,9 @@ class SeriesTest(SeriesBase):
         self.assertIn("## 独立项目", board)
         self.assertIn("## 系列：Pets（pets，背书型）", board)
         section = board.split("## 系列：Pets")[1]
+        self.assertIn("按系列约定用名称、文字或图形表明与母品牌的关系", section)
+        self.assertIn("方案数 | 已选方案 | 已选设计稿 | 当前发布", section)
+        self.assertEqual(board.count("阶段为 `releasing`"), 1)
         self.assertLess(section.index("[brand]"), section.index("[a-food]"))  # 母品牌在前
         self.assertIn("| [brand](brand/brief.md) | 母品牌 |", section)
         self.assertNotIn("[solo]", section)
@@ -322,10 +325,10 @@ class SeriesReviewTest(SeriesBase):
         self.family()
         out = self.ws.logo("series", "compare", "pets").stdout
         self.assertIn("brand（母品牌，r1）、food（子品牌，A-v001）", out)  # 母品牌在前；未发布的子品牌取最新版本
-        self.assertIn("1. 共享的视觉基因 · 构图与网格：测试内容", out)  # 评审清单来自 series.md
+        self.assertIn("1. 共同的设计特点 · 构图与网格：测试内容", out)  # 评审清单来自 series.md
         self.assertNotIn("系列名", out)
         self.assertNotIn("改版跟进", out)  # 流程约定不是设计评审项
-        self.assertIn("背书组合 · 位置与比例", out)
+        self.assertIn("如何表明与母品牌的关系 · 位置与比例", out)
         self.assertIn("--with brand=r1 --with food=A-v001", out)
         png = self.ws.root / ".cache" / "_series" / "pets" / "compare.png"
         import subprocess
@@ -377,7 +380,7 @@ class SeriesReviewTest(SeriesBase):
         self.family()
         ws.logo("index")
         board = (ws.projects / "PROJECTS.md").read_text(encoding="utf-8")
-        self.assertIn("| 项目 | 角色 | 母品牌发布 |", board)
+        self.assertIn("| 项目 | 角色 | 所依据的母品牌发布 |", board)
         self.assertIn("| [food](food/brief.md) | 子品牌 | r1 |", board)
         self.assertIn("| [brand](brand/brief.md) | 母品牌 | — |", board)
         self.assertNotIn("独立项目", board)  # 全部项目都在系列中：不显示空的独立项目表

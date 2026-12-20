@@ -34,7 +34,9 @@ FILE_RE = re.compile(r"^\[文件 ([a-z0-9][a-z0-9-]*\.svg)\][ \t]*$", re.M)
 SVG_RULES = [
     "根元素 <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"…\">：必须有 viewBox，不要写 width / height",
     "颜色只用项目说明书色板中的 6 位十六进制值（写法如 #1A2B3C），不要用 rgb()、颜色名等其他写法，不要用色板外的颜色",
-    "不要用 <text> / <tspan>：能把文字转成路径就转；做不到就不放文字，把文字内容写在说明的 text 字段，由本系统转曲补上",
+    "不要用 <text> / <tspan>。请把文字转成路径。做不到时，图中不放文字，把文字内容写在说明的 text 字段里。"
+    "导入时只保存这段说明。接收方需另用 `./logo outline` 指定项目（`--project`）、字体（`--font`）、"
+    "文字（`--text`）和颜色（`--fill`），把文字转成路径后补进设计稿。",
     "不要内嵌位图（<image>、data: 图片），不要 <script>、<foreignObject>、onload 等事件属性，不要任何外部链接或 @import",
     "不要 <!DOCTYPE> / <!ENTITY> 声明；不要编辑器元数据；尽量用简单的 <path> / <rect> / <circle>",
     "每个版式一份 SVG：primary（主版，必需），可选 icon（纯图形，用于小尺寸与方形场景）、horizontal（横版）、"
@@ -160,7 +162,7 @@ def cmd_brief(a) -> None:
     print(text)
     print(f"（已保存到 {logo.rel(out)}；说明书含项目需求与色板，发给外部工具前请确认用户同意）")
     if a.type == "logo":
-        print(f"复用口令：{REMINDER}")
+        print(f"可把下面这句话发给对方，提醒对方按交接格式回复。\n{REMINDER}")
 
 
 SKILL_TEXT = """---
@@ -350,7 +352,8 @@ def cmd_feedback(a) -> None:
     seen = {c for f in res["files"] for c in f["conflicts"]}
     stray = [c for c in fixes if c not in seen]
     if stray:
-        raise logo.LogoError(f"这些颜色不在任何文件的色板外颜色中：{', '.join(stray)}（须指定 --project 并以检查结果为准）")
+        raise logo.LogoError(f"本次检查列出的色板外颜色不包括 {', '.join(stray)}。"
+                             "请用 --project 指定项目，按检查结果填写 --color。")
     lines = ["请按以下要求修改后，再按原来的交接格式重新输出（只改列出的问题，其余保持不变）："]
     for prob in res["problems"]:
         lines.append(f"- {prob}")

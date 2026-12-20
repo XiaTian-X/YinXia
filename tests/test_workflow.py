@@ -528,12 +528,12 @@ class SloganTest(unittest.TestCase):
         md.write_bytes(valid)
         r = ws.commit("projects", "wrong staged source and missing guide", add=False)
         reasons = "\n".join(ws.blocked(r))
-        self.assertIn("追溯链断裂", reasons)
+        self.assertIn("无法追溯到这次发布所依据的设计稿", reasons)
         self.assertIn("guide.md", reasons)
         ws.new_version()  # 未暂存的 A-v002 也不能当作已提交的来源
         md.write_bytes(valid.replace(b"A-v001", b"A-v002"))
         ws.git("projects", "add", "demo/releases")
-        self.assertIn("追溯链断裂", "\n".join(ws.blocked(ws.commit("projects", "missing base", add=False))))
+        self.assertIn("无法追溯到这次发布所依据的设计稿", "\n".join(ws.blocked(ws.commit("projects", "missing base", add=False))))
         md.write_bytes(valid)
         ws.git("projects", "add", str(md))
         md.write_bytes(b"broken in worktree only")
@@ -850,7 +850,7 @@ class TaglineTest(unittest.TestCase):
         self.assertIn("当前生效（r1）：发布版式 r1/tagline.svg", ws.logo("tagline", "list", "demo").stdout)
         tdir = self.new_tagline("oneline")
         out = ws.logo("tagline", "version", "demo", "001").stdout  # 首版按登记的标语转曲起稿
-        self.assertIn("已跳过：中文：日日精进", out)  # Inter 没有汉字：这一行跳过并提示
+        self.assertIn("已跳过“中文：日日精进”。请用 --font 指定合适的字体，并加 --draft 重新排版。", out)  # Inter 没有汉字
         v1 = tdir / "v001" / "tagline.svg"
         self.assertIn('text="Better every day"', v1.read_text(encoding="utf-8"))
         fill_doc(tdir / "v001" / "notes.md")
@@ -905,7 +905,7 @@ class TaglineTest(unittest.TestCase):
         self.assertEqual(tomllib.loads((tdir / "tagline.toml").read_text(encoding="utf-8"))["state"]["selected"], "")
         # 改回发布版式
         out = ws.logo("tagline", "select", "demo", "--release", "--decision", "002").stdout
-        self.assertIn("已取消独立标语图 002-stacked/v001", out)
+        self.assertIn("已取消对独立标语图 002-stacked/v001 的选定", out)
         self.assertIn("当前生效（r1）：发布版式 r1/tagline.svg", out)
         ws.logo("latest", "demo")
         self.assertEqual(latest.read_bytes(), release_layout)
@@ -1090,12 +1090,16 @@ class ReadmeTest(unittest.TestCase):
         prepare_release(ws)  # 发布后 README 引用发布版式，并列出所用字体（无转曲文字时不列）
         text = self.readme.read_text(encoding="utf-8")
         self.assertIn('src="demo/releases/r1/layouts/primary.svg"', text)
-        self.assertIn('<a href="demo/releases/r1/release.md">r1</a>', text)
+        self.assertIn('<a href="demo/releases/r1/release.md">r1 发布说明</a>', text)
         self.assertNotIn("<table>\n<tr><td align", text)  # 只有一个品牌时不放品牌导航
         self.assertNotIn("## 标志所用字体", text)
         ws.logo("latest", "demo")
         ws.logo("index")
-        self.assertIn('src="demo/latest/demo-primary-latest.svg"', self.readme.read_text(encoding="utf-8"))
+        text = self.readme.read_text(encoding="utf-8")
+        self.assertIn('src="demo/latest/demo-primary-latest.svg"', text)
+        self.assertIn('<b>查看文件</b>', text)
+        self.assertIn('href="demo/latest/demo-primary-reversed-latest.svg">反白（深色底上用浅色图形）</a>', text)
+        self.assertIn('href="demo/latest/">查看当前文件（<code>latest/</code>）</a>', text)
         self.assertEqual(ws.commit("projects", "[demo] latest").returncode, 0)
         ws.new_project("alpha")  # 未发布的品牌排在已发布的之后，即使短名靠前
         text = self.readme.read_text(encoding="utf-8")
@@ -1124,8 +1128,9 @@ class ReadmeTest(unittest.TestCase):
         self.assertIn(r"# 仓库 \[A&amp;B\] &lt;图&gt;", text.splitlines())
         self.assertIn("**简介**", text)
         self.assertIn("[声明](terms.md)", text)
-        self.assertIn('<tr><td nowrap><b>品牌</b></td><td>母品牌 · <a href="_series/grove/series.md">青林（grove）</a> 系列（独立型）</td></tr>', text)
+        self.assertIn('<tr><td nowrap><b>品牌关系</b></td><td><a href="_series/grove/series.md">青林（grove）</a> 系列的母品牌</td></tr>', text)
         self.assertIn('<tr><td nowrap><b>系列</b></td><td><a href="_series/grove/series.md">青林（grove）</a> · 独立型</td></tr>\n'
+                      '<tr><td nowrap><b>设计约定</b></td><td>各品牌独立取名、设计标志，只放在一起管理，外观不要求统一。</td></tr>\n'
                       '<tr><td nowrap><b>母品牌</b></td><td><a href="#brand-demo">青禾</a></td></tr>', text)
         self.assertNotIn("_series/empty", text)
         self.assertIn(r"## 系列：空 &#124; 林 \#\# 标题（empty，独立型）", ws.read("projects/PROJECTS.md"))

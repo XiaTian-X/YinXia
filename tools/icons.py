@@ -708,7 +708,7 @@ def register(sub) -> None:
     c.set_defaults(fn=cmd_version)
     c = ss.add_parser("preview", help="按实际显示方式预览：iOS 圆角、Android 圆形与分层、小尺寸、深色底、单色")
     c.add_argument("slug")
-    c.add_argument("target", help="001 或 001/v002（默认选定版本或最新版本）")
+    c.add_argument("target", help="填 001 时优先预览已选定的版本，尚未选定时看最新版本。填 001/v002 可指定版本。")
     c.set_defaults(fn=cmd_preview)
     c = ss.add_parser("compare", help="对比同一图标的多个版本")
     c.add_argument("slug")
@@ -725,7 +725,8 @@ def register(sub) -> None:
     c = ss.add_parser("follow", help="标志出新发布后，记录图标是否跟进（用户的决定）")
     c.add_argument("slug")
     c.add_argument("icon")
-    c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS), help="follow 跟进 / keep 不跟进")
+    c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS),
+                   help="follow 只记录按新标志调整图标的决定，另建并选定新版本后才算完成。keep 表示沿用现有设计。")
     c.add_argument("--note", required=True, help="用户的决定（原话或要点）")
     c.set_defaults(fn=cmd_follow)
     c = ss.add_parser("adopt", help="把旧发布中的 app-icon.svg / avatar.svg 转为应用图标的 v001")

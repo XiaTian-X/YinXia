@@ -68,7 +68,7 @@ class IconWorkflowTest(unittest.TestCase):
 
         out = ws.logo("export", "demo").stdout
         self.assertIn("app（App 图标）← 图标 001-app v001", out)
-        self.assertIn("⚠ avatar 尚未设计专门的应用图标", out)  # 没有选定的用途：自动排版并提醒
+        self.assertIn("⚠ avatar 本次按标志自动排版", out)  # 没有选定的用途：自动排版并提醒
         dist = self.p / "dist" / "r1"
         self.assertEqual(pixel(dist / "ios/AppIcon-1024.png", "w/2", "h/2")[:6], "666666")
         self.assertEqual(pixel(dist / "ios/AppIcon-1024.png", "4", "4")[:6], "111111")
