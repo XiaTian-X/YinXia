@@ -13,7 +13,7 @@
 - 交付范围：印夏系统 Git 仓库所交付的源码、工具、配置、模板、测试、工作流及文档；字体许可原文和 README 引用的品牌标识按其独立依据处理。
 - 接收者：通过 GitHub 获取印夏系统源码的公众
 
-采用日期：2026-12-20
+采用日期：2026-12-24
 
 - 版本策略：明示跟随后续版本
 - 基准版：`yunxia-license` / `2026.12.12`，正文 SHA-256 `c58c3cd1ae0ab10ee31dc8df7ca03c772d738b65a4d17c69ef84f5e4357be6c7`，[首次正式交付](https://github.com/XiaTian-X/YunXia-Agreements/releases/tag/yunxia-license/v2026.12.12)为北京时间 2026.12.12。
@@ -31,9 +31,11 @@
 |---|---|---|
 | .agents/skills/cover-workflow/SKILL.md | b9366816241c887032dcdeb938f5021f416d1bfcf72eeceea835062690fcdddd | 所选协议范围 |
 | .agents/skills/import-workflow/SKILL.md | 13119d231ef72f431a9155b776f6398cb102605d995ef4a3a4f9c476d50c2339 | 所选协议范围 |
-| .agents/skills/logo-workflow/SKILL.md | d7289e95e76f406f18e2ff52712952b9cf8f2ccc92be50ba484d0f14d2d25faf | 所选协议范围 |
+| .agents/skills/logo-workflow/SKILL.md | 14ef165ba6d5b9f638cdd33b9a43964b99a12c5ea973e289e22fd9a6018e4812 | 所选协议范围 |
 | .agents/skills/logo-workflow/references/chinese-typography.md | 45f83a0137283e51fb624651601cc4e5ea0faea70a484d9ab7e69b2b22de2dc2 | 所选协议范围 |
 | .agents/skills/logo-workflow/references/design-method.md | 3544d894833b44f75141433bb701b190bc863a490c8d769e20efc4878a64e43f | 所选协议范围 |
+| .agents/skills/logo-workflow/references/font-candidates.md | 85070a720635afcc5da3564b494665db51ced4885d862a168bbca2b4becfd7a1 | 所选协议范围 |
+| .agents/skills/logo-workflow/references/font-candidates.toml | 4866b0de4d74bfba9b6648f74cda7696a6bd48615446bc7f8f81d46bb67b02f9 | 所选协议范围 |
 | .claude/settings.json | 6325509a6bc50fa4bb0fb45f63fc007735e9720be8f37f47f1ea035b7ea1f0c9 | 所选协议范围 |
 | .githooks/pre-commit | 42f90014e7f51d382f341e0ed5d966f1bcb61f71d6a009bf322442e985aee1b1 | 所选协议范围 |
 | .githooks/projects/pre-commit | 509adbaf718410d3cff38b995a1ff80d7632fbf39645f2718170bfac055ab05c | 所选协议范围 |
