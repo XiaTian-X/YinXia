@@ -230,7 +230,8 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
 
 1. `./logo fonts` 查看已登记字体及是否已下载；未下载时 `./logo fonts fetch <id>`（从官方地址下载并校验 sha256）。
    **字体文件不进 Git**，只提交 fonts.toml 登记与授权原文。
-2. 新字体入库：优先 OFL/Apache 等开源字体，授权原文存入 `assets/fonts/<目录>/`，
+2. 新字体入库：需要新字体时，先看 [references/font-candidates.md](references/font-candidates.md) 里核对过的备选，登记用的数据在同目录的 `font-candidates.toml`，
+   两份都不是登记表，里面的字体登记后才能使用。没有合适的再另找。优先 OFL/Apache 等开源字体，授权原文存入 `assets/fonts/<目录>/`，
    在 fonts.toml 登记全部字段（含 sha256、download_url、压缩包内路径 archive_member、retrieved_on），
    之后用 `./logo fonts fetch <id>` 下载并校验。新字体下载前须征得用户同意。
    非开源的免费商用字体（tier = "free-commercial"）还须 `./logo fonts review <id>` 创建并填完授权复核，

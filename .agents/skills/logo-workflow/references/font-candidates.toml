@@ -1,0 +1,2921 @@
+# 开源字体备选清单：登记时用的数据。挑选和登记步骤见同目录的 font-candidates.md。
+# 这里的字体都还没有登记，不能直接用于转曲。系统不读取本文件。
+#
+# [[candidate]]  已看过字样的候选。“登记字段”一段与 assets/fonts/fonts.toml 的字段同名，登记时可直接抄；
+#                还要补 retrieved_on（登记当天），sha256 为空的要在下载后算出来填上。
+#                id、family、weight、file 是建议写法，登记时以字体文件内的名称为准。
+# [[more]]       还没看字样的开源字体。    [[unclear]]  许可待确认，确认前不要用。
+# [[excluded]]   查过但没有收的，附原因。  [latin_missing_tones]  拼音声调不全的西文。
+#
+# missing 是 check_text 这 134 个字里缺的字，空表示不缺。checked_from 是核对缺字用的来源。
+# pinyin 是带声调的拼音字母；没有或不全时，拼音改用已登记的霞鹜拼音。
+# ai 是上游写明用 AI 生成或补字的情况；没有这一项，只表示上游的说明文件里没有提到。
+
+checked_on = "2026-12-24"
+check_text = "一万不丝中之习事于亮从以们众传依保做允光具养凝凭创到刹刻力动千协印可同启命四回圆在场境夏奏好季守实寸就尽展履常幕序底影得循心戏成我所扬找技护据接故文方更未来梦次步每求法活涵源演火灵熄独生由登的相矩立章笔第筑索约织绎绘聚自航色节芒薪行规让诺象起践身轻造那醒锋长间青静驾鲜"
+
+
+# ======== 宋体、仿宋与刻本 ========
+
+[[candidate]]
+name           = "寒蝉活宋体"
+status         = "推荐"
+category       = "宋体、仿宋与刻本"
+note           = "铅字毛边，适合刻印、活字主题的大字，小字会糊。包内还有 Bold、ExBold 和窄体；同一仓库另有活楷体、活仿宋、活黑体"
+missing        = ""
+pinyin         = "缺 āǎēěīǐōǒūǔǖǘǚǜ"
+checked_from   = "同名单文件"
+# 登记字段
+id             = "chill-huosong-regular"
+family         = "Chill HuoSong F"
+weight         = "Regular"
+file           = "chill-huosong/ChillHuoSong_F_Regular.otf"
+version        = "1.000"
+license        = "OFL-1.1"
+license_file   = "chill-huosong/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Warren2060/ChillMovableType"
+download_url   = "https://github.com/Warren2060/ChillMovableType/releases/download/HuoSongv1.000/ChillHuoSong_F.zip"
+archive_member = "ChillHuoSong_F_Regular.otf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillMovableType/d0a36cfb5912e891c0492d3ff5c04584e05b9409/LICENSE"
+released_on    = "2024-05-20"
+size_mb        = 60.2
+
+[[candidate]]
+name           = "朱雀仿宋"
+status         = "推荐"
+category       = "宋体、仿宋与刻本"
+note           = "清瘦古雅，像民国活字"
+caution        = "上游仍是技术预览版，设计过程用到 AI 工具"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "网页版"
+# 登记字段
+id             = "zhuque-fangsong-regular"
+family         = "Zhuque Fangsong"
+weight         = "Regular"
+file           = "zhuque-fangsong/ZhuqueFangsong-Regular.ttf"
+version        = "0.212"
+license        = "OFL-1.1"
+license_file   = "zhuque-fangsong/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/TrionesType/zhuque"
+download_url   = "https://github.com/TrionesType/zhuque/releases/download/v0.212/ZhuqueFangsong-v0.212.zip"
+archive_member = "ZhuqueFangsong-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/TrionesType/zhuque/005a8d0d620cb1fe2a576620a69daea3cc7477b4/LICENSE.txt"
+archive_sha256 = "bb8b661a7643d2296a72d9d10530a00949419c4e527fb61783f73c2ba1a8c062"
+released_on    = "2025-07-07"
+size_mb        = 5.5
+
+[[candidate]]
+name           = "思源宋体 Bold"
+status         = "备选"
+category       = "宋体、仿宋与刻本"
+note           = "端正大气，共七个字重"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "source-han-serif-sc-bold"
+family         = "Source Han Serif SC"
+weight         = "Bold"
+file           = "source-han-serif-sc/SourceHanSerifSC-Bold.otf"
+version        = "2.003"
+license        = "OFL-1.1"
+license_file   = "source-han-serif-sc/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/adobe-fonts/source-han-serif"
+download_url   = "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/7889f11bf31170b5d092a083b357c8c8130f89e0/OTF/SimplifiedChinese/SourceHanSerifSC-Bold.otf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/7889f11bf31170b5d092a083b357c8c8130f89e0/LICENSE.txt"
+size_mb        = 24.3
+
+[[candidate]]
+name           = "寒蝉锦书宋 Bold"
+status         = "备选"
+category       = "宋体、仿宋与刻本"
+note           = "圆角，比思源宋体柔和"
+caution        = "压缩包内的中文路径没有标明编码，archive_member 里的乱码是工具读到的原样，照抄即可；zip 包有 235 MB"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "同名单文件"
+# 登记字段
+id             = "chill-jinshu-song-bold"
+family         = "Chill Jinshu Song"
+weight         = "Bold"
+file           = "chill-jinshu-song/ChillJinshuSongBold.otf"
+version        = "2.0"
+license        = "OFL-1.1"
+license_file   = "chill-jinshu-song/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Warren2060/ChillJinshuSong"
+download_url   = "https://github.com/Warren2060/ChillJinshuSong/releases/download/GBv2.0/ChillJinshuSong_v2.0.zip"
+archive_member = "σ»ÆΦ¥ëΘöªΣ╣ªσ«ïv2.0/σ»ÆΦ¥ëΘöªΣ╣ªσ«ïGB/otf/ChillJinshuSongBold.otf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillJinshuSong/58b387e4a2c49c38c9113bbccdc64d2486e45829/LICENSE"
+released_on    = "2023-10-16"
+size_mb        = 235.4
+
+[[candidate]]
+name           = "香萃刻宋"
+status         = "备选"
+category       = "宋体、仿宋与刻本"
+note           = "字形扁，刀刻感强"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "xiangcui-kesong-regular"
+family         = "Xiangcui Kesong"
+weight         = "Regular"
+file           = "xiangcui-kesong/XiangcuiKesong-Regular.ttf"
+version        = "1.501"
+license        = "OFL-1.1"
+license_file   = "xiangcui-kesong/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Miiiller/Xiangcui-Kesong"
+download_url   = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Kesong/c49b2946c48a7b27b087800d2190cd7fc43363b8/%E9%A6%99%E8%90%83%E5%88%BB%E5%AE%8B%EF%BC%88%E7%9B%AE%E5%89%8D%E6%9C%80%E6%96%B0%E7%89%88%EF%BC%89.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Kesong/c49b2946c48a7b27b087800d2190cd7fc43363b8/SIL_Open_Font_License_1.1.txt"
+size_mb        = 19.2
+
+[[candidate]]
+name           = "齐伋体"
+status         = "备选"
+category       = "宋体、仿宋与刻本"
+note           = "取自明代刻本，简体会显示成繁体"
+missing        = "允熄绘醒们做涵找亮"
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "qiji-regular"
+family         = "qiji"
+weight         = "Regular"
+file           = "qiji/qiji.ttf"
+version        = "0.0.4"
+license        = "OFL-1.1"
+license_file   = "qiji/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/LingDong-/qiji-font"
+download_url   = "https://github.com/LingDong-/qiji-font/releases/download/0.0.4/qiji.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/LingDong-/qiji-font/f7971a4345b1101796763092425ba10b8f5ad95e/LICENSE"
+released_on    = "2021-08-22"
+size_mb        = 10.5
+
+[[candidate]]
+name           = "仙人掌明体"
+status         = "备选"
+category       = "宋体、仿宋与刻本"
+note           = "传统印刷宋体，香港字形"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "cactus-classical-serif-regular"
+family         = "Cactus Classical Serif"
+weight         = "Regular"
+file           = "cactus-classical-serif/CactusClassicalSerif-Regular.ttf"
+version        = "1.005"
+license        = "OFL-1.1"
+license_file   = "cactus-classical-serif/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/MoonlitOwen/CactusSerif"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/cactusclassicalserif/CactusClassicalSerif-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/cactusclassicalserif/OFL.txt"
+size_mb        = 27.2
+
+
+# ======== 楷体与书法 ========
+
+[[candidate]]
+name           = "霞鹜臻楷"
+status         = "备选"
+category       = "楷体与书法"
+note           = "文楷的加粗衍生"
+ai             = "v0.700 起汉字全部由 AI 生成"
+caution        = "上游说明轮廓质量有所下降，放大能看出起伏，不建议做标志；固定用 v0.825，之后的版本只发布 SlabGB"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "lxgw-zhenkai-gb-regular"
+family         = "LXGW ZhenKai GB"
+weight         = "Regular"
+file           = "lxgw-zhenkai-gb/LXGWZhenKaiGB-Regular.ttf"
+version        = "0.825"
+license        = "OFL-1.1"
+license_file   = "lxgw-zhenkai-gb/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/lxgw/LxgwZhenKai"
+download_url   = "https://github.com/lxgw/LxgwZhenKai/releases/download/v0.825/LXGWZhenKaiGB-Regular.ttf"
+sha256         = "40876902a7ce25268ab710ad8fe6e2b63bc002aa4b68d22fd45fc1243726ced5"
+# 参考
+license_url    = "https://raw.githubusercontent.com/lxgw/LxgwZhenKai/d9d20be8ed2d34d8e4342856ee13ccad2f4577f6/OFL.txt"
+released_on    = "2026-03-17"
+size_mb        = 16.7
+
+[[candidate]]
+name           = "马善政楷书"
+status         = "推荐"
+category       = "楷体与书法"
+note           = "毛笔楷书，厚重"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "ma-shan-zheng-regular"
+family         = "Ma Shan Zheng"
+weight         = "Regular"
+file           = "ma-shan-zheng/MaShanZheng-Regular.ttf"
+version        = "2.003"
+license        = "OFL-1.1"
+license_file   = "ma-shan-zheng/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/googlefonts/mashanzheng"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/mashanzheng/MaShanZheng-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/mashanzheng/OFL.txt"
+size_mb        = 5.6
+
+[[candidate]]
+name           = "悠哉字体"
+status         = "备选"
+category       = "楷体与书法"
+note           = "轻松手写，和文楷很像"
+ai             = "v0.860 起用 AI 补生僻字"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "yozai-medium"
+family         = "Yozai"
+weight         = "Medium"
+file           = "yozai/Yozai-Medium.ttf"
+version        = "0.868"
+license        = "OFL-1.1"
+license_file   = "yozai/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/lxgw/yozai-font"
+download_url   = "https://github.com/lxgw/yozai-font/releases/download/v0.868/Yozai-Medium.ttf"
+sha256         = "05f50f252b45197d0d6148a4abc3e37c7cd4cfdf03c955b57c25d53d924f835f"
+# 参考
+license_url    = "https://raw.githubusercontent.com/lxgw/yozai-font/0a85c89a345dfe37f9301dc2d0e651a5fe9efd7b/OFL.txt"
+released_on    = "2025-09-12"
+size_mb        = 14.5
+
+[[candidate]]
+name           = "猫啃硬笔楷书"
+status         = "备选"
+category       = "楷体与书法"
+note           = "笔画细，像钢笔字。发布页只到 0.10，0.20 在仓库里"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "maoken-yingbi-kaishu-regular"
+family         = "MaokenYingBiKaiShuJ"
+weight         = "Regular"
+file           = "maoken-yingbi-kaishu/MaokenYingBiKaiShuJ.ttf"
+version        = "0.20"
+license        = "OFL-1.1"
+license_file   = "maoken-yingbi-kaishu/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/maoken-fonts/MaokenYingBiKaiShuJ"
+download_url   = "https://raw.githubusercontent.com/maoken-fonts/MaokenYingBiKaiShuJ/862082834f1f8686db122f20bebc69d2bd787467/MaokenYingBiKaiShuJ_0.20.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/MaokenYingBiKaiShuJ/862082834f1f8686db122f20bebc69d2bd787467/OFL.txt"
+size_mb        = 6.1
+
+[[candidate]]
+name           = "志莽行书"
+status         = "备选"
+category       = "楷体与书法"
+note           = "行书，洒脱"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "zhi-mang-xing-regular"
+family         = "Zhi Mang Xing"
+weight         = "Regular"
+file           = "zhi-mang-xing/ZhiMangXing-Regular.ttf"
+version        = "2.001"
+license        = "OFL-1.1"
+license_file   = "zhi-mang-xing/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/m4rc1e/zhimangxing"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zhimangxing/ZhiMangXing-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zhimangxing/OFL.txt"
+size_mb        = 3.9
+
+[[candidate]]
+name           = "龙藏体"
+status         = "备选"
+category       = "楷体与书法"
+note           = "硬笔行楷"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "long-cang-regular"
+family         = "Long Cang"
+weight         = "Regular"
+file           = "long-cang/LongCang-Regular.ttf"
+version        = "2.001"
+license        = "OFL-1.1"
+license_file   = "long-cang/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/googlefonts/longcang"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/longcang/LongCang-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/longcang/OFL.txt"
+size_mb        = 4.9
+
+[[candidate]]
+name           = "玄冬楷书"
+status         = "备选"
+category       = "楷体与书法"
+note           = "由马善政楷书扩充，字形几乎一样"
+caution        = "仓库没有许可文件，只在说明文件里写明 OFL，登记时要补许可原文"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "xuandong-kaishu-regular"
+family         = "Xuandong Kaishu"
+weight         = "Regular"
+file           = "xuandong-kaishu/XuandongKaishu.ttf"
+version        = "0.12"
+license        = "OFL-1.1"
+license_file   = "xuandong-kaishu/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Skr-ZERO/Xuandong-Kaishu"
+download_url   = "https://github.com/Skr-ZERO/Xuandong-Kaishu/releases/download/v0.12/XuandongKaishu.ttf"
+sha256         = "f3b3881ffdc3e145ea524684207a0acf7c6f872b239da8bddc32cddd5a050164"
+# 参考
+license_url    = "https://raw.githubusercontent.com/Skr-ZERO/Xuandong-Kaishu/d662655da08e1356cc4363ae46775c1f062912cf/README.md"
+license_note   = "只在说明文件里写明，没有许可文件"
+released_on    = "2026-08-20"
+size_mb        = 7.3
+
+[[candidate]]
+name           = "原侠正楷"
+status         = "备选"
+category       = "楷体与书法"
+note           = "端正楷体，传统字形。发布页有多种变体"
+caution        = "仓库没有许可文件，只在说明文件里写明 OFL，登记时要补许可原文"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "guankiap-tsingkhai-regular"
+family         = "GuanKiapTsingKhai"
+weight         = "Regular"
+file           = "guankiap-tsingkhai/GuanKiapTsingKhai.ttf"
+version        = "1.20"
+license        = "OFL-1.1"
+license_file   = "guankiap-tsingkhai/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/tonyhuan/GuanKiapTsingKhai"
+download_url   = "https://github.com/tonyhuan/GuanKiapTsingKhai/releases/download/V1.20/GuanKiapTsingKhai.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/tonyhuan/GuanKiapTsingKhai/6b502644f8c6008440221291b18e1d2f79e7a3bb/README.md"
+license_note   = "只在说明文件里写明，没有许可文件"
+released_on    = "2025-01-31"
+size_mb        = 14.0
+
+[[candidate]]
+name           = "月星楷"
+status         = "备选"
+category       = "楷体与书法"
+note           = "和文楷同源，偏传统字形"
+caution        = "只有 7z 包，登记工具只能解 zip，登记前要先解决"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "网页版"
+# 登记字段
+id             = "moon-stars-kai-regular"
+family         = "Moon Stars Kai"
+weight         = "Regular"
+file           = "moon-stars-kai/MoonStarsKai-Regular.ttf"
+version        = "1.105"
+license        = "OFL-1.1"
+license_file   = "moon-stars-kai/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/GuiWonder/MoonStarsKai"
+download_url   = "https://github.com/GuiWonder/MoonStarsKai/releases/download/1.105/MoonStarsKaiTTF.7z"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/GuiWonder/MoonStarsKai/bd6cd25f4dcb31fe4bf7e8903deba12f19577e3d/LICENSE.txt"
+archive_sha256 = "7906ef7f867fa8eb5310211c1aa210a0d134e8b3bb6a9fae9627f8a96e816f27"
+released_on    = "2026-02-06"
+size_mb        = 21.4
+
+[[candidate]]
+name           = "ToneOZ 拼音文楷"
+status         = "备选"
+category       = "楷体与书法"
+note           = "自动带拼音。多音字默认读音可能不对（“来”显示 lài），要用上游的选音工具校正"
+caution        = "上游标为预发布"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "toneoz-pinyin-wenkai-regular"
+family         = "ToneOZ Pinyin WenKai"
+weight         = "Regular"
+file           = "toneoz-pinyin-wenkai/ToneOZ-PinyinW-WenKai-Regular.ttf"
+version        = "0.241128"
+license        = "OFL-1.1"
+license_file   = "toneoz-pinyin-wenkai/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/jeffreyxuan/toneoz-font-pinyin-wenkai"
+download_url   = "https://github.com/jeffreyxuan/toneoz-font-pinyin-wenkai/releases/download/v0.241128/ToneOZ-PinyinW-WenKai-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/jeffreyxuan/toneoz-font-pinyin-wenkai/dc8824f037a3d17217de00ced41dc460e4fa050d/OFL.txt"
+released_on    = "2024-11-27"
+size_mb        = 19.1
+
+[[candidate]]
+name           = "小赖字体"
+status         = "备选"
+category       = "楷体与书法"
+note           = "随性手写"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "xiaolai-regular"
+family         = "Xiaolai"
+weight         = "Regular"
+file           = "xiaolai/Xiaolai-Regular.ttf"
+version        = "3.126"
+license        = "OFL-1.1"
+license_file   = "xiaolai/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/lxgw/kose-font"
+download_url   = "https://github.com/lxgw/kose-font/releases/download/v3.126/Xiaolai-Regular.ttf"
+sha256         = "e2f68daf0e72777a8cf58bc83de1b98634b251e537ddbfca24b0ae50d1802da2"
+# 参考
+license_url    = "https://raw.githubusercontent.com/lxgw/kose-font/482c704d8ff0a08c8ea3245ceb168c2e37e50d36/OFL.txt"
+released_on    = "2025-09-10"
+size_mb        = 21.2
+
+[[candidate]]
+name           = "刘建毛草"
+status         = "备选"
+category       = "楷体与书法"
+note           = "毛笔草书"
+caution        = "上游已归档，不再更新"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "liu-jian-mao-cao-regular"
+family         = "Liu Jian Mao Cao"
+weight         = "Regular"
+file           = "liu-jian-mao-cao/LiuJianMaoCao-Regular.ttf"
+version        = "1.003"
+license        = "OFL-1.1"
+license_file   = "liu-jian-mao-cao/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/googlefonts/liujianmaocao"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/liujianmaocao/LiuJianMaoCao-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/liujianmaocao/OFL.txt"
+size_mb        = 4.7
+
+
+# ======== 黑体与圆体 ========
+
+[[candidate]]
+name           = "更纱黑体 Bold"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "汉字取自思源黑体，西文是 Inter。单独的简体包（45 MB）只有 7z 格式"
+caution        = "可用的 zip 包约 440 MB"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "网页版"
+# 登记字段
+id             = "sarasa-ui-sc-bold"
+family         = "Sarasa UI SC"
+weight         = "Bold"
+file           = "sarasa-ui-sc/SarasaUiSC-Bold.ttf"
+version        = "1.0.44"
+license        = "OFL-1.1"
+license_file   = "sarasa-ui-sc/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/be5invis/Sarasa-Gothic"
+download_url   = "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/SarasaUi-TTF-Unhinted-1.0.44.zip"
+archive_member = "SarasaUiSC-Bold.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/be5invis/Sarasa-Gothic/7e4d1074d586870d64d8a8486b65d31bcb6b3b3d/LICENSE"
+archive_sha256 = "356d811672f85feca84b31b3fa1a1166beee1d3d860fc89facb2edc3bbe0ecc0"
+released_on    = "2026-11-26"
+size_mb        = 440.7
+
+[[candidate]]
+name           = "975 圆体"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "圆润的正文体，另有 400、700 字重"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "lxgw-975-yuan-sc-500"
+family         = "LXGW 975 Yuan SC"
+weight         = "500W"
+file           = "lxgw-975-yuan-sc/LXGW975YuanSC-500W.ttf"
+version        = "26.07.26"
+license        = "OFL-1.1"
+license_file   = "lxgw-975-yuan-sc/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/lxgw/975Yuan"
+download_url   = "https://github.com/lxgw/975Yuan/releases/download/26.07.26/LXGW975YuanSC-500W.ttf"
+sha256         = "f2ab724d799497b9eafed501528fbc15ba6987769b767ab450ee28f7b81bb4d8"
+# 参考
+license_url    = "https://raw.githubusercontent.com/lxgw/975Yuan/37b753f408b25d3ab3d25cbddb5dd9dacca0289a/OFL.txt"
+released_on    = "2026-07-26"
+size_mb        = 14.2
+
+[[candidate]]
+name           = "寒蝉圆体"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "圆润干净，和 975 圆体相近"
+missing        = ""
+pinyin         = "缺 āǎēěīǐōǒūǔǖǘǚǜ"
+checked_from   = "同名单文件"
+# 登记字段
+id             = "chill-round-m-regular"
+family         = "ChillRoundM"
+weight         = "Regular"
+file           = "chill-round-m/ChillRoundM.ttf"
+version        = "1.805"
+license        = "OFL-1.1"
+license_file   = "chill-round-m/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Warren2060/ChillRound"
+download_url   = "https://github.com/Warren2060/ChillRound/releases/download/v1.805/ChillRoundM_v1.805.zip"
+archive_member = "ChillRoundM_v1.805/ChillRoundM.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillRound/46dda1602729b58de96e3fdee9f918d7aaa64727/LICENSE"
+archive_sha256 = "197018fdce5436fc99d8874d32c5b4702b2cc595006d2d341fb3542b6b5779bd"
+released_on    = "2026-01-05"
+size_mb        = 6.7
+
+[[candidate]]
+name           = "霞鹜漫黑"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "马克笔质感"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "同名单文件"
+# 登记字段
+id             = "lxgw-marker-gothic-regular"
+family         = "LXGW Marker Gothic"
+weight         = "Regular"
+file           = "lxgw-marker-gothic/LXGWMarkerGothic-Regular.ttf"
+version        = "1.016"
+license        = "OFL-1.1"
+license_file   = "lxgw-marker-gothic/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/lxgw/LxgwMarkerGothic"
+download_url   = "https://github.com/lxgw/LxgwMarkerGothic/releases/download/v1.016/LxgwMarkerGothic-v1.016.zip"
+archive_member = "LxgwMarkerGothic-v1.016/fonts/ttf/LXGWMarkerGothic-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/lxgw/LxgwMarkerGothic/bce22445e60e3e41971c999825dc86f9d1a9ecdf/OFL.txt"
+archive_sha256 = "662fceccc19587e66d659e866a8dfa596b33fb2ca945dc773fe2429254b259f9"
+released_on    = "2026-12-19"
+size_mb        = 3.8
+
+[[candidate]]
+name           = "得意黑"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "窄斜体，标题感强"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "网页版"
+# 登记字段
+id             = "smiley-sans-oblique"
+family         = "Smiley Sans"
+weight         = "Oblique"
+file           = "smiley-sans/SmileySans-Oblique.otf"
+version        = "2.0.1"
+license        = "OFL-1.1"
+license_file   = "smiley-sans/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/atelier-anchor/smiley-sans"
+download_url   = "https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip"
+archive_member = "SmileySans-Oblique.otf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/atelier-anchor/smiley-sans/cbf2ce4a27933855e400f693265ef890fb60f21d/LICENSE"
+released_on    = "2024-02-07"
+size_mb        = 5.5
+
+[[candidate]]
+name           = "昭源环方"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "圆角黑体，香港字形，共十个字重"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "chiron-goround-tc-semibold"
+family         = "Chiron GoRound TC"
+weight         = "SemiBold"
+file           = "chiron-goround-tc/ChironGoRoundTC-600SB.ttf"
+version        = "1.012"
+license        = "OFL-1.1"
+license_file   = "chiron-goround-tc/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/chiron-fonts/chiron-go-round-tc"
+download_url   = "https://raw.githubusercontent.com/chiron-fonts/chiron-go-round-tc/7f3706da9251d73616dd68e6084f54b52554efeb/STATIC_TTF/ChironGoRoundTC-600SB.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/chiron-fonts/chiron-go-round-tc/7f3706da9251d73616dd68e6084f54b52554efeb/LICENSE.md"
+size_mb        = 23.3
+
+[[candidate]]
+name           = "朱古力黑体"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "传统印刷黑体，香港字形"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "chocolate-classical-sans-regular"
+family         = "Chocolate Classical Sans"
+weight         = "Regular"
+file           = "chocolate-classical-sans/ChocolateClassicalSans-Regular.ttf"
+version        = "1.005"
+license        = "OFL-1.1"
+license_file   = "chocolate-classical-sans/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/MoonlitOwen/ChocolateSans"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/chocolateclassicalsans/ChocolateClassicalSans-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/chocolateclassicalsans/OFL.txt"
+size_mb        = 11.6
+
+[[candidate]]
+name           = "猫啃什锦黑"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "粗壮醒目"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "maoken-assorted-sans-regular"
+family         = "Maoken Assorted Sans"
+weight         = "Regular"
+file           = "maoken-assorted-sans/MaokenAssortedSans.ttf"
+version        = "1.70"
+license        = "OFL-1.1"
+license_file   = "maoken-assorted-sans/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/maoken-fonts/MaokenAssortedSans"
+download_url   = "https://github.com/maoken-fonts/MaokenAssortedSans/releases/download/v1.70/MaokenAssortedSans.ttf"
+sha256         = "29b4fea4dfaf50be4b9ede602cc713eca1e411e0b498b74e8ea41f2c68f6fb90"
+# 参考
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/MaokenAssortedSans/a7881a4e250d717614cac225a7408bd5feedb3b1/OFL.txt"
+released_on    = "2026-05-16"
+size_mb        = 12.0
+
+[[candidate]]
+name           = "余繁新语"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "细线，带篆书意味"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "yufan-xinyu-medium"
+family         = "YuFanXinYu"
+weight         = "Medium"
+file           = "yufan-xinyu/YuFanXinYu-Medium.ttf"
+version        = "1.0"
+license        = "MIT"
+license_file   = "yufan-xinyu/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/chilingg/yufanxinyu"
+download_url   = "https://github.com/chilingg/yufanxinyu/releases/download/v1.0/YuFanXinYu-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/chilingg/yufanxinyu/a87c957a2dd0b84a076338626f03ceb5263271e0/LICENSE"
+released_on    = "2022-07-20"
+size_mb        = 2.7
+
+[[candidate]]
+name           = "快去写作业"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "鼠标手绘的趣味字形"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "cef-fonts-cjk-regular"
+family         = "CEF Fonts CJK"
+weight         = "Regular"
+file           = "cef-fonts-cjk/CEFFontsCJK-Regular.ttf"
+version        = "2.25"
+license        = "OFL-1.1"
+license_file   = "cef-fonts-cjk/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Partyb0ssishere/cef-fonts-cjk"
+download_url   = "https://github.com/Partyb0ssishere/cef-fonts-cjk/releases/download/v2.25/CEFFontsCJK-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/Partyb0ssishere/cef-fonts-cjk/f6377c860fad7a466cfd9273649a797ae7a0272d/LICENSE"
+released_on    = "2024-06-22"
+size_mb        = 22.3
+
+[[candidate]]
+name           = "Maple Mono CN"
+status         = "备选"
+category       = "黑体与圆体"
+note           = "圆角等宽，适合代码场景。v8.0 还在测试，先记正式版"
+caution        = "zip 包有 134 MB"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "网页版"
+# 登记字段
+id             = "maple-mono-cn-medium"
+family         = "Maple Mono CN"
+weight         = "Medium"
+file           = "maple-mono-cn/MapleMono-CN-Medium.ttf"
+version        = "7.9"
+license        = "OFL-1.1"
+license_file   = "maple-mono-cn/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/subframe7536/maple-font"
+download_url   = "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMono-CN.zip"
+archive_member = "MapleMono-CN-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/subframe7536/maple-font/a10da64c285c5a18303162c0b67281be4479977f/OFL.txt"
+archive_sha256 = "cb1e79b2c23dff772ae351784ef2b84454a61b3920e9b20bd5db4bf207e4472d"
+released_on    = "2025-12-05"
+size_mb        = 134.3
+
+
+# ======== 标题与装饰 ========
+
+[[candidate]]
+name           = "站酷小薇体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "介于宋体和黑体之间，文艺"
+caution        = "上游已归档，不再更新"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "zcool-xiaowei-regular"
+family         = "ZCOOL XiaoWei"
+weight         = "Regular"
+file           = "zcool-xiaowei/ZCOOLXiaoWei-Regular.ttf"
+version        = "1.000"
+license        = "OFL-1.1"
+license_file   = "zcool-xiaowei/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/googlefonts/zcool-xiaowei"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolxiaowei/ZCOOLXiaoWei-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolxiaowei/OFL.txt"
+size_mb        = 6.0
+
+[[candidate]]
+name           = "滑油字"
+status         = "备选"
+category       = "标题与装饰"
+note           = "窄长复古，方厚醒目"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "wdxl-lubrifont-sc-regular"
+family         = "WD-XL Lubrifont SC"
+weight         = "Regular"
+file           = "wdxl-lubrifont-sc/WD-XLLubrifontSC-Regular.otf"
+version        = "2.100"
+license        = "OFL-1.1"
+license_file   = "wdxl-lubrifont-sc/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/NightFurySL2001/WD-XL-font"
+download_url   = "https://github.com/NightFurySL2001/WD-XL-font/releases/download/v2.100/WD-XLLubrifontSC-Regular.otf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/NightFurySL2001/WD-XL-font/4db65d808c17cf74ff8f07a2c39b664746e9d6a2/OFL.txt"
+released_on    = "2025-03-31"
+size_mb        = 5.9
+
+[[candidate]]
+name           = "站酷庆科黄油体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "和滑油字几乎一样，留一款即可"
+caution        = "上游已归档，不再更新"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "zcool-qingke-huangyou-regular"
+family         = "ZCOOL QingKe HuangYou"
+weight         = "Regular"
+file           = "zcool-qingke-huangyou/ZCOOLQingKeHuangYou-Regular.ttf"
+version        = "1.000"
+license        = "OFL-1.1"
+license_file   = "zcool-qingke-huangyou/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/googlefonts/zcool-qingke-huangyou"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolqingkehuangyou/ZCOOLQingKeHuangYou-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolqingkehuangyou/OFL.txt"
+size_mb        = 7.9
+
+[[candidate]]
+name           = "站酷快乐体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "活泼童趣"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "zcool-kuaile-regular"
+family         = "ZCOOL KuaiLe"
+weight         = "Regular"
+file           = "zcool-kuaile/ZCOOLKuaiLe-Regular.ttf"
+version        = "2.001"
+license        = "OFL-1.1"
+license_file   = "zcool-kuaile/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/googlefonts/zcool-kuaile"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolkuaile/ZCOOLKuaiLe-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/zcoolkuaile/OFL.txt"
+size_mb        = 1.4
+
+[[candidate]]
+name           = "铁蒺藜体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "棱角粗犷"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "同名单文件"
+# 登记字段
+id             = "tiejili-sc-regular"
+family         = "Tiejili SC"
+weight         = "Regular"
+file           = "tiejili-sc/TiejiliSC-Regular.otf"
+version        = "1.100"
+license        = "OFL-1.1"
+license_file   = "tiejili-sc/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Buernia/Tiejili"
+download_url   = "https://github.com/Buernia/Tiejili/releases/download/1.100/Tiejili.zip"
+archive_member = "TiejiliSC-Regular.otf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/Buernia/Tiejili/51f065fc73b5df006255cd73cde1d553344b9999/LICENSE"
+released_on    = "2022-11-21"
+size_mb        = 5.6
+
+[[candidate]]
+name           = "标小智龙珠体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "漫画标题感"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "logosc-longzhuti-regular"
+family         = "LogoSC LongZhuTi"
+weight         = "Regular"
+file           = "logosc-longzhuti/LogoSCLongZhuTi-Regular.ttf"
+version        = "1.000"
+license        = "OFL-1.1"
+license_file   = "logosc-longzhuti/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/maoken-fonts/LongZhuTi"
+download_url   = "https://github.com/maoken-fonts/LongZhuTi/releases/download/v1.000/LogoSCLongZhuTi-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/LongZhuTi/1feb36648eeabfd310faf19ab6eca355d3b9f9d9/OFL.txt"
+released_on    = "2023-02-25"
+size_mb        = 3.5
+
+[[candidate]]
+name           = "猫啃珠圆体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "龙珠体的圆润版"
+caution        = "发布页没有固定直链，这里记的是第三方 npm 包"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "maoken-zhuyuanti-regular"
+family         = "MaokenZhuyuanTi"
+weight         = "Regular"
+file           = "maoken-zhuyuanti/MaokenZhuyuanTi.ttf"
+version        = "1.000"
+license        = "OFL-1.1"
+license_file   = "maoken-zhuyuanti/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://www.maoken.com/freefonts/17948.html"
+download_url   = "https://cdn.jsdelivr.net/npm/@fontpkg/maoken-zhuyuan-ti@1.0.0/%E7%8C%AB%E5%95%83%E7%8F%A0%E5%9C%86%E4%BD%93%20MaokenZhuyuanTi.ttf"
+sha256         = "221ce3d8e2fc52f982ce9be57de3c66726ed951c8d07b0208b726763fbf7e96a"
+# 参考
+license_url    = "https://www.maoken.com/freefonts/17948.html"
+license_note   = "发布页与字体内的说明"
+size_mb        = 5.4
+
+[[candidate]]
+name           = "猫啃网糖圆体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "圆体。上游停在 2021 年的测试版"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "网页版"
+# 登记字段
+id             = "maoken-tangyuan-regular"
+family         = "MaoKen TangYuan"
+weight         = "Regular"
+file           = "maoken-tangyuan/MaoKenTangYuan.ttf"
+version        = "0.12beta"
+license        = "OFL-1.1"
+license_file   = "maoken-tangyuan/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/NightFurySL2001/TangYuan-font"
+download_url   = "https://github.com/NightFurySL2001/TangYuan-font/releases/download/v0.12beta/MaoKenTangYuan-beta0.12-20210702.zip"
+archive_member = "MaoKenTangYuan-beta0.12-20210702.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/NightFurySL2001/TangYuan-font/792a7ced6e40baa328b200df0db6cb07b88e5e95/LICENSE.txt"
+released_on    = "2021-07-03"
+size_mb        = 1.8
+
+[[candidate]]
+name           = "游趣体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "俏皮"
+caution        = "上游标为预发布"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "child-fun-sans-regular"
+family         = "Child Fun Sans"
+weight         = "Regular"
+file           = "child-fun-sans/ChildFunSans.ttf"
+version        = "1.310"
+license        = "OFL-1.1"
+license_file   = "child-fun-sans/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Des-Magmeta/ChildFunSans"
+download_url   = "https://github.com/Des-Magmeta/ChildFunSans/releases/download/v1.310/ChildFunSans.ttf"
+sha256         = "a03a9f7d7859455eaa01c0f2666c98cd48a52671818a7d0c19e3e9cbe0531412"
+# 参考
+license_url    = "https://raw.githubusercontent.com/Des-Magmeta/ChildFunSans/7fbff550fa9c13cc3cc1af4a6f240d38d8f04b42/OFL.txt"
+released_on    = "2026-10-24"
+size_mb        = 3.5
+
+[[candidate]]
+name           = "素材集市社会体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "粗重，带磨损质感，由思源黑体改造"
+caution        = "发布页没有固定直链，这里记的是第三方 npm 包"
+missing        = ""
+pinyin         = "没有"
+checked_from   = "字体文件"
+# 登记字段
+id             = "sucaijishi-shehuiti-regular"
+family         = "SuCaiJiShi-SheHuiTi"
+weight         = "Regular"
+file           = "sucaijishi-shehuiti/SuCaiJiShi-SheHuiTi.otf"
+version        = "3.20"
+license        = "OFL-1.1"
+license_file   = "sucaijishi-shehuiti/LICENSE.txt"
+tier           = "open-source"
+official_url   = "http://www.sucaijishi.com/font-37-1646-1.html"
+download_url   = "https://cdn.jsdelivr.net/npm/@fontpkg/su-cai-ji-shi-she-hui-ti@3.20.0/%E7%B4%A0%E6%9D%90%E9%9B%86%E5%B8%82%E7%A4%BE%E4%BC%9A%E4%BD%933.2.otf"
+sha256         = "6b249a58945d07de32e79c90062786c614aea3288d1d1d5769db09955c3f8ad3"
+# 参考
+license_url    = "http://www.sucaijishi.com/font-37-1646-1.html"
+license_note   = "发布页与字体内的说明"
+size_mb        = 28.1
+
+[[candidate]]
+name           = "目哉像素体"
+status         = "备选"
+category       = "标题与装饰"
+note           = "像素风"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "同名单文件"
+# 登记字段
+id             = "muzai-pixel-flat"
+family         = "MZPXflat"
+weight         = "Regular"
+file           = "muzai-pixel/MZPXflat.ttf"
+version        = "2.0.20260705"
+license        = "OFL-1.1"
+license_file   = "muzai-pixel/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/DWNfonts/MuzaiPixel"
+download_url   = "https://github.com/DWNfonts/MuzaiPixel/releases/download/2.0.20260705/MuzaiPixel.zip"
+archive_member = "MZPXflat.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/DWNfonts/MuzaiPixel/59e79de047d344c7675944424e56bb9a1ab5503c/LICENSE.md"
+archive_sha256 = "ee79715c83e90c14c03fe6a925eda5186357a9b2f619812ef6de8a6f575a2645"
+released_on    = "2026-07-05"
+size_mb        = 1.5
+
+[[candidate]]
+name           = "全像素 8px"
+status         = "备选"
+category       = "标题与装饰"
+note           = "像素风，8 像素"
+caution        = "没有固定下载链接，要在 itch.io 页面手动下载 QuanPixel.zip"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "网页版"
+# 登记字段
+id             = "quanpixel-8px"
+family         = "QuanPixel"
+weight         = "Regular"
+file           = "quanpixel/QuanPixel.ttf"
+version        = "1.920"
+license        = "OFL-1.1"
+license_file   = "quanpixel/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://diaowinner.itch.io/galmuri-extended"
+download_url   = ""
+sha256         = ""
+# 参考
+license_url    = "https://diaowinner.itch.io/galmuri-extended"
+license_note   = "发布页与字体内的说明"
+
+
+# ======== 西文衬线 ========
+
+[[candidate]]
+name           = "EB Garamond"
+status         = "推荐"
+category       = "西文衬线"
+note           = "古典书卷，和文楷最协调"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "eb-garamond-medium"
+family         = "EB Garamond"
+weight         = "Medium"
+file           = "eb-garamond/EBGaramond-Medium.ttf"
+version        = "1.002"
+license        = "OFL-1.1"
+license_file   = "eb-garamond/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/octaviopardo/EBGaramond12"
+download_url   = "https://raw.githubusercontent.com/octaviopardo/EBGaramond12/106a4a6d377987459ae5e68673a4570f13b957fb/fonts/ttf/EBGaramond-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/octaviopardo/EBGaramond12/106a4a6d377987459ae5e68673a4570f13b957fb/OFL.txt"
+size_mb        = 0.6
+
+[[candidate]]
+name           = "Cormorant Garamond"
+status         = "备选"
+category       = "西文衬线"
+note           = "纤细优雅，和文楷并排会显得细"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "cormorant-garamond-semibold"
+family         = "Cormorant Garamond"
+weight         = "SemiBold"
+file           = "cormorant-garamond/CormorantGaramond-SemiBold.ttf"
+version        = "4.005"
+license        = "OFL-1.1"
+license_file   = "cormorant-garamond/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/CatharsisFonts/Cormorant"
+download_url   = "https://raw.githubusercontent.com/CatharsisFonts/Cormorant/de7fc8d316e2cbd1ab5e0fd8629e0bf560c565a5/fonts/ttf/CormorantGaramond-SemiBold.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/CatharsisFonts/Cormorant/de7fc8d316e2cbd1ab5e0fd8629e0bf560c565a5/OFL.txt"
+size_mb        = 1.0
+
+[[candidate]]
+name           = "Fraunces"
+status         = "备选"
+category       = "西文衬线"
+note           = "柔软复古，和文楷并排偏重"
+missing        = ""
+pinyin         = "缺 ǎǐǒǔǖǘǜ"
+checked_from   = "字体文件"
+# 登记字段
+id             = "fraunces-72pt-semibold"
+family         = "Fraunces 72pt"
+weight         = "SemiBold"
+file           = "fraunces-72pt/Fraunces72pt-SemiBold.otf"
+version        = "1.003"
+license        = "OFL-1.1"
+license_file   = "fraunces-72pt/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/undercasetype/Fraunces"
+download_url   = "https://raw.githubusercontent.com/undercasetype/Fraunces/7ccdec31c6028118dce3e47fe864e3744460371d/fonts/otf/Fraunces72pt-SemiBold.otf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/undercasetype/Fraunces/7ccdec31c6028118dce3e47fe864e3744460371d/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Playfair Display"
+status         = "备选"
+category       = "西文衬线"
+note           = "粗细反差大，和文楷并排偏重"
+missing        = ""
+pinyin         = "缺 ǐǒǖǘǚǜ"
+checked_from   = "字体文件"
+# 登记字段
+id             = "playfair-display-semibold"
+family         = "Playfair Display"
+weight         = "SemiBold"
+file           = "playfair-display/PlayfairDisplay-SemiBold.ttf"
+version        = "1.203"
+license        = "OFL-1.1"
+license_file   = "playfair-display/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/aaronbell/Playfair-Display"
+download_url   = "https://raw.githubusercontent.com/aaronbell/Playfair-Display/e9c6c4f96e929d6b39cf13d8349816c4424e4254/fonts/ttf/PlayfairDisplay-SemiBold.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/aaronbell/Playfair-Display/e9c6c4f96e929d6b39cf13d8349816c4424e4254/OFL.txt"
+size_mb        = 0.2
+
+[[candidate]]
+name           = "Instrument Serif"
+status         = "备选"
+category       = "西文衬线"
+note           = "窄长现代，和文楷并排会显得细"
+missing        = ""
+pinyin         = "缺 ǐǒǔǖǘǚǜ"
+checked_from   = "字体文件"
+# 登记字段
+id             = "instrument-serif-regular"
+family         = "Instrument Serif"
+weight         = "Regular"
+file           = "instrument-serif/InstrumentSerif-Regular.ttf"
+version        = "1.000"
+license        = "OFL-1.1"
+license_file   = "instrument-serif/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/instrumentserif"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/instrumentserif/InstrumentSerif-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/instrumentserif/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Source Serif 4"
+status         = "备选"
+category       = "西文衬线"
+note           = "思源宋体的西文搭档"
+caution        = "固定字重没有 Medium"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "source-serif-4-regular"
+family         = "Source Serif 4"
+weight         = "Regular"
+file           = "source-serif-4/SourceSerif4-Regular.ttf"
+version        = "4.005"
+license        = "OFL-1.1"
+license_file   = "source-serif-4/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/adobe-fonts/source-serif"
+download_url   = "https://raw.githubusercontent.com/adobe-fonts/source-serif/80d3f8894c09c937bebfa9011247d2e1c79fd6f4/TTF/SourceSerif4-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/adobe-fonts/source-serif/80d3f8894c09c937bebfa9011247d2e1c79fd6f4/LICENSE.md"
+size_mb        = 0.2
+
+[[candidate]]
+name           = "Literata"
+status         = "备选"
+category       = "西文衬线"
+note           = "电子书正文"
+caution        = "上游已归档，不再更新"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "literata-medium"
+family         = "Literata"
+weight         = "Medium"
+file           = "literata/Literata-Medium.ttf"
+version        = "3.103"
+license        = "OFL-1.1"
+license_file   = "literata/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/googlefonts/literata"
+download_url   = "https://raw.githubusercontent.com/googlefonts/literata/0c2761b727a1b3a7cffd313c37f0f5163dfc7a63/fonts/ttf/Literata-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/googlefonts/literata/0c2761b727a1b3a7cffd313c37f0f5163dfc7a63/OFL.txt"
+size_mb        = 0.3
+
+[[candidate]]
+name           = "Alegreya"
+status         = "备选"
+category       = "西文衬线"
+note           = "有书写笔意"
+caution        = "上游只有可变字体，登记工具只取默认字重 Regular"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "alegreya-regular"
+family         = "Alegreya"
+weight         = "Regular"
+file           = "alegreya/Alegreya-VF.ttf"
+version        = "2.009"
+license        = "OFL-1.1"
+license_file   = "alegreya/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/alegreya"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/alegreya/Alegreya%5Bwght%5D.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/alegreya/OFL.txt"
+size_mb        = 0.4
+
+[[candidate]]
+name           = "Gentium Book Plus"
+status         = "备选"
+category       = "西文衬线"
+note           = "学术排版，注音符号全"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "gentium-book-plus-regular"
+family         = "Gentium Book Plus"
+weight         = "Regular"
+file           = "gentium-book-plus/GentiumBookPlus-Regular.ttf"
+version        = "6.101"
+license        = "OFL-1.1"
+license_file   = "gentium-book-plus/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/gentiumbookplus"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/gentiumbookplus/GentiumBookPlus-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/gentiumbookplus/OFL.txt"
+size_mb        = 0.8
+
+[[candidate]]
+name           = "Noto Serif"
+status         = "备选"
+category       = "西文衬线"
+note           = "中性正文"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "noto-serif-medium"
+family         = "Noto Serif"
+weight         = "Medium"
+file           = "noto-serif/NotoSerif-Medium.ttf"
+version        = "2.015"
+license        = "OFL-1.1"
+license_file   = "noto-serif/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/notofonts/notofonts.github.io"
+download_url   = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSerif/hinted/ttf/NotoSerif-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/LICENSE"
+size_mb        = 0.7
+
+
+# ======== 西文无衬线与等宽 ========
+
+[[candidate]]
+name           = "Space Grotesk"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "科技个性，和文楷也协调"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "space-grotesk-medium"
+family         = "Space Grotesk"
+weight         = "Medium"
+file           = "space-grotesk/SpaceGrotesk-Medium.ttf"
+version        = "2.000"
+license        = "OFL-1.1"
+license_file   = "space-grotesk/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/floriankarsten/space-grotesk"
+download_url   = "https://raw.githubusercontent.com/floriankarsten/space-grotesk/03507d024a01282884232081fc6011c09ff4e849/fonts/ttf/static/SpaceGrotesk-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/floriankarsten/space-grotesk/03507d024a01282884232081fc6011c09ff4e849/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Geist"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "极简工具感，和文楷也协调"
+missing        = ""
+pinyin         = "缺 ǐǒǔǖǘǚǜ"
+checked_from   = "字体文件"
+# 登记字段
+id             = "geist-medium"
+family         = "Geist"
+weight         = "Medium"
+file           = "geist/Geist-Medium.ttf"
+version        = "1.800"
+license        = "OFL-1.1"
+license_file   = "geist/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/vercel/geist-font"
+download_url   = "https://raw.githubusercontent.com/vercel/geist-font/d07fbc10040381664adb11ca590ba9402ee1914c/fonts/Geist/ttf/Geist-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/vercel/geist-font/d07fbc10040381664adb11ca590ba9402ee1914c/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Outfit"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "几何"
+caution        = "上游已归档，不再更新"
+missing        = ""
+pinyin         = "缺 ǐǒǔǖǘǚǜ"
+checked_from   = "字体文件"
+# 登记字段
+id             = "outfit-medium"
+family         = "Outfit"
+weight         = "Medium"
+file           = "outfit/Outfit-Medium.ttf"
+version        = "1.100"
+license        = "OFL-1.1"
+license_file   = "outfit/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/Outfitio/Outfit-Fonts"
+download_url   = "https://raw.githubusercontent.com/Outfitio/Outfit-Fonts/902773808eb372f70fb34e8946dd1ffe604efc79/fonts/ttf/Outfit-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/Outfitio/Outfit-Fonts/902773808eb372f70fb34e8946dd1ffe604efc79/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Plus Jakarta Sans"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "亲和现代"
+missing        = ""
+pinyin         = "缺 ǎǐǒǔǖǘǚǜ"
+checked_from   = "字体文件"
+# 登记字段
+id             = "plus-jakarta-sans-semibold"
+family         = "Plus Jakarta Sans"
+weight         = "SemiBold"
+file           = "plus-jakarta-sans/PlusJakartaSans-SemiBold.ttf"
+version        = "2.071"
+license        = "OFL-1.1"
+license_file   = "plus-jakarta-sans/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/tokotype/PlusJakartaSans"
+download_url   = "https://raw.githubusercontent.com/tokotype/PlusJakartaSans/18d1cd2f7ea10481919d2f05c1f7064b7307fc26/fonts/ttf/PlusJakartaSans-SemiBold.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/tokotype/PlusJakartaSans/18d1cd2f7ea10481919d2f05c1f7064b7307fc26/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Bricolage Grotesque"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "有手作味"
+missing        = ""
+pinyin         = "缺 ǐǒǔǖǘǚǜ"
+checked_from   = "字体文件"
+# 登记字段
+id             = "bricolage-grotesque-semibold"
+family         = "Bricolage Grotesque"
+weight         = "SemiBold"
+file           = "bricolage-grotesque/BricolageGrotesque-SemiBold.ttf"
+version        = "1.001"
+license        = "OFL-1.1"
+license_file   = "bricolage-grotesque/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/ateliertriay/bricolage"
+download_url   = "https://raw.githubusercontent.com/ateliertriay/bricolage/84745e5b96261ae5f8c6c856e262fe78d1d6efdd/fonts/ttf/BricolageGrotesque-SemiBold.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/ateliertriay/bricolage/84745e5b96261ae5f8c6c856e262fe78d1d6efdd/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "JetBrains Mono"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "等宽，适合代码场景"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "jetbrains-mono-medium"
+family         = "JetBrains Mono"
+weight         = "Medium"
+file           = "jetbrains-mono/JetBrainsMono-Medium.ttf"
+version        = "2.305"
+license        = "OFL-1.1"
+license_file   = "jetbrains-mono/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/JetBrains/JetBrainsMono"
+download_url   = "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/19371302b95d218af43299bce79ddbddd0bc364d/fonts/ttf/JetBrainsMono-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/19371302b95d218af43299bce79ddbddd0bc364d/OFL.txt"
+size_mb        = 0.3
+
+[[candidate]]
+name           = "更纱等宽 SemiBold"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "两个字母正好等于一个汉字宽。单独的简体包（47 MB）只有 7z 格式"
+caution        = "可用的 zip 包约 460 MB"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "网页版"
+# 登记字段
+id             = "sarasa-mono-sc-semibold"
+family         = "Sarasa Mono SC"
+weight         = "SemiBold"
+file           = "sarasa-mono-sc/SarasaMonoSC-SemiBold.ttf"
+version        = "1.0.44"
+license        = "OFL-1.1"
+license_file   = "sarasa-mono-sc/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/be5invis/Sarasa-Gothic"
+download_url   = "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/SarasaMono-TTF-Unhinted-1.0.44.zip"
+archive_member = "SarasaMonoSC-SemiBold.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/be5invis/Sarasa-Gothic/7e4d1074d586870d64d8a8486b65d31bcb6b3b3d/LICENSE"
+archive_sha256 = "7889eee4a7fb6aeb676cdad863dd9bcf958e1e259256bb7e3e718fca37ffeec9"
+released_on    = "2026-11-26"
+size_mb        = 461.5
+
+[[candidate]]
+name           = "Montserrat"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "几何，宽阔"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "montserrat-medium"
+family         = "Montserrat"
+weight         = "Medium"
+file           = "montserrat/Montserrat-Medium.ttf"
+version        = "9.000"
+license        = "OFL-1.1"
+license_file   = "montserrat/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/JulietaUla/Montserrat"
+download_url   = "https://raw.githubusercontent.com/JulietaUla/Montserrat/555facfb2a18c72c3c0380f0d9c0f060453a9058/fonts/ttf/Montserrat-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/JulietaUla/Montserrat/555facfb2a18c72c3c0380f0d9c0f060453a9058/OFL.txt"
+size_mb        = 0.4
+
+[[candidate]]
+name           = "Urbanist"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "几何，轻盈"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "urbanist-medium"
+family         = "Urbanist"
+weight         = "Medium"
+file           = "urbanist/Urbanist-Medium.ttf"
+version        = "1.330"
+license        = "OFL-1.1"
+license_file   = "urbanist/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/coreyhu/Urbanist"
+download_url   = "https://raw.githubusercontent.com/coreyhu/Urbanist/549716453f76335ccc5a9e537cbe0da03d6fed34/fonts/ttf/Urbanist-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/coreyhu/Urbanist/549716453f76335ccc5a9e537cbe0da03d6fed34/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Onest"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "亲和现代"
+caution        = "上游只有可变字体，登记工具只取默认字重 Regular"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "onest-regular"
+family         = "Onest"
+weight         = "Regular"
+file           = "onest/Onest-VF.ttf"
+version        = "2.001"
+license        = "OFL-1.1"
+license_file   = "onest/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/onest"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/onest/Onest%5Bwght%5D.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/onest/OFL.txt"
+size_mb        = 0.2
+
+[[candidate]]
+name           = "IBM Plex Sans"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "工程感"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "ibm-plex-sans-medium"
+family         = "IBM Plex Sans"
+weight         = "Medium"
+file           = "ibm-plex-sans/IBMPlexSans-Medium.ttf"
+version        = "3.006"
+license        = "OFL-1.1"
+license_file   = "ibm-plex-sans/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/IBM/plex"
+download_url   = "https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/LICENSE.txt"
+size_mb        = 0.2
+
+[[candidate]]
+name           = "Source Sans 3"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "思源黑体的西文搭档"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "source-sans-3-medium"
+family         = "Source Sans 3"
+weight         = "Medium"
+file           = "source-sans-3/SourceSans3-Medium.ttf"
+version        = "3.052"
+license        = "OFL-1.1"
+license_file   = "source-sans-3/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/adobe-fonts/source-sans"
+download_url   = "https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/TTF/SourceSans3-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/LICENSE.md"
+size_mb        = 0.4
+
+[[candidate]]
+name           = "Noto Sans"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "中性正文"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "noto-sans-medium"
+family         = "Noto Sans"
+weight         = "Medium"
+file           = "noto-sans/NotoSans-Medium.ttf"
+version        = "2.015"
+license        = "OFL-1.1"
+license_file   = "noto-sans/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/notofonts/notofonts.github.io"
+download_url   = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSans/hinted/ttf/NotoSans-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/LICENSE"
+size_mb        = 0.6
+
+[[candidate]]
+name           = "Andika"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "识字教学，字形易辨"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "andika-regular"
+family         = "Andika"
+weight         = "Regular"
+file           = "andika/Andika-Regular.ttf"
+version        = "6.101"
+license        = "OFL-1.1"
+license_file   = "andika/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/andika"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/andika/Andika-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/andika/OFL.txt"
+size_mb        = 0.6
+
+[[candidate]]
+name           = "IBM Plex Mono"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "等宽"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "ibm-plex-mono-medium"
+family         = "IBM Plex Mono"
+weight         = "Medium"
+file           = "ibm-plex-mono/IBMPlexMono-Medium.ttf"
+version        = "2.3"
+license        = "OFL-1.1"
+license_file   = "ibm-plex-mono/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/ibmplexmono"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/ibmplexmono/IBMPlexMono-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/ibmplexmono/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Source Code Pro"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "等宽"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "source-code-pro-medium"
+family         = "Source Code Pro"
+weight         = "Medium"
+file           = "source-code-pro/SourceCodePro-Medium.ttf"
+version        = "2.042"
+license        = "OFL-1.1"
+license_file   = "source-code-pro/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/adobe-fonts/source-code-pro"
+download_url   = "https://raw.githubusercontent.com/adobe-fonts/source-code-pro/803b7e23ec97ae58b6232ea76519a76d428ba268/TTF/SourceCodePro-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/adobe-fonts/source-code-pro/803b7e23ec97ae58b6232ea76519a76d428ba268/LICENSE.md"
+size_mb        = 0.2
+
+[[candidate]]
+name           = "Space Mono"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "等宽，复古科技"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "space-mono-regular"
+family         = "Space Mono"
+weight         = "Regular"
+file           = "space-mono/SpaceMono-Regular.ttf"
+version        = "1.003"
+license        = "OFL-1.1"
+license_file   = "space-mono/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/spacemono"
+download_url   = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/spacemono/SpaceMono-Regular.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/spacemono/OFL.txt"
+size_mb        = 0.1
+
+[[candidate]]
+name           = "Noto Sans Mono"
+status         = "备选"
+category       = "西文无衬线与等宽"
+note           = "等宽"
+missing        = ""
+pinyin         = "齐全"
+checked_from   = "字体文件"
+# 登记字段
+id             = "noto-sans-mono-medium"
+family         = "Noto Sans Mono"
+weight         = "Medium"
+file           = "noto-sans-mono/NotoSansMono-Medium.ttf"
+version        = "2.015"
+license        = "OFL-1.1"
+license_file   = "noto-sans-mono/LICENSE.txt"
+tier           = "open-source"
+official_url   = "https://github.com/notofonts/notofonts.github.io"
+download_url   = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/NotoSansMono/hinted/ttf/NotoSansMono-Medium.ttf"
+sha256         = ""
+# 参考
+license_url    = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/5b8d3fe826672e27798b74bb5216d58eb9cb554a/fonts/LICENSE"
+size_mb        = 0.5
+
+
+# ======== 还没看字样的开源字体 ========
+
+[[more]]
+name           = "猫啃网风雅宋"
+category       = "宋体、仿宋与刻本"
+note           = "由思源宋体和狮尾四季春改造"
+version        = "1.30"
+license        = "OFL-1.1"
+official_url   = "https://github.com/maoken-fonts/fengyasong"
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/fengyasong/43824008186cfbe83286611911cca50758f1941a/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/maoken-fonts/fengyasong/releases/download/v1.30/MaoKenWangFengYaSong.ttf"
+size_mb        = 16.9
+
+[[more]]
+name           = "源流明体"
+category       = "宋体、仿宋与刻本"
+note           = "由思源宋体改造的旧字形宋体"
+version        = "2.100"
+license        = "OFL-1.1"
+official_url   = "https://github.com/ButTaiwan/genryu-font"
+license_url    = "https://raw.githubusercontent.com/ButTaiwan/genryu-font/030cd4fa3dd6b0607c5e7f35f13977a2e0a10522/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/ButTaiwan/genryu-font/030cd4fa3dd6b0607c5e7f35f13977a2e0a10522/otf/TC/GenRyuMin2TC-B.otf"
+size_mb        = 15.5
+
+[[more]]
+name           = "初夏明朝体"
+category       = "宋体、仿宋与刻本"
+note           = "由思源宋体改造"
+version        = "1.008"
+license        = "OFL-1.1"
+official_url   = "https://github.com/GuiWonder/EarlySummerSerif"
+license_url    = "https://raw.githubusercontent.com/GuiWonder/EarlySummerSerif/a9eed057037cb1f04ee09ff3bd8924a865de1811/LICENSE.txt"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "寒蝉端黑宋"
+category       = "宋体、仿宋与刻本"
+note           = "思源宋体横画加粗，横竖粗细更接近"
+version        = "1.200"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillDuanHeiSong"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillDuanHeiSong/39c03ffb1f5c563165539e06d234db8e3b784a29/LICENSE"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "香萃潮汐宋"
+category       = "宋体、仿宋与刻本"
+version        = "1.000"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Miiiller/Xiangcui-Chaoxisong"
+license_url    = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Chaoxisong/d1b5a89ad0548287c9f3aef912d653b6b59cf689/License"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Chaoxisong/d1b5a89ad0548287c9f3aef912d653b6b59cf689/%E9%A6%99%E8%90%83%E6%BD%AE%E6%B1%90%E5%AE%8BW15.ttf"
+size_mb        = 5.5
+
+[[more]]
+name           = "香萃等粗宋"
+category       = "宋体、仿宋与刻本"
+version        = "1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Miiiller/Xiangcui-Dengcusong"
+license_url    = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Dengcusong/e4317ae43be649459fe270ba65a7f844c7f83a8e/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Dengcusong/e4317ae43be649459fe270ba65a7f844c7f83a8e/XiangcuiDengcusong.ttf"
+size_mb        = 22.3
+
+[[more]]
+name           = "香萃积雪宋"
+category       = "宋体、仿宋与刻本"
+version        = "1.000"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Miiiller/Xiangcui-Jixuesong"
+license_url    = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Jixuesong/fb0a2b88a29eda6ef70e91cb39cb49efd64cf6f8/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "缺 āǎēěīǐōǒūǔǖǘǚǜ"
+download_url   = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Jixuesong/fb0a2b88a29eda6ef70e91cb39cb49efd64cf6f8/XIANGCUIJIXUESONG%20Regular.ttf"
+size_mb        = 13.8
+
+[[more]]
+name           = "余繁丹青宋"
+category       = "宋体、仿宋与刻本"
+note           = "程序生成的中文字体"
+version        = "1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/chilingg/YufanDanQingSong"
+license_url    = "https://raw.githubusercontent.com/chilingg/YufanDanQingSong/73436a525bfc9eed108f88764eb1afd9ee446288/LICENSE"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://github.com/chilingg/YufanDanQingSong/releases/download/v1.0/YuFanDanQingSong.otf"
+size_mb        = 12.6
+
+[[more]]
+name           = "奶盖乌龙宋"
+category       = "宋体、仿宋与刻本"
+note           = "融合圆体笔形的宋体"
+version        = "0.103"
+license        = "OFL-1.1"
+official_url   = "https://github.com/InkPantherType/CheeseFoamOolongSong"
+license_url    = "https://raw.githubusercontent.com/InkPantherType/CheeseFoamOolongSong/418ed0bcefe64a790168348800b9164cc9c623fd/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/InkPantherType/CheeseFoamOolongSong/releases/download/V0.103/CheeseFoamOolongSongLite-Bold.ttf"
+size_mb        = 11.6
+sha256         = "235e73e56af347f249c69385748de88d532df20d188788c1c8b3c6e8a3ae5703"
+
+[[more]]
+name           = "梦源宋体 / 梦源黑体"
+category       = "宋体、仿宋与刻本"
+note           = "思源宋体、思源黑体的多字重版本"
+version        = "3.03"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Pal3love/dream-han-cjk"
+license_url    = "https://raw.githubusercontent.com/Pal3love/dream-han-cjk/d17bc7737693db37b7eb333f857f4966a7572e40/LICENSE.txt"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "文津宋体"
+category       = "宋体、仿宋与刻本"
+note           = "大字符集宋体，按大陆字形"
+version        = "2.101"
+license        = "OFL-1.1"
+official_url   = "https://github.com/takushun-wu/WenJinMincho"
+license_url    = "https://raw.githubusercontent.com/takushun-wu/WenJinMincho/51aaadf925717c89069e7f3b4f0a69ca9e80e5a6/LICENSE.md"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/takushun-wu/WenJinMincho/51aaadf925717c89069e7f3b4f0a69ca9e80e5a6/otf/WenJinMinchoP0-Regular.otf"
+size_mb        = 16.7
+
+[[more]]
+name           = "SuperHan"
+category       = "宋体、仿宋与刻本"
+note           = "大字符集宋体，上游建议改用文津宋体"
+caution        = "上游已归档，不再更新"
+version        = "0.918"
+license        = "OFL-1.1"
+official_url   = "https://github.com/takushun-wu/SuperHan"
+license_url    = "https://raw.githubusercontent.com/takushun-wu/SuperHan/d0bd0eec71e21bd657bb5a48b14eb9aec3d548bb/LICENSE"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://raw.githubusercontent.com/takushun-wu/SuperHan/d0bd0eec71e21bd657bb5a48b14eb9aec3d548bb/ttf/SuperHan0ivd.ttf"
+size_mb        = 15.9
+
+[[more]]
+name           = "剔骨仿宋"
+category       = "宋体、仿宋与刻本"
+note           = "实验性质的仿宋"
+version        = "0.0.1"
+license        = "OFL-1.1"
+official_url   = "https://github.com/LingDong-/tk-fangsong-font"
+license_url    = "https://raw.githubusercontent.com/LingDong-/tk-fangsong-font/5f3aa1dd31e88f193bf88e2c34aee1930e84c540/LICENSE"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://raw.githubusercontent.com/LingDong-/tk-fangsong-font/5f3aa1dd31e88f193bf88e2c34aee1930e84c540/dist/tkFangSong.ttf"
+size_mb        = 30.1
+
+[[more]]
+name           = "演示夏行楷（演示字体系列）"
+category       = "楷体与书法"
+note           = "同一仓库还有春风楷、佛系体、秋鸿楷、悠然小楷"
+version        = "1.000"
+license        = "OFL-1.1"
+official_url   = "https://github.com/maoken-fonts/slidefont"
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/slidefont/e6a0d2bcef0501849178b8c55047d80e26c6fedb/OFL.txt"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://raw.githubusercontent.com/maoken-fonts/slidefont/e6a0d2bcef0501849178b8c55047d80e26c6fedb/fonts/Slidexiaxing-Regular.ttf"
+size_mb        = 9.6
+
+[[more]]
+name           = "寒蝉正楷体"
+category       = "楷体与书法"
+note           = "优化中西文混排的楷体"
+version        = "2.000"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/Chillkai"
+license_url    = "https://raw.githubusercontent.com/Warren2060/Chillkai/ab172bd33249136db70e177e8a22d3ae721652dd/LICENSE"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "糯楷"
+category       = "楷体与书法"
+note           = "由霞鹜文楷改造的手写楷体"
+version        = "0.4"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Euphrosina/nuokai"
+license_url    = "https://raw.githubusercontent.com/Euphrosina/nuokai/d403541133ffdb06bcbbd0eeabce9405f1469bdc/OFL.txt"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://raw.githubusercontent.com/Euphrosina/nuokai/d403541133ffdb06bcbbd0eeabce9405f1469bdc/fonts/Nuokai-Regular.ttf"
+size_mb        = 18.8
+
+[[more]]
+name           = "寒蝉手拙体"
+category       = "楷体与书法"
+note           = "由“佑字·肃”扩充简体"
+ai             = "补的简体字由 AI 生成"
+version        = "1.300"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillZhuoKai"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillZhuoKai/b4a9b82cbe9a881d43d01184f2625a39dd0e729b/LICENSE"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://github.com/Warren2060/ChillZhuoKai/releases/download/v1.300/ChillZhuoKai_R.ttf"
+size_mb        = 33.3
+sha256         = "701f628d421f28c6cde41dd23c8c0998ffad6fe506d986ab70e8405b3354bb91"
+
+[[more]]
+name           = "寒蝉书体"
+category       = "楷体与书法"
+note           = "书法字体扩充，含龙藏、春秋"
+version        = "3.52"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillCalligraphy"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillCalligraphy/a657f3cdd2f493692c5d38cf0ac40aa590478a73/LICENSE"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://raw.githubusercontent.com/Warren2060/ChillCalligraphy/a657f3cdd2f493692c5d38cf0ac40aa590478a73/ChillLongCangKaiShu_v3.500/ChillLongCangKaiShu_Regular.otf"
+size_mb        = 3.7
+
+[[more]]
+name           = "馆阁楷"
+category       = "楷体与书法"
+note           = "以明代写本为字形来源；字体为 OFL，代码为 MIT"
+ai             = "约九成汉字由 AI 生成，另有只收写本原字的版本（2261 字）"
+version        = "1.7.3"
+license        = "OFL-1.1"
+official_url   = "https://github.com/wainshine/guangeti"
+license_url    = "https://raw.githubusercontent.com/wainshine/guangeti/cd54ac610be6accd92c9cff2787f72b6256dbb62/OFL.txt"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "漓雨手书"
+category       = "楷体与书法"
+note           = "由 Yuji Syuku 改造"
+ai             = "部分汉字由 AI 生成"
+version        = "0.107"
+license        = "OFL-1.1"
+license_note   = "只在说明文件里写明，没有许可文件"
+official_url   = "https://github.com/InkPantherType/LiyuShoushu"
+license_url    = "https://raw.githubusercontent.com/InkPantherType/LiyuShoushu/967951017a0fee55240f5c347ccd91cdbf13d6a9/README.md"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/InkPantherType/LiyuShoushu/releases/download/v0.107/LiyuShoushu.ttf"
+size_mb        = 23.9
+sha256         = "16554439b7e95da1fc354ed7b2c1551e83e942c3c5afb2a2e883761c6037dc22"
+
+[[more]]
+name           = "玄宗体"
+category       = "楷体与书法"
+note           = "取自唐玄宗《鹡鸰颂》"
+ai             = "由 AI 生成"
+version        = "0.1"
+license        = "OFL-1.1"
+official_url   = "https://github.com/kaonashi-tyc/Zi-XuanZongTi"
+license_url    = "https://raw.githubusercontent.com/kaonashi-tyc/Zi-XuanZongTi/53bf56d26e319ceb36e704411a8a69f2a5d6f9fe/LICENSE"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/kaonashi-tyc/Zi-XuanZongTi/53bf56d26e319ceb36e704411a8a69f2a5d6f9fe/data/XuanZongTi-v0.1.otf"
+size_mb        = 36.8
+
+[[more]]
+name           = "缝合楷"
+category       = "楷体与书法"
+note           = "合并文楷 GB、芫荽和 Klee One"
+caution        = "上游已归档，不再更新"
+version        = "24.134"
+license        = "OFL-1.1"
+official_url   = "https://github.com/lxgw/FusionKai"
+license_url    = "https://raw.githubusercontent.com/lxgw/FusionKai/b2e99fef9274eb2389df4161bbce8b462ccd4fd8/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/lxgw/FusionKai/b2e99fef9274eb2389df4161bbce8b462ccd4fd8/FusionKaiJ-Regular.ttf"
+size_mb        = 14.6
+
+[[more]]
+name           = "秋水书体"
+category       = "楷体与书法"
+note           = "由 Klee One 衍生"
+version        = "1.511"
+license        = "OFL-1.1"
+official_url   = "https://github.com/NoHeartPen/QiushuiShotai"
+license_url    = "https://raw.githubusercontent.com/NoHeartPen/QiushuiShotai/7f7b44452331d1422f5195b3fb4c0570dfd7f208/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/NoHeartPen/QiushuiShotai/releases/download/v1.511/QiushuiShotai.ttf"
+size_mb        = 21.9
+
+[[more]]
+name           = "清松手写体"
+category       = "楷体与书法"
+note           = "共九款不同手写风格"
+version        = "1.48"
+license        = "OFL-1.1"
+license_note   = "只在说明文件里写明，没有许可文件"
+official_url   = "https://github.com/jasonhandwriting/JasonHandwriting"
+license_url    = "https://raw.githubusercontent.com/jasonhandwriting/JasonHandwriting/e488583c07077850aa4a2a6280baa20374cccde2/README.md"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/jasonhandwriting/JasonHandwriting/e488583c07077850aa4a2a6280baa20374cccde2/JasonHandwriting1.ttf"
+size_mb        = 8.5
+
+[[more]]
+name           = "何某手写体"
+category       = "楷体与书法"
+note           = "由日本字体扩充"
+version        = "1.046"
+license        = "OFL-1.1"
+official_url   = "https://github.com/max32002/nanifont"
+license_url    = "https://raw.githubusercontent.com/max32002/nanifont/90df131fa7c30363f4ab8be5af450d06c128ca49/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/max32002/nanifont/90df131fa7c30363f4ab8be5af450d06c128ca49/ttf/NaniFont-Regular.ttf"
+size_mb        = 17.0
+
+[[more]]
+name           = "内海字体"
+category       = "楷体与书法"
+note           = "由濑户字体扩充"
+version        = "1.67"
+license        = "OFL-1.1"
+official_url   = "https://github.com/max32002/naikaifont"
+license_url    = "https://raw.githubusercontent.com/max32002/naikaifont/7baa43a6adad4a82eab6fd27c9612b316f69d7c9/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/max32002/naikaifont/7baa43a6adad4a82eab6fd27c9612b316f69d7c9/jp/NaikaiFont-Regular.ttf"
+size_mb        = 24.1
+
+[[more]]
+name           = "萌神拼音"
+category       = "楷体与书法"
+note           = "自动带拼音"
+version        = "3.1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/21d4e/Mengshen-pinyin-font"
+license_url    = "https://raw.githubusercontent.com/21d4e/Mengshen-pinyin-font/25bedd3a3834c1943d9a8d1075a5bc2de8d253bd/LICENSE"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/21d4e/Mengshen-pinyin-font/releases/download/v3.1.0/Mengshen-Sans.ttf"
+size_mb        = 20.5
+sha256         = "4a4940863315cf1dcfab83579dfba47dc8556aafbabefbdffd9b0e2d72fc36ac"
+
+[[more]]
+name           = "晓声通秋茄"
+category       = "楷体与书法"
+note           = "可带拼音或注音"
+version        = "0.251009"
+license        = "OFL-1.1"
+official_url   = "https://github.com/jeffreyxuan/toneoz-font-tsuipita"
+license_url    = "https://raw.githubusercontent.com/jeffreyxuan/toneoz-font-tsuipita/71e72c6016bf31c4d162ef16b6adb37f9803ebcb/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/jeffreyxuan/toneoz-font-tsuipita/71e72c6016bf31c4d162ef16b6adb37f9803ebcb/fonts/ttf/ToneOZ-Pinyin-Tsuipita-TC.ttf"
+size_mb        = 30.4
+
+[[more]]
+name           = "落文"
+category       = "楷体与书法"
+note           = "还在造字，未完成"
+version        = "0.4.12"
+license        = "OFL-1.1"
+official_url   = "https://github.com/tw93/Luo"
+license_url    = "https://raw.githubusercontent.com/tw93/Luo/c941c0b522ab32a5f8c5f817540c12709f898b40/OFL.txt"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://raw.githubusercontent.com/tw93/Luo/c941c0b522ab32a5f8c5f817540c12709f898b40/dist/Luo-Regular.ttf"
+size_mb        = 4.0
+
+[[more]]
+name           = "抖音美好体"
+category       = "黑体与圆体"
+note           = "只有粗体一个字重"
+version        = "1.01"
+license        = "OFL-1.1"
+official_url   = "https://github.com/bytedance/fonts"
+license_url    = "https://raw.githubusercontent.com/bytedance/fonts/327565b61501d7a6d4902ed6ce417a7bd2ae54e6/DouyinSans/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/bytedance/fonts/327565b61501d7a6d4902ed6ce417a7bd2ae54e6/DouyinSans/DouyinSansBold.ttf"
+size_mb        = 1.8
+
+[[more]]
+name           = "械黑 GB"
+category       = "黑体与圆体"
+note           = "由 IBM Plex Sans SC 改造，八个字重"
+version        = "1.100"
+license        = "OFL-1.1"
+official_url   = "https://github.com/maoken-fonts/frex-sans"
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/frex-sans/24ce50c8327866a1555ab6cd791f282c628761fd/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/maoken-fonts/frex-sans/24ce50c8327866a1555ab6cd791f282c628761fd/fonts/ttf/FrexSansGB-Bold.ttf"
+size_mb        = 3.4
+
+[[more]]
+name           = "源石黑体"
+category       = "黑体与圆体"
+note           = "由思源黑体改造的旧字形黑体"
+version        = "2.100"
+license        = "OFL-1.1"
+official_url   = "https://github.com/ButTaiwan/genseki-font"
+license_url    = "https://raw.githubusercontent.com/ButTaiwan/genseki-font/a262f8b764078353bbfa4f1124c46dd585594601/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/ButTaiwan/genseki-font/a262f8b764078353bbfa4f1124c46dd585594601/otf/TC/GenSekiGothic2TC-B.otf"
+size_mb        = 14.3
+
+[[more]]
+name           = "未来荧黑"
+category       = "黑体与圆体"
+note           = "由思源黑体改造，多种宽度；字体为 OFL，代码为 MIT"
+caution        = "上游已归档，不再更新"
+version        = "0.93"
+license        = "OFL-1.1"
+official_url   = "https://github.com/welai/glow-sans"
+license_url    = "https://raw.githubusercontent.com/welai/glow-sans/81d8993ef84a1a475cc7e971d8bd2d9dd81d351c/OFL.txt"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "空源黑体"
+category       = "黑体与圆体"
+version        = ""
+license        = "OFL-1.1"
+official_url   = "https://github.com/Miiiller/Kongyuan-Sans"
+license_url    = "https://raw.githubusercontent.com/Miiiller/Kongyuan-Sans/68cb188cb5c6615d35ce9ddd15a3091861ec1879/SIL_Open_Font_License_1.1.txt"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "香萃零度黑"
+category       = "黑体与圆体"
+version        = "1.000"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Miiiller/Xiangcui-ZeroHei"
+license_url    = "https://raw.githubusercontent.com/Miiiller/Xiangcui-ZeroHei/11a53413acb56f4c41bad22ae9a0711c838c2109/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "缺 āǎēěīǐōǒūǔǖǘǚǜ"
+download_url   = "https://raw.githubusercontent.com/Miiiller/Xiangcui-ZeroHei/11a53413acb56f4c41bad22ae9a0711c838c2109/%E9%A6%99%E8%90%83%E9%9B%B6%E5%BA%A6%E9%BB%912.0.ttf"
+size_mb        = 6.6
+
+[[more]]
+name           = "寒蝉德黑体"
+category       = "黑体与圆体"
+note           = "DIN 风格"
+version        = "1.300"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillDIN-ChillDINGothic"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillDIN-ChillDINGothic/d5251e66ded29639397025784c72dc2ac12bc817/license"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/Warren2060/ChillDIN-ChillDINGothic/d5251e66ded29639397025784c72dc2ac12bc817/ChillDINGothic%20v1.300_Std/ChillDINGothic_Std.otf"
+size_mb        = 6.9
+
+[[more]]
+name           = "寒蝉高黑体"
+category       = "黑体与圆体"
+note           = "窄黑，带手写感"
+version        = "1.102"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillGSans"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillGSans/978b488cdf266ddb9c7e3084140449a0920b5f8e/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/Warren2060/ChillGSans/releases/download/v1.102/ChillGSans_Medium.otf"
+size_mb        = 7.6
+
+[[more]]
+name           = "寒蝉宽黑体"
+category       = "黑体与圆体"
+note           = "由未来荧黑改造，带隶意"
+version        = "2.002"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillKSans"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillKSans/29563b97ee95d8ea5119f18324638eb96cd14e5b/license"
+missing        = ""
+pinyin         = "缺 ǐǒǖǘǚǜ"
+download_url   = "https://github.com/Warren2060/ChillKSans/releases/download/v2.002/Chill-K-Sans.otf"
+size_mb        = 8.2
+
+[[more]]
+name           = "寒蝉云墨黑"
+category       = "黑体与圆体"
+note           = "思源黑体加圆角"
+version        = "2.000"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillYunmoGothic"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillYunmoGothic/ff148aa15663dcfc52f91724cc1017d95a6da45d/LICENSE"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/Warren2060/ChillYunmoGothic/ff148aa15663dcfc52f91724cc1017d95a6da45d/%E5%AF%92%E8%9D%89%E4%BA%91%E5%A2%A8%E4%BD%93/ChillYunmoGothicRegular.otf"
+size_mb        = 13.8
+
+[[more]]
+name           = "秋空黑体"
+category       = "黑体与圆体"
+note           = "由思源黑体改造"
+version        = "1.300"
+license        = "OFL-1.1"
+official_url   = "https://github.com/ChiuMing-Neko/ChiuKongGothic"
+license_url    = "https://raw.githubusercontent.com/ChiuMing-Neko/ChiuKongGothic/0f2f2e5a55f312b90081825cf0fe422cad57efab/LICENSE.txt"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "源音黑体"
+category       = "黑体与圆体"
+note           = "思源黑体旧字形版，2018 年后未更新"
+version        = "1.004"
+license        = "OFL-1.1"
+official_url   = "https://github.com/MoneMizuno/Genne-Gothic"
+license_url    = "https://raw.githubusercontent.com/MoneMizuno/Genne-Gothic/cef0336319230c69da7d41f543663e53a40c0fb6/LICENSE.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/MoneMizuno/Genne-Gothic/cef0336319230c69da7d41f543663e53a40c0fb6/GenneGothic-Regular.otf"
+size_mb        = 16.9
+
+[[more]]
+name           = "KaloSans"
+category       = "黑体与圆体"
+version        = "2.1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Kalooos0/KaloSans"
+license_url    = "https://raw.githubusercontent.com/Kalooos0/KaloSans/ca0e089a0be45047667aaf173987827930f60ad6/LICENSE"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "荆南麦圆体"
+category       = "黑体与圆体"
+note           = "荆南字坊的手写字"
+version        = "1.20"
+license        = "OFL-1.1"
+official_url   = "https://github.com/maoken-fonts/KNMaiyuan"
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/KNMaiyuan/580b2bb873828122f7816f1c5c4caf2667cba62f/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/maoken-fonts/KNMaiyuan/releases/download/v1.20/KNMaiyuan-Regular.ttf"
+size_mb        = 7.6
+
+[[more]]
+name           = "荆南缘默体"
+category       = "黑体与圆体"
+version        = "0.74"
+license        = "OFL-1.1"
+official_url   = "https://github.com/maoken-fonts/KNYuanmo"
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/KNYuanmo/8c118162ee5809fbb3e0d54348aa62172677d44d/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/maoken-fonts/KNYuanmo/releases/download/v0.74/KNYuanmo-Regular.ttf"
+size_mb        = 3.0
+
+[[more]]
+name           = "阅圆"
+category       = "黑体与圆体"
+version        = "1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/hiforrest/yueyuan"
+license_url    = "https://raw.githubusercontent.com/hiforrest/yueyuan/c48697920898d25e1cc6dda06aef57798469199c/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/hiforrest/yueyuan/c48697920898d25e1cc6dda06aef57798469199c/Yueyuan-Text.ttf"
+size_mb        = 14.2
+
+[[more]]
+name           = "狮尾半月字体"
+category       = "黑体与圆体"
+note           = "由思源黑体改造"
+version        = "2.101"
+license        = "OFL-1.1"
+official_url   = "https://github.com/max32002/swei-halfmoon"
+license_url    = "https://raw.githubusercontent.com/max32002/swei-halfmoon/5c08c6da44eefca3dff4212361227e7ec6330d81/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/max32002/swei-halfmoon/5c08c6da44eefca3dff4212361227e7ec6330d81/CJK%20SC/SweiHalfMoonCJKsc-Regular.ttf"
+size_mb        = 13.1
+
+[[more]]
+name           = "马路口圆体"
+category       = "黑体与圆体"
+note           = "由 Zen Maru Gothic 扩充"
+version        = "1.002"
+license        = "OFL-1.1"
+official_url   = "https://github.com/max32002/maruko-gothic"
+license_url    = "https://raw.githubusercontent.com/max32002/maruko-gothic/97e9dd4a2fdde58084dde8d022de253f8d8415e9/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/max32002/maruko-gothic/97e9dd4a2fdde58084dde8d022de253f8d8415e9/CJK%20SC/MarukoGothicCJKsc-Regular.ttf"
+size_mb        = 19.2
+
+[[more]]
+name           = "苦累蛙圆体"
+category       = "黑体与圆体"
+note           = "由 Zen Kurenaido 扩充"
+version        = "1.100"
+license        = "OFL-1.1"
+official_url   = "https://github.com/max32002/kurewa-gothic"
+license_url    = "https://raw.githubusercontent.com/max32002/kurewa-gothic/10730fdd17094aa0be9af1f6054fbcab0306bb99/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/max32002/kurewa-gothic/10730fdd17094aa0be9af1f6054fbcab0306bb99/CJK%20JP/KurewaGothicCjkJp-Regular.ttf"
+size_mb        = 24.6
+
+[[more]]
+name           = "伴旅圆体"
+category       = "黑体与圆体"
+note           = "繁体圆体，测试版"
+version        = "1.1.0-rc.1"
+license        = "OFL-1.1"
+official_url   = "https://github.com/tomben479/delivlog-rounded"
+license_url    = "https://raw.githubusercontent.com/tomben479/delivlog-rounded/0809283329cfd514887e6c242a491644c68b4046/LICENSE"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/tomben479/delivlog-rounded/releases/download/v1.1.0-rc.1/DelivlogRoundedS2T-Regular.ttf"
+size_mb        = 6.1
+sha256         = "bfb0d91063c25d51dce531fa2c6b981af388f0f83bb7f5e5a3ee9b086173c766"
+
+[[more]]
+name           = "纳米扁界黑"
+category       = "黑体与圆体"
+version        = "1.0"
+license        = "OFL-1.1"
+license_note   = "只在说明文件里写明，没有许可文件"
+official_url   = "https://github.com/Hansha2011/NanoPyongHanHei"
+license_url    = "https://raw.githubusercontent.com/Hansha2011/NanoPyongHanHei/7c8c2d89024fad37a210233eac01d10f19fca144/Readme.md"
+missing        = ""
+pinyin         = "缺 ǎǐǒǔǖǘǚǜ"
+download_url   = "https://github.com/Hansha2011/NanoPyongHanHei/releases/download/v1.0/NanoPyongHanHei-Regular.ttf"
+size_mb        = 3.2
+sha256         = "a2261dfc5b2039d0ea456a0c28034ba49c816ada37661480fa47ed2ab1cc9d49"
+
+[[more]]
+name           = "荆南波波黑"
+category       = "标题与装饰"
+note           = "荆南字坊的手写字"
+version        = "1.710"
+license        = "OFL-1.1"
+official_url   = "https://github.com/maoken-fonts/KNBobohei"
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/KNBobohei/3218fbf0078541ff6bc0b7811e6e5e4d5e90d352/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/maoken-fonts/KNBobohei/releases/download/v1.710/KNBobohei-Bold.ttf"
+size_mb        = 5.1
+
+[[more]]
+name           = "无界黑"
+category       = "标题与装饰"
+version        = "1.100"
+license        = "OFL-1.1"
+official_url   = "https://github.com/maoken-fonts/unbounded-sans"
+license_url    = "https://raw.githubusercontent.com/maoken-fonts/unbounded-sans/935ec138e3ca2877c3b984f5eaa2113c23216b2a/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/maoken-fonts/unbounded-sans/935ec138e3ca2877c3b984f5eaa2113c23216b2a/fonts/UnboundedSans-Regular.otf"
+size_mb        = 2.9
+
+[[more]]
+name           = "香萃自在舒畅黑"
+category       = "标题与装饰"
+version        = "0.920"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Miiiller/Xiangcui-Wave-Sans"
+license_url    = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Wave-Sans/a905d6ce379571846569dc7396c4150b44470e88/SIL_Open_Font_License_1.1.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Wave-Sans/a905d6ce379571846569dc7396c4150b44470e88/%E9%A6%99%E8%90%83%E8%87%AA%E5%9C%A8%E8%88%92%E7%95%85%E9%BB%91.ttf"
+size_mb        = 9.4
+
+[[more]]
+name           = "香萃打字机体"
+category       = "标题与装饰"
+version        = ""
+license        = "OFL-1.1"
+official_url   = "https://github.com/Miiiller/Xiangcui-Dazijiti"
+license_url    = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Dazijiti/59ee692a30c46f98797aa80a25c18206b5f8079e/License"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "寒蝉有机体 / 无机体"
+category       = "标题与装饰"
+note           = "美术风格的字体探索，尝鲜版"
+version        = "1.00"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillTanHei"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillTanHei/bcbebe45fb65b31a47629b4cb1fe7b633036e3c9/License"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "寒蝉团圆体"
+category       = "标题与装饰"
+note           = "由得意黑改造"
+version        = "2.700"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillReunion"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillReunion/b563912bfe50d6a140d6ef3eaf6aecbf281a1821/license"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "余繁细柳体"
+category       = "标题与装饰"
+note           = "程序生成的中文字体"
+version        = "1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/chilingg/yufanxiliu"
+license_url    = "https://raw.githubusercontent.com/chilingg/yufanxiliu/5ee606712a928dd3464e9fb19fd30315f010bd62/LICENSE"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://github.com/chilingg/yufanxiliu/releases/download/v1.0/YuFanXiLiu.otf"
+size_mb        = 4.5
+
+[[more]]
+name           = "余繁真素体"
+category       = "标题与装饰"
+note           = "程序生成的中文字体"
+version        = "1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/chilingg/yufanzhensu"
+license_url    = "https://raw.githubusercontent.com/chilingg/yufanzhensu/c17a71d8af9a11b07f9e228cbf202c5b2df7129f/LICENSE"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://github.com/chilingg/yufanzhensu/releases/download/v1.0/YuFanZhenSu.otf"
+size_mb        = 3.4
+
+[[more]]
+name           = "权衡度量体"
+category       = "标题与装饰"
+note           = "取自清代写本《权衡度量实验考》"
+ai             = "除 338 个原字外由 AI 生成"
+version        = "0.1"
+license        = "MIT"
+official_url   = "https://github.com/kaonashi-tyc/Zi-QuanHengDuLiang"
+license_url    = "https://raw.githubusercontent.com/kaonashi-tyc/Zi-QuanHengDuLiang/72c2d0c37a566cb0b79e8d655b27b65c610efbb0/LICENSE"
+missing        = ""
+pinyin         = "没有"
+download_url   = "https://raw.githubusercontent.com/kaonashi-tyc/Zi-QuanHengDuLiang/72c2d0c37a566cb0b79e8d655b27b65c610efbb0/data/QuanHengDuLiang-v0.1.otf"
+size_mb        = 35.4
+
+[[more]]
+name           = "嗷呜碎瘾黑"
+category       = "标题与装饰"
+note           = "破碎风格黑体"
+version        = "1.0.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/howlingFounts/ShatteredDisplay"
+license_url    = "https://raw.githubusercontent.com/howlingFounts/ShatteredDisplay/a1e11d1fd0f58aa016f1533554c6dfedf6c858da/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/howlingFounts/ShatteredDisplay/a1e11d1fd0f58aa016f1533554c6dfedf6c858da/fonts/otf/HowlShatteredDisplay-Regular.otf"
+size_mb        = 5.7
+
+[[more]]
+name           = "逐浪萌芽字"
+category       = "标题与装饰"
+version        = "1.00"
+license        = "OFL-1.1"
+official_url   = "https://github.com/z01font/ZoomlaMengyas"
+license_url    = "https://raw.githubusercontent.com/z01font/ZoomlaMengyas/9bc592594731bd96998ab45b8e8df1b91c635c5c/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/z01font/ZoomlaMengyas/releases/download/ttf/04_.ZoomlaMengyas.ttf"
+size_mb        = 2.5
+
+[[more]]
+name           = "谐灵附体"
+category       = "标题与装饰"
+note           = "把同音字换成生肖的趣味字体"
+version        = "1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/justfont/AllPunType"
+license_url    = "https://raw.githubusercontent.com/justfont/AllPunType/6a3783ca566ab9a3c7c8a1e896b7647734b62291/LICENSE.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/justfont/AllPunType/releases/download/1.0/AllPunType-Regular.otf"
+size_mb        = 11.8
+
+[[more]]
+name           = "缝合像素"
+category       = "像素与点阵"
+note           = "8、10、12 像素；字体为 OFL，代码为 MIT"
+version        = "2026.11.10"
+license        = "OFL-1.1"
+official_url   = "https://github.com/TakWolf/fusion-pixel-font"
+license_url    = "https://raw.githubusercontent.com/TakWolf/fusion-pixel-font/21bfbcf2abb83cd8b89b243bde192322802170dd/LICENSE-OFL"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "方舟像素"
+category       = "像素与点阵"
+note           = "10、12、16 像素；字体为 OFL，代码为 MIT"
+version        = "2026.11.10"
+license        = "OFL-1.1"
+official_url   = "https://github.com/TakWolf/ark-pixel-font"
+license_url    = "https://raw.githubusercontent.com/TakWolf/ark-pixel-font/e96b09037c98bd8e33f4a7622074d53b8682512d/LICENSE-OFL"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "寒蝉点阵体"
+category       = "像素与点阵"
+note           = "7、16 像素"
+version        = "2.502"
+license        = "OFL-1.1"
+official_url   = "https://github.com/Warren2060/ChillBitmap"
+license_url    = "https://raw.githubusercontent.com/Warren2060/ChillBitmap/f9e3b2f988a2c4107f866aa43c3d61a2b27254d5/License"
+unchecked      = "字体在压缩包里，缺字和拼音没有核对"
+
+[[more]]
+name           = "精品点阵体"
+category       = "像素与点阵"
+note           = "9 像素"
+version        = "1.900"
+license        = "OFL-1.1"
+official_url   = "https://github.com/scott0107000/BoutiqueBitmap9x9"
+license_url    = "https://raw.githubusercontent.com/scott0107000/BoutiqueBitmap9x9/0f343adff9fbc63267d8bcdf2bb5dd32b4d7b701/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://raw.githubusercontent.com/scott0107000/BoutiqueBitmap9x9/0f343adff9fbc63267d8bcdf2bb5dd32b4d7b701/BoutiqueBitmap9x9_1.9.ttf"
+size_mb        = 2.0
+
+[[more]]
+name           = "俐方体 11 号"
+category       = "像素与点阵"
+note           = "11 像素，繁体"
+version        = "1.451"
+license        = "OFL-1.1"
+official_url   = "https://github.com/ACh-K/Cubic-11"
+license_url    = "https://raw.githubusercontent.com/ACh-K/Cubic-11/4c566f7d6cc5c05ee360fe9cff56b5da1fcafd4d/OFL.txt"
+missing        = ""
+pinyin         = "缺 āǎēěīǐūǔǖǘǚǜ"
+download_url   = "https://raw.githubusercontent.com/ACh-K/Cubic-11/4c566f7d6cc5c05ee360fe9cff56b5da1fcafd4d/fonts/ttf/Cubic_11.ttf"
+size_mb        = 2.6
+
+[[more]]
+name           = "美绩点阵体"
+category       = "像素与点阵"
+note           = "8 像素"
+version        = "1.15.2"
+license        = "OFL-1.1"
+official_url   = "https://github.com/ItMarki/MisekiBitmap"
+license_url    = "https://raw.githubusercontent.com/ItMarki/MisekiBitmap/64b102ca30abe4de0733d9e80c0336a148297a2e/LICENSE"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/ItMarki/MisekiBitmap/releases/download/v1.15.2/MisekiBitmap.ttf"
+size_mb        = 2.4
+
+[[more]]
+name           = "人偶仿宋"
+category       = "像素与点阵"
+note           = "16 像素"
+version        = "1.1.2"
+license        = "OFL-1.1"
+official_url   = "https://github.com/yzdnn/RenOuFangSong-16"
+license_url    = "https://raw.githubusercontent.com/yzdnn/RenOuFangSong-16/2ca3a3fe73684d1d3852a1e9f9a37d95992647eb/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/yzdnn/RenOuFangSong-16/releases/download/v1.1.2/RenOuFangSong-16.ttf"
+size_mb        = 4.5
+sha256         = "aa6192abc8fbea8e8e63422d96930922777b4c6876525c2282b55bf9c0f0c7e3"
+
+[[more]]
+name           = "长坂点宋"
+category       = "像素与点阵"
+note           = "16 像素"
+version        = "1.3.2"
+license        = "OFL-1.1"
+official_url   = "https://github.com/yzdnn/ChangBanDianSong-16"
+license_url    = "https://raw.githubusercontent.com/yzdnn/ChangBanDianSong-16/d5c59dbdbe43003a2639516f17c7c016c04c3660/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/yzdnn/ChangBanDianSong-16/releases/download/v1.3.2/ChangBanDianSong-16-SC.ttf"
+size_mb        = 4.2
+sha256         = "24f0a0dd469f9a0a066ef1700b9754636c769ff37385e234312edcaa241dc4a2"
+
+[[more]]
+name           = "八丁饰尾体"
+category       = "像素与点阵"
+note           = "16 像素"
+version        = "1.1.1"
+license        = "OFL-1.1"
+official_url   = "https://github.com/yzdnn/BaDingShiWeiTi-16"
+license_url    = "https://raw.githubusercontent.com/yzdnn/BaDingShiWeiTi-16/4ded6872fb6efda826db506e99c5dd2cfc40509b/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/yzdnn/BaDingShiWeiTi-16/releases/download/v1.1.1/BaDingShiWeiTi-16.ttf"
+size_mb        = 4.1
+sha256         = "c676befbae2ed743b4b05805896ed8dea80a15031da61efb8a75ee46d8e38088"
+
+[[more]]
+name           = "秋叶圆体"
+category       = "像素与点阵"
+note           = "16 像素"
+version        = "1.0.1"
+license        = "OFL-1.1"
+official_url   = "https://github.com/yzdnn/QiuYeYuanTi-16"
+license_url    = "https://raw.githubusercontent.com/yzdnn/QiuYeYuanTi-16/45d831c5cf2e27c19907a7edf02fc2aa1183ce7d/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/yzdnn/QiuYeYuanTi-16/releases/download/v1.0.1/QiuYeYuanTi-16.ttf"
+size_mb        = 4.1
+sha256         = "179b02c56ffc8683dab39a5e54fc5cc1613fb86e8e7b5f255cd674cda2ac03cc"
+
+[[more]]
+name           = "正格点黑"
+category       = "像素与点阵"
+note           = "16 像素"
+version        = "1.1.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/yzdnn/ZhengGeDianHei-16"
+license_url    = "https://raw.githubusercontent.com/yzdnn/ZhengGeDianHei-16/ac81e4b58c34fd38ad1ab7ffe3cae9e0cd3ccd5f/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/yzdnn/ZhengGeDianHei-16/releases/download/v1.1.0/ZhengGeDianHei-16.ttf"
+size_mb        = 3.8
+sha256         = "6ad8293221be772e8eb778a9ba1eb7f45327c8956de892ce35fedf40cdae7269"
+
+[[more]]
+name           = "袖珍像素体"
+category       = "像素与点阵"
+note           = "由 k6x8 衍生"
+version        = "1.0.0"
+license        = "OFL-1.1"
+official_url   = "https://github.com/yzdnn/XiuZhenXiangSuTi"
+license_url    = "https://raw.githubusercontent.com/yzdnn/XiuZhenXiangSuTi/41fc94c12ff63913bc1913ef9de1b290957594bb/OFL.txt"
+missing        = ""
+pinyin         = "齐全"
+download_url   = "https://github.com/yzdnn/XiuZhenXiangSuTi/releases/download/v1.0.0/XiuZhenXiangSuTi.ttf"
+size_mb        = 1.8
+sha256         = "b3b411e5ee458ce31c9da634d9cc2dd98525da04b0adefaf2782ee4a9700c244"
+
+
+# ======== 许可待确认 ========
+
+[[unclear]]
+name           = "喜脉喜欢体"
+official_url   = "https://www.maoken.com/freefonts/22002.html"
+reason         = "说法不一致：字体信息写 OFL，猫啃网发布页写可免费商用但不允许修改。使用前先向作者（字制区）确认"
+
+[[unclear]]
+name           = "宣和瘦金"
+official_url   = "https://github.com/gradetwo/shoujin"
+reason         = "汉字用文鼎公众授权，西文用 Bitstream Vera 条款，代码 MIT"
+
+[[unclear]]
+name           = "九成宫欧楷"
+official_url   = "https://github.com/gradetwo/jiuchenggong"
+reason         = "主协议 OFL，基础汉字轮廓来自文鼎公众授权"
+
+[[unclear]]
+name           = "灵飞清楷"
+official_url   = "https://github.com/gradetwo/lingfei"
+reason         = "汉字用文鼎公众授权，西文用 Bitstream Vera 条款"
+
+[[unclear]]
+name           = "苏轼行书"
+official_url   = "https://github.com/gradetwo/sushi"
+reason         = "汉字用文鼎公众授权，西文用 Bitstream Vera 条款"
+
+[[unclear]]
+name           = "莲生灵光体"
+official_url   = "https://github.com/kim-wing/liansheng-lingguangti"
+reason         = "文鼎公众授权"
+
+[[unclear]]
+name           = "爪迹等宽"
+official_url   = "https://github.com/Carlown/Clawd-Mono"
+reason         = "文鼎公众授权"
+
+[[unclear]]
+name           = "飞花宋体"
+official_url   = "https://github.com/Skr-ZERO/FlyFlowerSong"
+reason         = "只写明沿用字形维基（GlyphWiki）的条款，可自由使用，但不是标准开源许可"
+
+[[unclear]]
+name           = "中文像素字体"
+official_url   = "https://github.com/wixette/dotted-chinese-fonts"
+reason         = "GPL-2.0，条款面向软件，用在标志上的影响没有核实"
+
+[[unclear]]
+name           = "逐浪粗宋"
+official_url   = "https://github.com/z01font/ZoomlaCusong"
+reason         = "仓库里没有任何许可说明"
+
+
+# ======== 查过但没有收 ========
+
+[[excluded]]
+name           = "花馆宋体"
+official_url   = "https://github.com/buwuzhengyedexiaoji/huaguansongti"
+reason         = "只做了不到一百个汉字"
+
+[[excluded]]
+name           = "计划楷"
+official_url   = "https://github.com/Des-Magmeta/PlanKai"
+reason         = "只收扩展区的生僻字，没有常用字"
+
+[[excluded]]
+name           = "莫大毛笔字体"
+official_url   = "https://github.com/max32002/bakudaifont"
+reason         = "缺简体字：核对用的 134 个字里缺 24 个"
+
+[[excluded]]
+name           = "正风毛笔字体"
+official_url   = "https://github.com/max32002/masafont"
+reason         = "缺简体字：核对用的 134 个字里缺 25 个"
+
+[[excluded]]
+name           = "辰宇落雁体"
+official_url   = "https://github.com/Chenyu-otf/chenyuluoyan_thin"
+reason         = "缺简体字：核对用的 134 个字里缺 32 个"
+
+[[excluded]]
+name           = "Charlie 手写体"
+official_url   = "https://github.com/charlie-moomoo/CharlieHandwriting"
+reason         = "缺简体字：核对用的 134 个字里缺 42 个"
+
+[[excluded]]
+name           = "煮豆黑体"
+official_url   = "https://github.com/Buernia/Zhudou-Sans"
+reason         = "只有标点符号"
+
+[[excluded]]
+name           = "简语生活体"
+official_url   = "https://github.com/justfont/AbbrFesFont"
+reason         = "缺简体字：核对用的 134 个字里缺 32 个"
+
+[[excluded]]
+name           = "芫荽"
+official_url   = "https://github.com/ButTaiwan/iansui"
+reason         = "缺简体字"
+
+[[excluded]]
+name           = "粉圆"
+official_url   = "https://github.com/justfont/Huninn"
+reason         = "缺简体字"
+
+[[excluded]]
+name           = "宇文天穹"
+official_url   = "https://github.com/MoonlitOwen/ThenKhung"
+reason         = "缺简体字"
+
+[[excluded]]
+name           = "随峰体"
+reason         = "缺简体字"
+
+[[excluded]]
+name           = "装甲明朝体"
+reason         = "缺简体字"
+
+[[excluded]]
+name           = "The Write Right Font"
+reason         = "缺简体字"
+
+[[excluded]]
+name           = "芫茜雅楷"
+official_url   = "https://github.com/ItMarki/jyunsaikaai"
+reason         = "香港繁体字型，没有核对简体"
+
+[[excluded]]
+name           = "霞鹜新晰黑"
+official_url   = "https://github.com/lxgw/LxgwNeoXiHei"
+reason         = "IPA 开源字体许可，条件和 OFL 不同"
+
+[[excluded]]
+name           = "霞鹜新致宋"
+official_url   = "https://github.com/lxgw/LxgwNeoZhiSong"
+reason         = "IPA 开源字体许可，条件和 OFL 不同"
+
+[[excluded]]
+name           = "霞鹜铭心宋"
+official_url   = "https://github.com/lxgw/LxgwHeartSerif"
+reason         = "IPA 开源字体许可，条件和 OFL 不同"
+
+[[excluded]]
+name           = "霞鹜致宋"
+official_url   = "https://github.com/lxgw/LxgwZhiSong"
+reason         = "IPA 开源字体许可，条件和 OFL 不同"
+
+[[excluded]]
+name           = "霞鹜尚智黑"
+official_url   = "https://github.com/lxgw/LxgwXiHei"
+reason         = "IPA 开源字体许可，条件和 OFL 不同"
+
+[[excluded]]
+name           = "华英明朝"
+official_url   = "https://github.com/GuiWonder/HuayingMincho"
+reason         = "IPA 开源字体许可，条件和 OFL 不同"
+
+[[excluded]]
+name           = "一点明体"
+official_url   = "https://github.com/ichitenfont/I.Ming"
+reason         = "IPA 开源字体许可，条件和 OFL 不同"
+
+[[excluded]]
+name           = "昭源黑体"
+official_url   = "https://github.com/chiron-fonts/chiron-hei-hk"
+reason         = "和思源黑体接近，香港字形"
+
+[[excluded]]
+name           = "LXGW Bright"
+official_url   = "https://github.com/lxgw/LxgwBright"
+reason         = "汉字就是霞鹜文楷"
+
+[[excluded]]
+name           = "霞鹜文楷 TC"
+official_url   = "https://github.com/lxgw/LxgwWenkaiTC"
+reason         = "霞鹜文楷的繁体版"
+
+[[excluded]]
+name           = "优设标题黑"
+reason         = "没有查到开源许可"
+
+[[excluded]]
+name           = "汇文明朝体"
+reason         = "没有查到开源许可"
+
+[[excluded]]
+name           = "江西拙楷"
+reason         = "没有查到开源许可"
+
+[[excluded]]
+name           = "京华老宋体"
+reason         = "没有查到开源许可"
+
+
+# 按谷歌网页版测试，上游版可能更全（JetBrains Mono 就是这样）
+[latin_missing_tones]
+"ǎǐǒǔǖǘǚǜ" = ["Newsreader", "Crimson Pro", "Spectral", "Libre Caslon Text", "Bodoni Moda", "DM Serif Display", "Young Serif", "IBM Plex Serif", "Manrope", "DM Sans", "Work Sans", "Sora", "Red Hat Display", "Raleway", "Jost", "Fira Code"]
+"ǐǒǔǖǘǚǜ" = ["Gloock", "Figtree", "Instrument Sans", "Schibsted Grotesk", "Geist Mono", "Martian Mono"]
+"ǐǒǖǘǚǜ" = ["Lora", "Mulish"]
+"ǎǐǒǖǘǚǜ" = ["Public Sans"]
+"ǖǘǚǜ" = ["Lexend", "Hanken Grotesk"]
