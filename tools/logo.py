@@ -3462,7 +3462,7 @@ def missing_repo_hint() -> str:
     if others:
         return (f"设计仓库 {REPOSITORY_ID}（{rel(PROJECTS)}/）不存在或尚未初始化；用 ./logo repo use {others[0]} 切换本机默认"
                 f"（已登记：{'、'.join(others)}），或用 --repo 指定；确实要重新创建时 ./logo --repo {REPOSITORY_ID} setup")
-    return f"项目仓库 {rel(PROJECTS)}/ 尚未初始化，请先运行 {cli_prefix()} setup"
+    return f"设计仓库 {rel(PROJECTS)}/ 尚未初始化，请先运行 {cli_prefix()} setup"
 
 
 def changed_frozen_slogan(old: bytes, new: bytes) -> bool:
@@ -3568,15 +3568,15 @@ def check_history(warnings: list[str]) -> None:
     found = cache["found"]
     if found:
         more = f" 等 {len(found)} 处" if len(found) > 5 else ""
-        warnings.append(f"项目仓库历史中有提交违反不可变规则（多半是用 --no-verify 绕过了钩子）：{'；'.join(found[:5])}{more}。"
+        warnings.append(f"设计仓库历史中有提交违反不可变规则（多半是用 --no-verify 绕过了钩子）：{'；'.join(found[:5])}{more}。"
                         "历史无法自动修复，请确认是否有意为之")
 
 
-def check_backup(warnings: list[str], *, system_only: bool = False) -> None:
+def check_backup(warnings: list[str], *, system_only: bool = False, projects_label: str = "设计") -> None:
     """两个仓库是否有本机之外的备份：没有远程、没有上游或有未推送的提交时提醒（只读本地记录，不访问网络）。"""
     repos = [("system", "系统")]
     if not system_only and projects_repo_ready():
-        repos.append(("projects", "项目"))
+        repos.append(("projects", projects_label))
     for repo, label in repos:
         if git("rev-parse", "--verify", "HEAD", check=False, repo=repo).returncode != 0:
             continue  # 尚无提交
@@ -3595,6 +3595,9 @@ def check_backup(warnings: list[str], *, system_only: bool = False) -> None:
 # 已生成但尚未填完的文档仍可能使用旧提示。只匹配完整占位行，不把旧标题或已填写的内容当作缺项。
 LEGACY_PLACEHOLDERS = {
     "brief.md": (
+        "- **Logo 中的文字**：（要放进标志的名称，如“ACME”“猫狗”；不放文字写“无”）",
+        "- **参考图**：（已用 ./logo concept 登记的编号，如 001；没有写“无”）",
+        "- **计划的封面平台**：（./logo cover platforms 中的平台 id，如 youtube、xiaohongshu；没有写“无”）",
         "- **核心关键词**：（3–5 个描述品牌性格的形容词，如“可靠、温暖、利落”，设计时转成视觉线索）",
         "- **不喜欢的风格（禁忌）**：（不喜欢的风格，以及要避开的行业常见套路，如金融类的盾牌与上升箭头）",
         "- **中文**：（fonts.toml id，例如 `source-han-sans-sc-bold`；不用写“无”）",
@@ -3603,28 +3606,52 @@ LEGACY_PLACEHOLDERS = {
     "direction.md": (
         "（图形和字体的初步设想，以及要避开的行业套路）",
     ),
+    "concept.md": (
+        "（从这张图中我们提取什么元素进入 SVG 矢量化）",
+    ),
+    "motion-notes.md": (
+        "（按 ./logo motion preview 的关键帧与 GIF 逐项写结论：节奏、首尾、小尺寸、深浅底色、是否表达了 motion.md 的动效含义、是否符合系列动效语言（不属于系列写“不适用”）；没检查的写“未检查”）",
+    ),
     "motion.md": (
         "（用在哪里：README / 网页、社交平台 GIF、视频片头、App 开场动画；一遍多长、播放一次还是循环）",
     ),
     "cover.md": (
+        "- **副标题**：（没有则写“无”）",
         "- **行动号召**：（如“立即订阅”，没有则写“无”）",
     ),
     "release-guide.md": (
         "（品牌名在文字中的标准写法：中文、英文或拼音，大小写、连写或分写，如“印夏 Yìn Xià”）",
+        "- **商标检索**：（是否做过商标检索与近似查询；没做写“未做，正式使用或注册前须由专业机构检索”）",
     ),
     "release.md": (
+        "- **中文**：（随本发布确定的中文标语；没有标语写“无”）",
         "- **拼音**：（带声调的拼音，如 Yìn Xià；没有写“无”）",
         "- **拼音**：（带声调的拼音，逐字分写，如 Yìn xià；标语图按音节注在汉字下方；没有写“无”）",
+        "- **拼音**：（带声调的拼音，逐字分写、全部小写，专名首字母大写；标语图按音节注在汉字下方；没有写“无”）",
+        "- **英文**：（英文标语；没有写“无”）",
+        "- **副标语**：（可选，最多一条，句式不限，用于项目 README、封面文案与宣传，不进标语图；没有写“无”）",
+        "- **副标语拼音**：（副标语的拼音，写法同上；没有写“无”）",
+        "（为什么发起这个发布，比如完成了 A-v004 并确认定稿，现在需要补全各个导出要求的版式）",
     ),
     "series-endorsed.md": (
+        "- **字体**：（fonts.toml id；不用文字写“无”）",
+        "- **家族封面**：（是否需要同时展示多个品牌的封面，用在哪些平台；不需要写“不需要”）",
         "- **背书写法**：（如“cat-dog 出品”）",
         "- **位置与比例**：（背书放在子品牌标志的哪个位置、大小比例）",
         "- **共同的一拍**：（子品牌动效须保留的母品牌动作，如“都以母品牌印章落下收尾”；其余可各自设计；暂不做动态标志写“暂不规定”）",
         "- **节奏**：（一遍的时长范围与缓动；暂不规定写“暂不规定”）",
         "- **含义**：（这一拍对整个系列表达什么；暂不规定写“暂不规定”）",
     ),
+    "series-independent.md": (
+        "（各品牌之间需要刻意区分的地方，避免互相混淆；没有写“无”）",
+        "- **家族封面**：（是否需要同时展示多个品牌的封面，用在哪些平台；不需要写“不需要”）",
+    ),
     "series-unified.md": (
+        "- **主题色分配**：（子品牌可以替换哪个颜色、各子品牌主题色之间如何区分；不换色写“不换色”）",
+        "- **家族封面**：（是否需要同时展示多个品牌的封面，用在哪些平台；不需要写“不需要”）",
+        "- **共同动作**：（全系列动态标志共用的出场与收尾方式，如“图形缩放弹出、名称上滑淡入，最后停在完整标志”；暂不做动态标志写“暂不规定”）",
         "- **节奏**：（一遍的时长范围与缓动，如“0.8–1.5 秒，先快后慢”；暂不规定写“暂不规定”）",
+        "- **含义**：（这套动作对整个系列表达什么；暂不规定写“暂不规定”）",
     ),
 }
 
@@ -3824,7 +3851,7 @@ def check_hooks(warnings: list[str], *, system_only: bool = False) -> None:
         expected["projects"] = (project_hooks_path(), ROOT / ".githooks" / "projects" / "pre-commit")
         gi = PROJECTS / ".gitignore"
         if not gi.exists() or gi.read_bytes() != PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
-            warnings.append(f"{rel(gi)} 与系统模板不一致，运行 {cli_prefix()} setup 更新后在项目仓库提交")
+            warnings.append(f"{rel(gi)} 与系统模板不一致，运行 {cli_prefix()} setup 更新后在设计仓库提交")
     for repo, (hooks_path, script) in expected.items():
         r = git("config", "core.hooksPath", check=False, repo=repo)
         if r.stdout.decode().strip() != hooks_path or not script.is_file() or not os.access(script, os.X_OK):
@@ -3965,7 +3992,7 @@ def build_index() -> str:
 
 
 def render_index(groups: list, solo: list[str]) -> str:
-    header = "| 项目 | 名称 | 阶段 | 方案数 | 已选方案 | 已选设计稿 | 当前发布 | 更新 |"
+    header = "| 项目 | 名称 | 阶段 | 方向数 | 已选方向 | 已选设计稿 | 当前发布 | 更新 |"
     if not groups and not solo:  # 保持初始空看板逐字节一致，旧仓库首次生成时仍能核实来源。
         header = "| 项目 | 名称 | 阶段 | 方向数 | 选定方向 | 选定版本 | 当前发布 | 更新 |"
     lines = ["# 项目看板", "", "<!-- 由 ./logo index 自动生成，请勿手改 -->", ""]
@@ -4461,7 +4488,7 @@ def build_readme() -> str | None:
                     title += "（深色底上用浅色图形）"
                 take.append(f'<a href="{path.relative_to(PROJECTS).as_posix()}">{title}</a>')
         if exists(latest):
-            take.append(f'<a href="{p.slug}/latest/">查看当前文件（<code>latest/</code>）</a>')
+            take.append(f'<a href="{p.slug}/latest/">全部文件（<code>latest/</code>）</a>')
         rows.append(info_row("查看文件", " · ".join(take) or f'<a href="{primary}">主版</a>'))
         if "链接" in extra:
             rows.append(info_row("链接", extra["链接"]))
@@ -4536,12 +4563,12 @@ def cmd_check(a) -> None:
                 raise
             tree_problem = str(e)
     if tree_problem:
-        warnings.append(f"[项目仓库] {tree_problem}，已跳过项目内容检查")
+        warnings.append(f"[设计仓库] {tree_problem}，已跳过项目内容检查")
     elif not system_only and not has_projects:
         if scope == "projects" or a.slug:
             raise LogoError(missing_repo_hint())
         if not other_ready_repos():
-            warnings.append(f"未找到项目仓库 {rel(PROJECTS)}/（运行 {cli_prefix()} setup 初始化），已跳过项目检查")
+            warnings.append(f"未找到设计仓库 {rel(PROJECTS)}/（运行 {cli_prefix()} setup 初始化），已跳过项目检查")
         elif scope != "system":  # 默认仓库不用时不打扰系统提交；手动检查时提示它查的是哪个仓库
             warnings.append(f"{missing_repo_hint()}；本次只检查了系统")
     elif has_projects:
@@ -4601,7 +4628,7 @@ def cmd_check(a) -> None:
             errors.extend(perr)
         else:
             # 系统提交不因项目仓库工作区里未完成的内容被拦截，但要让人看到
-            warnings.extend(f"[项目仓库] {e}" for e in perr)
+            warnings.extend(f"[设计仓库] {e}" for e in perr)
     if not a.slug:
         check_fonts(errors, warnings)
         if scope != "projects":

@@ -8,7 +8,7 @@ description: 印夏 YìnXià 的封面（品牌物料）制作流程，包括立
 # Cover Workflow
 
 > 封面是含 Logo 的品牌物料（构图、文案、图像），生成逻辑与 Logo 资产不同。
-> 封面放在项目仓库 `projects/<slug>/covers/NNN-名称/`，设计稿可以修改（靠 Git 历史追溯）。
+> 封面放在设计仓库的 `projects/<slug>/covers/NNN-名称/`，设计稿可以修改（靠 Git 历史追溯）。
 > 平台与画幅登记见 `./logo cover platforms`（配置 `config/cover-platforms.toml`）。
 
 ## 1. 立项
@@ -37,8 +37,8 @@ description: 印夏 YìnXià 的封面（品牌物料）制作流程，包括立
 
 ## 家族封面（系列项目）
 同时展示多个品牌的封面（产品家族介绍、活动总览等），归属于系列，放在 `projects/_series/<系列名>/covers/`。
-- **先问用户**　按 series.md“系列封面 / 家族封面”的约定，问“这张封面要展示哪些品牌？想突出哪一个？起稿时，这个品牌的标志会更大，封面底色也取自它。”把要突出的品牌（这张封面的主品牌）排在成员列表第一位。
-- 立项：`./logo cover new series:<系列名> <名称> --platforms … --members 主品牌,成员,…`（`--members` 必填、至少两个；成员须属于该系列且已发布）。
+- **先问用户**　按 series.md“系列封面 / 家族封面”的约定，问“这张封面要展示哪些品牌？想突出哪一个？起稿时，这个品牌的标志会更大，封面底色也取自它。”把要突出的品牌排在成员列表第一位。
+- 立项：`./logo cover new series:<系列名> <名称> --platforms … --members 要突出的品牌,其他成员,…`（`--members` 必填、至少两个；成员须属于该系列且已发布）。
 - 设计稿中每个成员一个 Logo 分组 `<g id="logo-<项目>">`，各自按该项目的发布核对，**只能移动、缩放**；起稿已把它们排成一行、避开遮挡区。
 - 其余命令与项目封面相同，把项目名换成 `series:<系列名>`：`asset`、`preview`、`export`、`retarget`、`status`、`list`。
   越界、过小提醒逐个 Logo 给出（如“Logo（food）在 x 上会被遮挡”）；文字转曲所用字体只须在 fonts.toml 登记。
@@ -54,7 +54,7 @@ description: 印夏 YìnXià 的封面（品牌物料）制作流程，包括立
 
 1. 按用户确认的目标预演。下列示例都假设图里没有标志和文字。有文字时把 `--contains-text no` 换成 `--contains-text yes`。
    - 新建单品牌封面用 `./logo cover import <项目> <图片> --platforms x,youtube --contains-logo no --contains-text no --analyze`。系列已登记封面骨架时，先问用户是否套用，再加 `--from-skeleton` 或 `--no-skeleton`。
-   - 新建家族封面用 `./logo cover import series:<系列名> <图片> --platforms x,youtube --members 主品牌,成员 --contains-logo no --contains-text no --analyze`。先向用户确认成员和主品牌。
+   - 新建家族封面用 `./logo cover import series:<系列名> <图片> --platforms x,youtube --members 要突出的品牌,其他成员 --contains-logo no --contains-text no --analyze`。先向用户确认展示哪些品牌、想突出哪一个。
    - 已有封面用 `./logo cover import <项目> <图片> --cover 001 --ratio 3x1 --contains-logo no --contains-text no --analyze`。每次只换一个画幅。已有家族封面把项目换成 `series:<系列名>`，沿用已登记的成员、顺序和发布号，无需再填 `--members` 或 `--platforms`。
 2. **把预演图发给用户**。比例一致的画幅直接铺满。比例不一致时，逐个画幅展示两种效果。裁切铺满（`crop`）会裁掉部分画面，完整放入（`pad`）会保留整张图，在两侧或上下留边。
    已有封面或套用骨架的画幅沿用原稿底色。如果命令提示底色仅作示意，请告知用户，在导入后的封面预览中核对留边和透明区域。

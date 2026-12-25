@@ -88,7 +88,7 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
         letter, num = sel.split("-v")
         newer = [v for v in versions if v.startswith(f"{letter}-v") and v.split("-v")[1] > num]
         if newer:
-            text = f"目前选的是 {sel}。同一方案还有更新的稿件" if human else f"选定版本 {sel} 之后又有新版本"
+            text = f"目前选的是 {sel}。同一方向还有更新的稿件" if human else f"选定版本 {sel} 之后又有新版本"
             add("设计", f"{text}：{'、'.join(newer)}",
                 f"{cli} compare {p.slug} {sel} {' '.join(newer)} 给用户看后决定是否选定")
     if sel and sel != root:
@@ -183,7 +183,7 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
     return sorted(out, key=lambda x: KINDS.index(x["kind"]))
 
 
-def global_todo() -> list[dict]:
+def global_todo(*, human: bool = True) -> list[dict]:
     import covers  # 延迟导入：均依赖 logo
     import importer
     import series
@@ -202,7 +202,7 @@ def global_todo() -> list[dict]:
                 out.append({"kind": "封面", "text": w,
                             "command": f"{logo.cli_prefix()} cover sync-logo {fam.slug} {cdir.name[:3]}"})
     backup: list[str] = []
-    logo.check_backup(backup)
+    logo.check_backup(backup, projects_label="设计" if human else "项目")  # JSON 沿用原文字，避免影响读取方
     out += [{"kind": "备份", "text": w.split("：", 1)[0],
              "command": "告知用户并核对备份目标，未经授权不添加远程或推送"} for w in backup]
     return out
@@ -212,7 +212,7 @@ def cmd_status(a) -> None:
     if not logo.projects_repo_ready():
         raise logo.LogoError(logo.missing_repo_hint())
     projects = [logo.Project(a.slug)] if a.slug else logo.all_projects()
-    data = {"repository": logo.REPOSITORY_ID, "projects": [], "global": [] if a.slug else global_todo()}
+    data = {"repository": logo.REPOSITORY_ID, "projects": [], "global": [] if a.slug else global_todo(human=not a.json)}
     for p in projects:
         try:
             st = p.cfg.get("state", {})

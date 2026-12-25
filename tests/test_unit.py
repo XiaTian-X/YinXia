@@ -337,7 +337,7 @@ class PlaceholderTest(unittest.TestCase):
     def test_append_sections_are_not_required(self):
         notes = logo.template_placeholders("version-notes.md")
         self.assertIn("（这个版本做了什么设计或修改）", notes)
-        self.assertNotIn("（客户或 AI 的自审意见写在这里）", notes)  # 位于“追加区”
+        self.assertNotIn("（用户意见写在这里）", notes)  # 位于“追加区”
         self.assertNotIn("（对生成的版式的评审意见）", logo.template_placeholders("release.md"))
 
     def test_every_doc_template_has_placeholders(self):
@@ -361,8 +361,15 @@ class PlaceholderTest(unittest.TestCase):
              "- **表示方式**：（名称本身能看出品牌关系吗？还需要加什么文字或图形？）"),
             ("x/covers/001-a/cover.md", "- **行动号召**：（如“立即订阅”，没有则写“无”）",
              "- **行动号召**：（希望读者看完后做什么？填入封面上引导读者行动的短句，例如“立即订阅”。没有则填“无”）"),
+            ("x/brief.md", "- **参考图**：（已用 ./logo concept 登记的编号，如 001；没有写“无”）",
+             "- **参考图**：（已用 ./logo concept 登记的编号，如 001。没有则填“无”）"),
+            ("x/releases/r1/release.md", "- **英文**：（英文标语；没有写“无”）", "- **英文**：（英文标语。没有则填“无”）"),
+            ("x/releases/r1/guide.md", "- **商标检索**：（是否做过商标检索与近似查询；没做写“未做，正式使用或注册前须由专业机构检索”）",
+             "- **商标检索**：（是否做过商标检索与近似查询。没做时填“未做，正式使用或注册前须由专业机构检索”）"),
+            ("_series/x/series.md", "- **含义**：（这套动作对整个系列表达什么；暂不规定写“暂不规定”）",
+             "- **含义**：（这套动作对整个系列有什么含义？还没约定时填“暂不规定”）"),
         ):
-            with self.subTest(path=path):
+            with self.subTest(path=path, old=old):
                 for line in (old, current):
                     self.assertEqual(logo.unfilled_placeholders(path, line), [line])
                     self.assertEqual(logo.unfilled_placeholders(path, line.split("：")[0] + "：无"), [])
@@ -372,9 +379,23 @@ class PlaceholderTest(unittest.TestCase):
             ("x/directions/A-test/direction.md", "direction.md", "（图形和字体的初步设想，以及要避开的行业套路）"),
             ("x/motions/001-a/motion.md", "motion.md",
              "（用在哪里：README / 网页、社交平台 GIF、视频片头、App 开场动画；一遍多长、播放一次还是循环）"),
+            ("x/concepts/001-a.md", "concept.md", "（从这张图中我们提取什么元素进入 SVG 矢量化）"),
+            ("x/releases/r1/release.md", "release.md",
+             "（为什么发起这个发布，比如完成了 A-v004 并确认定稿，现在需要补全各个导出要求的版式）"),
+            ("_series/x/series.md", "series-independent.md", "（各品牌之间需要刻意区分的地方，避免互相混淆；没有写“无”）"),
         ):
             self.assertNotIn(old, logo.template_text(template))
             self.assertEqual(logo.unfilled_placeholders(path, old), [old])
+
+    def test_legacy_prompts_differ_from_current_templates(self):
+        # 表里若留着仍在用的提示，或模板名写错，旧提示就起不到识别作用。
+        names = {tpl for _, tpl in logo.DOC_TEMPLATES}
+        for template, lines in logo.LEGACY_PLACEHOLDERS.items():
+            with self.subTest(template=template):
+                self.assertIn(template, names)
+                self.assertEqual(len(lines), len(set(lines)))
+                self.assertFalse(set(lines) & set(logo.template_text(template).splitlines()))
+                self.assertLessEqual(set(lines), set(logo.template_placeholders(template)))
 
     def test_fill_doc_clears_all_placeholders(self):
         for pat, tpl in logo.DOC_TEMPLATES:
@@ -415,6 +436,7 @@ class BriefCompletenessTest(unittest.TestCase):
     def test_legacy_brief_hints_with_edited_spacing_are_not_answers(self):
         for label, hint in (("中文", "（fonts.toml id，例如 `source-han-sans-sc-bold`；不用写“无”）"),
                             ("英文", "（fonts.toml id，例如 `inter`；不用写“无”）"),
+                            ("Logo 中的文字", "（要放进标志的名称，如“ACME”“猫狗”；不放文字写“无”）"),
                             ("核心关键词", "（3–5 个描述品牌性格的形容词，如“可靠、温暖、利落”，设计时转成视觉线索）")):
             for colon in ("： ", " :  "):
                 with self.subTest(label=label, colon=colon):

@@ -255,7 +255,7 @@ def cover_cfg_text(cfg: dict) -> str:
     if c.get("skeleton"):  # 套用的系列封面骨架，及套用时各份骨架设计稿的版式指纹（骨架修改后据此提醒）
         shas = ", ".join(f"{q(k)} = {q(v)}" for k, v in c.get("skeleton_sha", {}).items())
         skeleton = f'skeleton = {q(c["skeleton"])}\nskeleton_sha = {{ {shas} }}\n'
-    if "members" in c:  # 家族封面：各成员及其所用发布（第一个为主品牌）
+    if "members" in c:  # 家族封面：各成员及其所用发布（第一个是要突出的品牌）
         rels = ", ".join(f"{q(k)} = {q(v)}" for k, v in c["releases"].items())
         used = f'members = {lst(c["members"])}\nreleases = {{ {rels} }}\n'
     else:
@@ -1504,7 +1504,7 @@ def place_logo(on_ratio: list[dict], canvas: dict, aspect: float, fill: float):
 
 
 def backdrop_color(p: "logo.Project") -> str:
-    """封面起稿与导入预演使用同一品牌底色。家族封面传入主品牌。"""
+    """封面起稿与导入预演使用同一品牌底色。家族封面传入要突出的品牌。"""
     try:
         return logo.app_background(p)
     except logo.LogoError:
@@ -1525,13 +1525,13 @@ def starter_svg(p: "logo.Project", ldir: Path, rid: str, layout: str, mode: str,
             f'  {guides_xml(on_ratio, canvas)}\n</svg>\n'), note
 
 
-FAMILY_MAIN = 1.25  # 家族封面中主品牌（第一个成员）的 Logo 高度是其他成员的倍数
+FAMILY_MAIN = 1.25  # 家族封面中要突出的品牌（第一个成员）的 Logo 高度是其他成员的倍数
 FAMILY_GAP = 0.3    # 相邻 Logo 的间距（相对基准高度）
 
 
 def family_starter(fam: Family, logos: list[tuple["logo.Project", Path, str]], on_ratio: list[dict],
                    canvas: dict) -> tuple[str, str | None]:
-    """家族封面起稿：各成员 Logo 在共同安全区顶部排成一行（主品牌更大），底色取主品牌；
+    """家族封面起稿：各成员 Logo 在共同安全区顶部排成一行（要突出的品牌更大），底色也取自它；
     按各 Logo 的实际图形高度保证手机显示的最小高度，整行依次尝试居中、靠右、靠左以避开遮挡区。"""
     bg = backdrop_color(logos[0][0])
     texts = [logo.layout_mode_text(p, ldir, logo.mark_layout(ldir), logo.icon_mode(p)) for p, ldir, _ in logos]
@@ -1591,7 +1591,7 @@ def family_members(fam: Family, a) -> tuple[list[str], dict[str, str]]:
     if a.release or a.from_skeleton or a.no_skeleton:
         raise logo.LogoError("家族封面的 Logo 取各成员的当前发布，不使用 --release 与封面骨架")
     if not a.members:
-        raise logo.LogoError("家族封面须用 --members 指定成员（先问用户展示哪些品牌、以谁为主；第一个为主品牌），"
+        raise logo.LogoError("家族封面须用 --members 指定成员（先问用户展示哪些品牌、想突出哪一个，把要突出的品牌排第一），"
                              f"如 --members brand,food")
     members = member_slugs(a.members)
     if len(members) < 2:
@@ -1629,7 +1629,7 @@ def create_family_cover(fam: Family, a, members: list[str], releases: dict[str, 
     used = "、".join(f"{s} {r}" for s, r in releases.items())
     logo.write_new(cdir / "cover.md", logo.render_template(
         "cover.md", id=cid, title=a.title or a.name, platforms="、".join(plats[t]["name"] for t in targets),
-        release=f"{used}（家族封面，主品牌 {members[0]}）", date=logo.today(), skeleton="无"))
+        release=f"{used}（家族封面，突出 {members[0]}）", date=logo.today(), skeleton="无"))
     for key, text in texts.items():
         (cdir / f"{key}.svg").write_text(text, encoding="utf-8")
     print(f"已创建家族封面：{logo.rel(cdir)}（画幅：{', '.join(need)}；成员：{used}）")

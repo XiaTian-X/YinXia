@@ -1220,7 +1220,7 @@ class ReadmeTest(unittest.TestCase):
         self.assertIn('src="demo/latest/demo-primary-latest.svg"', text)
         self.assertIn('<b>查看文件</b>', text)
         self.assertIn('href="demo/latest/demo-primary-reversed-latest.svg">反白（深色底上用浅色图形）</a>', text)
-        self.assertIn('href="demo/latest/">查看当前文件（<code>latest/</code>）</a>', text)
+        self.assertIn('href="demo/latest/">全部文件（<code>latest/</code>）</a>', text)
         self.assertEqual(ws.commit("projects", "[demo] latest").returncode, 0)
         ws.new_project("alpha")  # 未发布的品牌排在已发布的之后，即使短名靠前
         text = self.readme.read_text(encoding="utf-8")
