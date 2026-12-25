@@ -50,8 +50,10 @@ class SnippetSizeTest(unittest.TestCase):
             doc.write_text(field + "主标志宽度不小于 160px（印刷 40mm）。建议宽度 320px。")
             self.assertEqual(logo.snippet_height(folder, False), (128, 160))
             self.assertEqual(logo.snippet_height(folder, True), (160, 160))
+            self.assertEqual(logo.snippet_height(folder, False, 96), (128, 160))  # 首页信息表：默认 96，不足时放大
             doc.write_text(field + "主标志宽度不小于 72px。头像上传尺寸不小于 400px。")
             self.assertEqual(logo.snippet_height(folder, True), (120, 72))
+            self.assertEqual(logo.snippet_height(folder, False, 96), (96, 72))
             for value in ("印刷尺寸 200mm，图标 300px", "主标志宽度不小于 200mm", "主标志宽度建议 200px"):
                 doc.write_text(field + value)
                 self.assertEqual(logo.snippet_height(folder, True), (120, None))

@@ -212,7 +212,7 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
 展示卡是**宣传资料**：设计仓库首页的头图，仅供展示，不是标志或标志组合版式。它按封面流程管理（`readme` / `readme-narrow` 平台，见 cover-workflow 技能“首页展示卡”一节），起稿沿用原展示卡版式：标志居中，其下是朱色短线和生效标语图的各行，宽版和窄版（640 px 以下）各有浅色稿和可选的深色稿。
 1. 先问用户：首页头图要不要带标语、浅色底与可选深色底、短线颜色（色板色名）。深色稿要用独立标语图的深色版 `tagline.dark.svg`（`./logo tagline dark`，4.7 节）。有 `slogan.svg` 时起稿直接嵌入它，不另放标语。
 2. 起稿、预览（**图发给用户**）、上线后，`./logo cover select <slug> <编号> --readme --decision <编号>` 设为首页头图（只记这一处；换头图要新的决策记录，取消用 `--readme --clear`）。
-3. `./logo latest <slug>` 把设计稿去掉参考线写入 `latest/<slug>-card[-narrow][-dark]-latest.svg`，再 `./logo index`，首页头图换成 `<picture>`，不再显示头图下的标语图。与封面一起提交。
+3. `./logo latest <slug>` 把设计稿去掉参考线写入 `latest/<slug>-card[-narrow][-dark]-latest.svg`，再 `./logo index`，首页头图换成 `<picture>`，不再显示头图下的标语图。信息表第一行放主版原件，显示宽度不小于 `guide.md` 规定的最小宽度。与封面一起提交。
 4. `[readme.hero]` 与首页头图封面不能同时指定同一品牌（check 报冲突）。旧的 `repository.toml` `[readme.card]` 已废弃，check 与 `index` 会报错并给出迁移步骤。
 5. 出新发布或换了生效的标语图后，首页头图封面须 `./logo cover sync-logo` 跟上（check 报错），预览给用户看后重新 `./logo latest`。宣传资料不自动列入使用声明，是否对外授权由许可人决定。
 
