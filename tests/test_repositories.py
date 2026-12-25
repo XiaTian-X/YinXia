@@ -98,6 +98,22 @@ class RepositoriesTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("暂存区包含多个品牌", result.stdout)
 
+    def test_commit_check_keeps_board_order_for_prefix_slugs(self):
+        # 短名互为前缀：foo-bar/ 的文件路径排在 foo/ 前面，但看板按短名排序，提交钩子须用同样的顺序。
+        path = self.repo("team")
+        self.cli("team", "series", "new", "family", "--name", "Family", "--architecture", "independent")
+        fill_doc(path / "_series/family/series.md")
+        with (path / "repository.toml").open("a", encoding="utf-8") as f:
+            f.write('\n[readme]\ntitle = "Team"\n')
+        self.brand("team", "foo")  # brand() 会经提交钩子核对看板和首页
+        self.brand("team", "foo-bar")
+        for slug in ("foo", "foo-bar"):
+            self.cli("team", "series", "add", "family", slug, "--role", "sub")
+        self.cli("team", "index")
+        self.commit(path, "join series")
+        board = (path / "PROJECTS.md").read_text(encoding="utf-8")
+        self.assertLess(board.index("(foo/"), board.index("(foo-bar/"))
+
     def test_inbox_is_reserved_and_cannot_be_force_committed(self):
         path = self.repo("alpha")
         self.assertIn("收件箱保留", self.cli("alpha", "new", "inbox", ok=False).stderr)

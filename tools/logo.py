@@ -636,8 +636,9 @@ class Project:
 
 def all_projects() -> list[Project]:
     if STAGED_CHECK:
-        return [Project(path.split("/")[0]) for path in sorted(staged_project_paths())
-                if re.fullmatch(r"[^/]+/project\.toml", path)]
+        # 先取短名再排序，与工作区一致：按完整路径排时 “foo-bar/” 会排在 “foo/” 前面，看板就对不上。
+        return [Project(slug) for slug in sorted(path.split("/")[0] for path in staged_project_paths()
+                                                 if re.fullmatch(r"[^/]+/project\.toml", path))]
     if not PROJECTS.exists():
         return []
     return [Project(p.name) for p in sorted(PROJECTS.iterdir()) if p.name != "inbox" and (p / "project.toml").exists()]
