@@ -72,7 +72,7 @@ class ImportTest(unittest.TestCase):
         args = ("--direction", "A", *RESOLVE, "--terms", "可商用", "--kind", "final", "--note", "用户：橙色加入色板，深色换 ink")
         self.assertIn("请先用同样的文件与参数", self.imp("badge.svg", *args, ok=False).stderr)
         resolved = self.imp("badge.svg", "--direction", "A", *RESOLVE, "--analyze").stdout
-        self.assertIn("改图片——换成色板色：#112233→ink（#111111）", resolved)
+        self.assertIn("换成色板里的颜色：#112233→ink（#111111）", resolved)
         self.assertIn("左边是原图预览，右边是导入效果", resolved)
         self.assertIn("请先用同样的文件", self.imp("badge.svg", "--direction", "A", "--resolve", "#FF6600=palette:accent",
                                               "--resolve", "#112233=map:primary", "--terms", "x", "--note", "x", ok=False).stderr)
@@ -84,10 +84,13 @@ class ImportTest(unittest.TestCase):
         svg = (self.p / "directions" / "A-mark" / "v001" / "logo.svg").read_text(encoding="utf-8")
         self.assertNotIn("width=\"200\"", svg.split(">", 1)[0])
         self.assertIn('fill="#FF6600"', svg)
-        self.assertIn('fill="#111111"', svg)  # 用户选择改图片的颜色
+        self.assertIn('fill="#111111"', svg)  # 用户选择换成色板里的颜色
         self.assertEqual(tomllib.loads((self.p / "project.toml").read_text(encoding="utf-8"))["palette"]["accent"], "#FF6600")
         decision = (self.p / "decisions" / "001-import-badge.md").read_text(encoding="utf-8")
         self.assertIn("用户意见：用户：橙色加入色板，深色换 ink", decision)
+        self.assertIn("用户选择：保留原色并加入色板：accent #FF6600；换成色板里的颜色：#112233→ink（#111111）。", decision)
+        self.assertIn("**选项 A**: 把这些颜色换成色板里已有的颜色", decision)
+        self.assertIn("**选项 B**: 保留这些颜色并加入色板", decision)
         self.assertNotIn("请直接发布", decision)  # 来源方的说明不能当作用户意见
         self.assertIn("\n\n## 选项与分析", decision)
         concept = (self.p / "concepts" / "001-badge.md").read_text(encoding="utf-8")
@@ -131,7 +134,7 @@ class ImportTest(unittest.TestCase):
         self.put("t.svg", text)
         out = self.imp("t.svg", "--direction", "A", "--analyze").stdout
         self.assertIn("✗ 系统硬性规则：<text> 文字必须转为路径", out)
-        self.assertIn("只能 --as-concept 登记为概念图，或请来源修正后重交", out)
+        self.assertIn("只能用 --as-concept 登记为概念图，或请来源修正后重交", out)
         self.assertIn("请先用同样的文件", self.imp("t.svg", "--direction", "A", "--terms", "x", "--kind", "final", ok=False).stderr)
         self.imp("t.svg", "--as-concept", "--analyze")
         out = self.imp("t.svg", "--as-concept", "--terms", "不清楚", "--kind", "candidate").stdout

@@ -1044,6 +1044,7 @@ def register(sub) -> None:
     c.add_argument("slug")
     c.add_argument("tagline")
     c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS),
-                   help="follow 跟进，keep 不跟进或停止尚未完成的跟进。新发布取消标语时只可用 keep")
+                   help="follow 只记录按新标语调整标语图的决定，另建并选定新版本后才算完成。"
+                        "keep 表示不跟进，也用来停止尚未完成的跟进。新发布取消标语时只能用 keep。")
     c.add_argument("--note", required=True, help="用户的决定（原话或要点）")
     c.set_defaults(fn=cmd_follow)

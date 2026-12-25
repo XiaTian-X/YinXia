@@ -162,7 +162,7 @@ def check_transitions(p: "logo.Project", hits: list[tuple[Path, dict]], read, *,
         raise logo.LogoError(f"{logo.rel(min(unchanged))}/cover.md: 选定新头图前缺少原头图的撤下记录")
     if missing := switches - choices:
         cdir, ref = next(iter(missing))
-        raise logo.LogoError(f"{logo.rel(cdir)}/cover.md: 换卡两端须一起记录，缺少引用 {ref} 的首页头图选定记录")
+        raise logo.LogoError(f"{logo.rel(cdir)}/cover.md: 更换展示卡时，新旧两张封面的记录要一起提交。这里缺少引用 {ref} 的首页头图选定记录")
     # 新起稿尚未提交时，封面整个消失也不能视为明确取消。旧版自动排版卡没有封面 Logo 分组。
     if not current and not cleared and not check_decisions:
         copies = (read(p.dir / "latest" / card_name(p.slug, size, dark)) or b""

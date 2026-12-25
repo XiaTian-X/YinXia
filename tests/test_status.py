@@ -47,7 +47,7 @@ class StatusTest(unittest.TestCase):
         self.assertIn("选定版本 A-v001 尚未发布", texts(todo(ws, "solo")))
         out = ws.logo("status").stdout
         self.assertIn("请把待办讲给用户，问从哪一项开始", out)
-        self.assertIn("项目仓库没有配置远程仓库", out)  # 全局：备份
+        self.assertIn("设计仓库没有配置远程仓库", out)  # 全局：备份
         self.assertIn("未经授权不添加远程或推送", out)
 
     def test_backup_without_upstream_does_not_suggest_a_push(self):
@@ -56,6 +56,8 @@ class StatusTest(unittest.TestCase):
         item = next(t for t in data["global"] if "项目仓库当前分支没有设置上游" in t["text"])
         self.assertIn("未经授权", item["command"])
         self.assertNotIn("push", item["text"] + item["command"])
+        # JSON 沿用原文字，给人看的输出统一称“设计仓库”
+        self.assertIn("设计仓库当前分支没有设置上游", self.ws.logo("status").stdout)
 
     def test_named_repo_review_keeps_other_staged_changes(self):
         ws = self.ws
@@ -158,7 +160,7 @@ logo.main(["status", "solo", "--json"])
         items = texts(todo(ws, "solo"))
         self.assertIn("选定版本 A-v001 之后又有新版本：A-v002", items)
         self.assertNotIn("尚未选定", items)
-        self.assertIn("目前选的是 A-v001。同一方案还有更新的稿件：A-v002", ws.logo("status", "solo").stdout)
+        self.assertIn("目前选的是 A-v001。同一方向还有更新的稿件：A-v002", ws.logo("status", "solo").stdout)
         ws.logo("state", "solo", "stage=paused")
         self.assertEqual(todo(ws, "solo")[0]["text"], "项目已暂停（以下待办供恢复时参考）")
 

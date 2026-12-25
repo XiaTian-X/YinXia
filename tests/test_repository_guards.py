@@ -224,7 +224,7 @@ class RepositoryGuardsTest(unittest.TestCase):
                 self.assertNotIn('Traceback', r.stderr)
         self.assertFalse(ws.projects.exists())  # 不往已删除的目录里写看板或系列
         hook = ws.logo('--repo', 'default', 'check', '--staged', '--scope', 'system').stdout
-        self.assertNotIn('未找到项目仓库', hook)  # 系统提交不再提醒有意不用的默认仓库
+        self.assertNotIn('未找到设计仓库', hook)  # 系统提交不再提醒有意不用的默认仓库
         self.assertIn('本次只检查了系统', ws.logo('check').stdout)
         self.assertIn('未创建设计仓库 default', ws.logo('setup').stdout)
         self.assertFalse(ws.projects.exists())

@@ -560,19 +560,19 @@ class BackupTest(GuardBase):
         ws = self.ws
         out = ws.logo("check").stdout
         self.assertIn("系统仓库没有配置远程仓库", out)
-        self.assertIn("项目仓库没有配置远程仓库", out)
+        self.assertIn("设计仓库没有配置远程仓库", out)
         bare = ws.tmp / "projects-remote.git"
         ws.git("projects", "init", "-q", "--bare", str(bare))
         ws.git("projects", "remote", "add", "origin", str(bare))
-        self.assertIn("项目仓库当前分支没有设置上游", ws.logo("check").stdout)
+        self.assertIn("设计仓库当前分支没有设置上游", ws.logo("check").stdout)
         ws.git("projects", "push", "-q", "-u", "origin", "main")
         out = ws.logo("check").stdout
-        self.assertNotIn("项目仓库没有配置远程仓库", out)
-        self.assertNotIn("项目仓库当前分支", out)
+        self.assertNotIn("设计仓库没有配置远程仓库", out)
+        self.assertNotIn("设计仓库当前分支", out)
         self.assertNotIn("尚未推送", out)
         ws.new_version()
         self.assertCommitted(ws.commit("projects", "[demo] A-v002"))
-        self.assertIn("项目仓库有 1 个提交尚未推送到 origin/main", ws.logo("check").stdout)
+        self.assertIn("设计仓库有 1 个提交尚未推送到 origin/main", ws.logo("check").stdout)
 
 
 class FontUsageTest(GuardBase):
@@ -772,7 +772,7 @@ logo.main(["check", "--system-only"] + {mode!r})
 """)
             self.assertIn("检查通过", text)
             self.assertIn("字体文件未下载", text)
-            self.assertNotIn("项目仓库", text)
+            self.assertNotIn("设计仓库", text)
         self.ws.write(".yinxia/repositories.toml", "[bad")
         self.assertIn("检查通过", self.ws.logo("check", "--system-only").stdout)
 
@@ -827,7 +827,7 @@ class RepoSplitTest(GuardBase):
         self.ws.write("README.md", self.ws.read("README.md") + "\n<!-- note -->\n")
         r = self.ws.commit("system", "docs")
         self.assertCommitted(r)
-        self.assertIn("[项目仓库]", r.stdout + r.stderr)
+        self.assertIn("[设计仓库]", r.stdout + r.stderr)
 
     def test_system_commit_not_blocked_by_broken_project_config(self):
         (self.p / "project.toml").write_text("[project\nname = ", encoding="utf-8")
@@ -854,7 +854,7 @@ class SystemAloneTest(unittest.TestCase):
         ws = Workspace(setup=False)
         self.addCleanup(ws.cleanup)
         r = ws.logo("check")
-        self.assertIn("未找到项目仓库", r.stdout)
+        self.assertIn("未找到设计仓库", r.stdout)
         self.assertIn("检查通过", r.stdout)
         self.assertIn("请先运行 ./logo setup", ws.logo("new", "x", ok=False).stderr)
         ws.logo("setup")

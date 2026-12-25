@@ -2,8 +2,8 @@
 
 原则：导入默认原样保留，不主动修改。
 - 外观不变的格式整理（去写死的宽高、编辑器元数据、CSS 类展开、颜色写法统一）可以自动做，但须逐像素核对外观一致；
-- 系统硬性规则（脚本、外链、内嵌位图、未转曲文字等）项目规范也改不了：只能登记为概念图，或请来源修正后重交；
-- 与项目规范冲突（颜色不在色板）逐项由用户决定：改图片（换成色板色）还是改项目规范（加入色板），并留下决策记录。
+- 系统硬性规则（脚本、外链、内嵌位图、未转曲文字等）改项目规范也不能放行：只能登记为概念图，或请来源修正后重交；
+- 与项目规范冲突（颜色不在色板）逐项由用户决定：换成色板里的颜色，还是保留原色并加入色板，并留下决策记录。
 以导入的图初始化新项目时没有冲突，只是用它补全项目信息（色板）。
 
 入口：文件路径，或系统根目录的收件箱 inbox/（不进任何仓库）；旁边可放来源说明 <文件>.import.toml。
@@ -441,17 +441,18 @@ def report_lines(rep: dict, init: bool) -> list[str]:
     for h in rep["hard"]:
         lines.append(f"✗ 系统硬性规则：{h}")
     if rep["hard"] and not rep["as_concept"]:
-        lines.append("  → 这些问题项目规范也改不了：只能 --as-concept 登记为概念图，或请来源修正后重交")
+        lines.append("  → 改项目规范也不能放行这些问题。只能用 --as-concept 登记为概念图，或请来源修正后重交")
     if rep.get("external"):
         lines.append(f"外部引用 {rep['external']} 处（指向本机文件或网址）：渲染与存档时一律剔除，存档图不含这些被引用的内容")
     if rep["palette_add"]:
-        lines.append(("色板（取自图中颜色）：" if init else "改项目规范——加入色板：")
+        lines.append(("色板（取自图中颜色）：" if init else "保留原色并加入色板：")
                      + "、".join(f"{k} {v}" for k, v in rep["palette_add"].items()))
     if rep["mapped"]:
-        lines.append("改图片——换成色板色：" + "、".join(f"{c}→{n}（{v}）" for c, (n, v) in rep["mapped"].items()))
+        lines.append("换成色板里的颜色：" + "、".join(f"{c}→{n}（{v}）" for c, (n, v) in rep["mapped"].items()))
     if rep["unresolved"]:
         lines.append("需要用户决定（颜色不在色板中）：" + "、".join(rep["unresolved"]))
-        lines.append("  → 逐个问用户：改图片 --resolve \"#RRGGBB=map:色板色名\"，或改项目规范 --resolve \"#RRGGBB=palette:新色名\"")
+        lines.append("  → 逐个问用户：换成色板里的颜色用 --resolve \"#RRGGBB=map:色板色名\"，"
+                     "保留原色并加入色板用 --resolve \"#RRGGBB=palette:新色名\"")
     return lines
 
 
@@ -489,7 +490,7 @@ def check_init(p: "logo.Project") -> None:
 
 
 def apply_palette(p: "logo.Project", add: dict[str, str], init: bool) -> None:
-    """改项目规范：新颜色加入色板；初始化时色板与配色模式整体取自图中颜色，App 底色取第一个颜色。"""
+    """保留原色时把新颜色加入色板；初始化时色板与配色模式整体取自图中颜色，App 底色取第一个颜色。"""
     import series  # 延迟导入：series.py 依赖 logo
     text = logo.read_utf8(p.toml_path)
     if init:
@@ -526,8 +527,8 @@ def write_decision(p: "logo.Project", name: str, meta: dict, rep: dict, note: st
     text = fill_line(text, "（在什么情况下需要做这个决定）",
                      f"导入外部设计 {name}（来源：{logo.md_inline(meta['source'])}，{KINDS[meta['kind']]}）时，"
                      f"颜色 {conflicts} 不在项目色板中。")
-    text = fill_line(text, "1. **选项 A**:", "1. **选项 A**: 改图片——把这些颜色换成现有色板颜色，保持项目规范不变")
-    text = fill_line(text, "2. **选项 B**:", "2. **选项 B**: 改项目规范——把这些颜色加入色板，保持图片原样")
+    text = fill_line(text, "1. **选项 A**:", "1. **选项 A**: 把这些颜色换成色板里已有的颜色，项目规范不变")
+    text = fill_line(text, "2. **选项 B**:", "2. **选项 B**: 保留这些颜色并加入色板，项目规范随之更新")
     text = fill_line(text, "（选择了哪个，为什么，有哪些取舍）", f"用户选择：{chosen}。用户意见：{note}")
     logo.write_new(f, text)
     (ddir / ".gitkeep").unlink(missing_ok=True)
@@ -663,7 +664,7 @@ def cmd_import(a) -> None:
         notes = vdir / "notes.md"
         notes.write_text(fill_line(logo.read_utf8(notes), "（这个版本做了什么设计或修改）", "\n".join(summary)),
                          encoding="utf-8")
-        md.write_text(fill_line(logo.read_utf8(md), "（从这张图中我们提取什么元素进入 SVG 矢量化）",
+        md.write_text(fill_line(logo.read_utf8(md), "（这张图里的哪些元素要用进标志？画成 SVG 时怎么处理？）",
                                 f"外部导入的设计原件，经格式整理后成为 {vid}（见下方“导入来源”）。"), encoding="utf-8")
         print(f"已创建版本：{vid} → {logo.rel(vdir)}（请与用户一起补写 notes.md 的“理念体现”“自查”）")
     if changes_spec:

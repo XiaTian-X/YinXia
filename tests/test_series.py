@@ -296,7 +296,7 @@ class SeriesTest(SeriesBase):
         self.assertIn("## 系列：Pets（pets，背书型）", board)
         section = board.split("## 系列：Pets")[1]
         self.assertIn("按系列约定用名称、文字或图形表明与母品牌的关系", section)
-        self.assertIn("方案数 | 已选方案 | 已选设计稿 | 当前发布", section)
+        self.assertIn("方向数 | 已选方向 | 已选设计稿 | 当前发布", section)
         self.assertEqual(board.count("阶段为 `releasing`"), 1)
         self.assertLess(section.index("[brand]"), section.index("[a-food]"))  # 母品牌在前
         self.assertIn("| [brand](brand/brief.md) | 母品牌 |", section)

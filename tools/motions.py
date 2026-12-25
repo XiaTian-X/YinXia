@@ -1202,6 +1202,7 @@ def register(sub) -> None:
     c = ss.add_parser("follow", help="标志出新发布后，记录动态标志是否跟进（用户的决定）")
     c.add_argument("slug")
     c.add_argument("motion")
-    c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS), help="follow 跟进 / keep 不跟进")
+    c.add_argument("--result", required=True, choices=list(FOLLOW_RESULTS),
+                   help="follow 只记录按新标志调整动画的决定，另建并选定新版本后才算完成。keep 表示沿用现有设计。")
     c.add_argument("--note", required=True, help="用户的决定（原话或要点）")
     c.set_defaults(fn=cmd_follow)
