@@ -4158,6 +4158,12 @@ NOTICE_ASSET_RE = re.compile(r"[a-z0-9-]+/releases/r\d+")  # 使用声明逐项�
 NOTICE_ANCHOR = "yinxia-usage-notice"  # 不依赖 GitHub 为同名标题分配的序号
 
 
+def download_prompt(text: str) -> str:
+    """取得原件前的提示行：提示与“详见使用声明”连成通顺的句子，提示末尾没有句号时补上。"""
+    joint = "" if text.endswith(("。", "！", "？")) else " " if text.endswith((".", "!", "?")) else "。"
+    return f"> {text}{joint}详见[使用声明](#{NOTICE_ANCHOR})。"
+
+
 def brand_anchor(slug: str) -> str:
     """品牌的固定锚点：由短名生成，不随展示名或 GitHub 的标题锚点规则变化（品牌导航与系列表都链接到它）。"""
     return f"brand-{slug}"
@@ -4428,7 +4434,7 @@ def build_readme() -> str | None:
             lines += [f'<a name="{html.escape(anchor)}"></a>', ""]
         lines += [f"### {markdown_text(names[p.slug])}", ""]
         if p.slug in prompts and (rid or cfg.get("links", {}).get(p.slug)):
-            lines += [f"> {prompts[p.slug]} [使用声明](#{NOTICE_ANCHOR})", ""]
+            lines += [download_prompt(prompts[p.slug]), ""]
         if p.slug in heroes and p.slug in card_cfgs:
             raise LogoError(f"repository.toml [readme.hero] {p.slug} 与首页头图封面冲突：头图只记一处，"
                             f"删掉 [readme.hero] 中的 {p.slug}，或 {cli_prefix()} cover select {p.slug} --readme --clear --decision <编号>")
@@ -4466,8 +4472,8 @@ def build_readme() -> str | None:
         rows = []
         if p.slug in card_cfgs:  # 展示卡是宣传图，表格第一行放主版原件
             rows.append(f'<tr><td colspan="2" align="center"><a href="{primary}"><img src="{primary}" '
-                        f'alt="{html.escape(names[p.slug])}" height="96"></a><br><sub>点击打开标志主版（SVG 原件）。'
-                        f'上方是宣传图，请勿当作标志组合使用。</sub></td></tr>')
+                        f'alt="{html.escape(names[p.slug])}" height="96"></a><br><sub>点击图片打开标志原件（SVG）。'
+                        f'上方是宣传图，不能当作标志使用。</sub></td></tr>')
         rows.append(info_row("品牌关系", role))
         if "用途" in extra:
             rows.append(info_row("用途", extra["用途"]))
@@ -4485,10 +4491,10 @@ def build_readme() -> str | None:
             path = p.dir / "latest" / latest_name(p.slug, "primary", mode)
             if exists(path):
                 if mode == "reversed":
-                    title += "（深色底上用浅色图形）"
+                    title += "（用于深色背景）"
                 take.append(f'<a href="{path.relative_to(PROJECTS).as_posix()}">{title}</a>')
         if exists(latest):
-            take.append(f'<a href="{p.slug}/latest/">全部文件（<code>latest/</code>）</a>')
+            take.append(f'<a href="{p.slug}/latest/">全部文件</a>')
         rows.append(info_row("查看文件", " · ".join(take) or f'<a href="{primary}">主版</a>'))
         if "链接" in extra:
             rows.append(info_row("链接", extra["链接"]))

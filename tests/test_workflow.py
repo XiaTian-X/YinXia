@@ -1219,8 +1219,8 @@ class ReadmeTest(unittest.TestCase):
         text = self.readme.read_text(encoding="utf-8")
         self.assertIn('src="demo/latest/demo-primary-latest.svg"', text)
         self.assertIn('<b>查看文件</b>', text)
-        self.assertIn('href="demo/latest/demo-primary-reversed-latest.svg">反白（深色底上用浅色图形）</a>', text)
-        self.assertIn('href="demo/latest/">全部文件（<code>latest/</code>）</a>', text)
+        self.assertIn('href="demo/latest/demo-primary-reversed-latest.svg">反白（用于深色背景）</a>', text)
+        self.assertIn('href="demo/latest/">全部文件</a>', text)
         self.assertEqual(ws.commit("projects", "[demo] latest").returncode, 0)
         ws.new_project("alpha")  # 未发布的品牌排在已发布的之后，即使短名靠前
         text = self.readme.read_text(encoding="utf-8")
@@ -1323,7 +1323,7 @@ class ReadmeTest(unittest.TestCase):
         prepare_release(ws)
         ws.new_project("other")
         text = self.readme.read_text()
-        line = "> 仅限 A&amp;B 预览。 [使用声明](#yinxia-usage-notice)"
+        line = "> 仅限 A&amp;B 预览。详见[使用声明](#yinxia-usage-notice)。"
         self.assertEqual(text.count(line), 1)
         self.assertLess(text.index("### Demo"), text.index(line))
         self.assertLess(text.index(line), text.index('<a href="demo/'))  # 早于第一个原件入口
@@ -1345,7 +1345,7 @@ class ReadmeTest(unittest.TestCase):
         self.ws.logo("index")
         text = self.readme.read_text()
         self.assertIn("### 使用声明\n", text)
-        self.assertIn("[使用声明](#yinxia-usage-notice)", text)
+        self.assertIn("> 查看限制。详见[使用声明](#yinxia-usage-notice)。", text)  # 提示末尾没有句号时补上
         anchor = '<a name="yinxia-usage-notice"></a>'
         self.assertEqual(text.count(anchor), 1)
         self.assertLess(text.index("### 使用声明"), text.index(anchor))
