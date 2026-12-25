@@ -66,7 +66,8 @@ def _inputs(board_only: bool) -> dict[str, str | None]:
         if not isinstance(rid, str) or (rid and not logo.RELEASE_RE.fullmatch(rid)):
             raise logo.LogoError(f"{logo.rel(p.toml_path)} 的 current_release 无效")
         # 和 latest 共用选定与源稿核对。track 同时绑定每份封面配置、设计稿及其引用的源文件。
-        if home and cards.files(p, track):
+        card = home and cards.files(p, track)
+        if card:
             if "cover-platforms" not in result:
                 result["cover-platforms"] = _digest(_read(covers.PLATFORMS_TOML))
         if home and rid:
@@ -74,6 +75,8 @@ def _inputs(board_only: bool) -> dict[str, str | None]:
             release = p.release_dir(rid)
             if track(release / "release.md") is None:
                 raise logo.LogoError(f"{logo.rel(release)} 缺少发布记录 release.md")
+            if card:
+                track(release / "guide.md")  # 信息表中主版的显示高度取自指南的最小宽度
             layouts = release / "layouts"
             if not (layouts / "primary.svg").is_file():
                 raise logo.LogoError(f"{logo.rel(layouts)} 缺少主版 primary.svg")

@@ -2211,11 +2211,11 @@ def latest_url_base() -> tuple[str, str]:
     return "", "设计仓库没有 GitHub 远程或不在分支上，片段用仓库内相对路径，引用前换成读者能访问的地址"
 
 
-def snippet_height(rdir: Path, reversed_available: bool) -> tuple[int, int | None]:
-    """只采纳当前指南中明确的主标志像素下限。印刷、图标、建议值均不当作下限。"""
-    default = 120
+def snippet_height(rdir: Path, reversed_available: bool, default: int = 120, read=read_utf8) -> tuple[int, int | None]:
+    """主版的显示高度：默认 default，指南规定的最小宽度更大时按比例放大。返回 (高度, 最小宽度)。
+    只采纳当前指南中明确的主标志像素下限。印刷、图标、建议值均不当作下限。"""
     try:
-        guide = read_utf8(rdir / "guide.md")
+        guide = read(rdir / "guide.md")
         # 同一字段允许缩进续写。重复下限或涉及尺寸的补充与勘误需人工核实。
         guide = re.sub(r"(?m)^([ \t]*-\s+\*\*最小尺寸\*\*[：:])[ \t]*\n[ \t]+(?=主标志宽度)", r"\1", guide)
         fields = brief_fields(guide)
@@ -2235,7 +2235,7 @@ def snippet_height(rdir: Path, reversed_available: bool) -> tuple[int, int | Non
             sources.append(dark)
         height = default
         for source in sources:
-            _, _, w, h = svg_viewbox(ET.fromstring(read_utf8(source)), rel(source))
+            _, _, w, h = svg_viewbox(ET.fromstring(read(source)), rel(source))
             height = max(height, math.ceil(minimum * h / w))
         return height, minimum
     except (OSError, LogoError, ET.ParseError, OverflowError, ValueError):
@@ -4471,9 +4471,10 @@ def build_readme() -> str | None:
         primary = layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix()
         extra = dict(details.get(p.slug, []))
         rows = []
-        if p.slug in card_cfgs:  # 展示卡是宣传图，表格第一行放主版原件
+        if p.slug in card_cfgs:  # 展示卡是宣传图，表格第一行放主版原件，显示宽度不小于指南的规定
+            height, _ = snippet_height(p.release_dir(rid), False, 96, read)
             rows.append(f'<tr><td colspan="2" align="center"><a href="{primary}"><img src="{primary}" '
-                        f'alt="{html.escape(names[p.slug])}" height="96"></a><br><sub>点击图片打开标志原件（SVG）。'
+                        f'alt="{html.escape(names[p.slug])}" height="{height}"></a><br><sub>点击图片打开标志原件（SVG）。'
                         f'上方是宣传图，不能当作标志使用。</sub></td></tr>')
         rows.append(info_row("品牌关系", role))
         if "用途" in extra:

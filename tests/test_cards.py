@@ -573,6 +573,9 @@ class ReadmeCoverTest(unittest.TestCase):
         md.write_text(text + "\n依据：decisions/001-finalize-a-v001.md\n", encoding="utf-8")
         fill_doc(md)
         fill_doc(r1 / "guide.md")
+        guide = (r1 / "guide.md").read_text(encoding="utf-8")
+        (r1 / "guide.md").write_text(re.sub(r"(?m)^- \*\*最小尺寸\*\*：.*$", "- **最小尺寸**：主标志宽度不小于 150px（印刷 40mm）。",
+                                            guide), encoding="utf-8")
         cls.meta = ws.projects / "repository.toml"
         old = cls.meta.read_text(encoding="utf-8") if cls.meta.exists() else '[repository]\nkind = "workspace"\n'
         cls.meta.write_text(old + '\n[readme]\ntitle = "演示仓库"\nnotice = "授权图样：demo/releases/r1"\n',
@@ -673,6 +676,20 @@ class ReadmeCoverTest(unittest.TestCase):
         f = latest / "demo-card-latest.svg"
         f.write_text(f.read_text(encoding="utf-8").replace("#666666", "#111111", 1), encoding="utf-8")
         self.blocked("demo-card-latest.svg", "首页头图的封面")
+
+    def test_table_logo_respects_minimum_width_in_the_guide(self):
+        # 信息表里的主版默认高 96，指南规定的最小宽度更大时放大。提交检查以暂存区中的指南为准。
+        ws, readme, guide = self.ws, self.ws.projects / "README.md", self.p / "releases/r1/guide.md"
+        row = 'alt="Demo" height="{}"></a><br><sub>点击图片打开标志原件'
+        check = ("check", "--scope", "projects", "--staged")
+        self.assertIn(row.format(150), readme.read_text(encoding="utf-8"))
+        with guide.open("a", encoding="utf-8") as f:
+            f.write("\n## 勘误\n最小尺寸待重新核定。\n")
+        ws.logo(*check)
+        ws.git("projects", "add", "demo/releases/r1/guide.md")
+        self.assertIn("README.md 不是最新", ws.logo(*check, ok=False).stdout)
+        ws.logo("index")
+        self.assertIn(row.format(96), readme.read_text(encoding="utf-8"))  # 读不到明确的规定，用默认高度
 
     def test_invalid_card_canvas_stops_index_and_latest_before_writing(self):
         ws = self.ws
