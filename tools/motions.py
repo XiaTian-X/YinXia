@@ -627,13 +627,15 @@ def build_gif(text: str, out: Path, cfg: dict | None = None) -> tuple[float, boo
     delay = max(2, round(100 / fps))  # GIF 以 1/100 秒计；多数播放器把小于 2 的延迟当作 10
     bg = None if cfg["gif_background"] in ("none", "transparent") else cfg["gif_background"]
     with tempfile.TemporaryDirectory() as td:
-        args = ["magick"]
+        # 透明底：每帧显示完先清空，否则透明处会露出上一帧。此时不用 -layers Optimize：
+        # 裁剪后的帧可能不含透明像素，有的解码器会把空白处当成不透明。
+        args = ["magick"] if bg else ["magick", "-dispose", "Background"]
         for i, t in enumerate(times):
             png = logo.render_text(frame_svg(text, t), Path(td) / f"f{i:04d}.png", cfg["gif_size"], bg)
             last = i == len(times) - 1 and not loops
             args += ["-delay", str(delay + (round(cfg["hold"] * 100) if last else 0)), str(png)]
         out.parent.mkdir(parents=True, exist_ok=True)
-        args += ["-loop", "0", "-layers", "Optimize", str(out)]
+        args += ["-loop", "0", *(["-layers", "Optimize"] if bg else []), str(out)]
         logo.run(args)
     return end, loops, len(times)
 

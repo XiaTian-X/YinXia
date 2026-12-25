@@ -67,6 +67,24 @@ class SmilSubsetTest(unittest.TestCase):
             loop = FADE.replace('dur="1s"', 'dur="0.81s" repeatCount="indefinite"')
             self.assertEqual(motions.build_gif(loop, gif, cfg), (0.81, True, 20))
 
+    @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+    def test_transparent_gif_leaves_no_trail(self):
+        # 透明底时，移动的图形不能留下上一帧。每帧的不透明区域须与该时刻单独渲染的一致。
+        # 图形对齐像素、每帧移动 10 像素，不受抗锯齿影响。方块裁剪后不含透明像素，空白处也不能变成不透明。
+        for background, shape in (("none", "M0 35H10V55H30V65H0Z"), ("transparent", "M0 35H30V65H0Z")):
+            text = svg(f'<path fill="{PRIMARY}" d="{shape}"><animateTransform attributeName="transform" type="translate" '
+                       'values="0 0;70 0" dur="0.7s" fill="freeze"/></path>')
+            cfg = dict(motions.motion_config(), fps=10, gif_size=100, gif_background=background)
+            with self.subTest(background), tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                self.assertEqual(motions.build_gif(text, tmp / "move.gif", cfg), (0.7, False, 8))
+                subprocess.run(["magick", str(tmp / "move.gif"), "-coalesce", "-alpha", "extract", "-threshold", "50%",
+                                str(tmp / "gif-%d.png")], check=True)
+                for i in range(8):
+                    still = logo.render_text(motions.frame_svg(text, i / 10), tmp / "still.png", 100, None)
+                    subprocess.run(["magick", str(still), "-alpha", "extract", "-threshold", "50%", str(still)], check=True)
+                    self.assertTrue(motions.same_picture(tmp / f"gif-{i}.png", still), f"第 {i} 帧与单独渲染的不一致")
+
     def test_easing_discrete_transform_and_morph(self):
         spline = FADE.replace('dur="1s"', 'dur="1s" calcMode="spline" keySplines="0.42 0 1 1"')
         self.assertLess(float(frame(spline, 0.5)[0].get("opacity")), 0.4)  # 缓入：一半时间走不到一半

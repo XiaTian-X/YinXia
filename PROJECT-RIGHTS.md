@@ -83,9 +83,9 @@
 | tests/test_icons.py | 0d26282c5412301e1534655623bbfbf18408d026a1972dd90fd5b9a30e1bd60d | 所选协议范围 |
 | tests/test_import.py | 76ab2aa26f3a134ccf4c62971aeb9a6661482490dfd9d273a997d84578b2f176 | 所选协议范围 |
 | tests/test_indexing.py | 5060436df70ae2da00eba68207b206112cbdf5decc0a829e3e1757cc744532cc | 所选协议范围 |
-| tests/test_motions.py | 4f7ec2e247688b47475f5154aba1a02bd8165a95de72de937e95cf7b90c3de49 | 所选协议范围 |
+| tests/test_motions.py | b481d24c800380a8aa8c53c7b56f4b91e8c5865bee24137d5179168bce275fb2 | 所选协议范围 |
 | tests/test_parallel.py | f73a16dc5668907a3c9069cf32865c7033c6c90ed9b0ea17abad1b14082d24fa | 所选协议范围 |
-| tests/test_repositories.py | a419a668fcda7a94509c6afb8e9a76cad154e76cff32d928aa5b33f35dfe3481 | 所选协议范围 |
+| tests/test_repositories.py | 3b9d41abd99dad8d433ba5b836a85bbbbc2894f382f2580b9aad5d5fb3248a7d | 所选协议范围 |
 | tests/test_repository_guards.py | 31df27178db990174625af3984438ddcfff0a1b7fbf56d287275ae75136ea593 | 所选协议范围 |
 | tests/test_series.py | b78160da6924c3c4394317adbd9832e45e65e56ef7f373301b5566645e1f5b17 | 所选协议范围 |
 | tests/test_setup.py | fa6eb7afeb16e90cdc1f4f43f6150511b8cff6f8d3e10525440749c25ff1e44f | 所选协议范围 |
@@ -98,8 +98,8 @@
 | tools/icons.py | 601389e4c712213f716ac1a66e6830c6b8140d5a2bf0edbfcf8774cdf6be8a4e | 所选协议范围 |
 | tools/importer.py | 0c76375aa187131810c40897f6616733234f6b43085f897ce48a0d2dd374fdea | 所选协议范围 |
 | tools/indexing.py | 12c4c74a6dc6d77e6289b3867b8fec01bd15f1dd1aa638272efecb1cf51dd50a | 所选协议范围 |
-| tools/logo.py | cef7c11077d21395802ec4d3ecf276641b2805c0e26063818f48c43ad270a6eb | 所选协议范围 |
-| tools/motions.py | 351130be11390c11f38b725dd1c83e87b5b7852453cb9e1990c000f12e173a75 | 所选协议范围 |
+| tools/logo.py | 942a4ee879f76020716be36c97526fcac58c28f86977a81c47ace6ec9b3c668a | 所选协议范围 |
+| tools/motions.py | 0955037747af26eea4e115e75922faa05c587dbdf0226ea7a6f9fc04f8d26b92 | 所选协议范围 |
 | tools/repositories.py | 881beb2565d868d1adc0ceb114cd30eeed2675d3ac9c8c1ff4403f6585b9e093 | 所选协议范围 |
 | tools/requirements.txt | 223f9c8c5a69cb75655db7a5b248775c749f929f61d064788d1a82710de7b6d7 | 所选协议范围<br>公开说明：本仓原创依赖配置采用宽松许可证，列出的第三方软件本身依各自许可。 |
 | tools/series.py | 4579ddc8735229eda043efd90b346d8309f1bb21ed3ee52b0cb9ba5e08e8cb16 | 所选协议范围 |
