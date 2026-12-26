@@ -126,6 +126,105 @@ class ImportTest(unittest.TestCase):
         self.assertIn("原件已从收件箱移至本机", out)
         self.assertFalse((self.inbox / "in.svg").exists())
 
+    def test_archive_keeps_read_bytes_and_leaves_later_files_in_inbox(self):
+        import hashlib
+        src = self.put("swap.svg", CLEAN, 'source = "Original"\r\n')
+        side = src.with_name(src.name + ".import.toml")
+        data, metadata = src.read_bytes(), side.read_bytes()
+        self.imp(src.name, "--direction", "A", "--analyze")
+        report = self.ws.py("""
+import importer
+register = logo.register_concept
+def save_during_import(*args, **kwargs):
+    result = register(*args, **kwargs)
+    src = importer.INBOX / 'demo/swap.svg'
+    other = src.with_name('other.svg')
+    other.write_bytes(b'new design')
+    other.replace(src)
+    src.with_name('swap.svg.import.toml').write_text('source = "New"')
+    return result
+logo.register_concept = save_during_import
+logo.main(['import', 'demo/swap.svg', '--direction', 'A', '--terms', 'own', '--kind', 'candidate'])
+""")
+        self.assertIn("收件箱原件或说明已变化", report)
+        self.assertEqual(src.read_bytes(), b"new design")
+        self.assertEqual(side.read_text(), 'source = "New"')
+        kept = next((self.ws.root / ".cache/imported").glob("*/swap.svg"))
+        self.assertEqual(kept.read_bytes(), data)
+        self.assertEqual(kept.with_name(side.name).read_bytes(), metadata)
+        self.assertIn(hashlib.sha256(data).hexdigest(), (self.p / "concepts/001-swap.md").read_text())
+
+    def test_archive_restores_file_swapped_during_inbox_cleanup(self):
+        src = self.put("swap.svg", CLEAN)
+        report = self.ws.py("""
+from pathlib import Path
+from unittest.mock import patch
+import importer
+src = importer.INBOX / 'demo/swap.svg'
+identity = importer.inbox_identity(src)
+data = src.read_bytes()
+side = src.with_name('swap.svg.import.toml').read_bytes()
+rename = Path.rename
+def change_between_check_and_move(path, dest):
+    if path == src:
+        path.write_bytes(b'later')
+    return rename(path, dest)
+with patch.object(Path, 'rename', change_between_check_and_move):
+    print(importer.archive_original(src, data, side, identity))
+""")
+        self.assertIn("收件箱原件或说明已变化", report)
+        self.assertEqual(src.read_bytes(), b"later")
+        self.assertTrue(src.with_name(src.name + ".import.toml").is_file())
+        self.assertFalse(list(self.inbox.glob(".archive-*")))
+        self.assertEqual(next((self.ws.root / ".cache/imported").glob("*/swap.svg")).read_bytes(), CLEAN.encode())
+
+    def test_resolve_conflicts_and_equivalent_choices(self):
+        self.put("orange.svg", EXT)
+        common = ("orange.svg", "--direction", "A")
+        finish = ("--terms", "自有", "--kind", "candidate", "--note", "采用预演配色")
+        for first, second in (("map:primary", "map:ink"), ("map:ink", "palette:accent"),
+                              ("palette:accent", "palette:orange")):
+            with self.subTest(first=first, second=second):
+                one, two = f"#FF6600={first}", f"#ff6600={second}"
+                args = ("--resolve", "#112233=map:ink")
+                for a, b, tail in ((one, two, ("--analyze",)), (two, one, finish)):
+                    result = self.imp(*common, *args, "--resolve", a, "--resolve", b, *tail, ok=False)
+                    self.assertIn("#FF6600 的 --resolve 选择互相冲突", result.stderr)
+        self.assertFalse(list((self.p / "concepts").glob("*.png")))
+        self.imp(*common, *RESOLVE, "--resolve", "#ff6600=palette:accent", "--analyze")
+        self.imp(*common, "--resolve", "#112233=map:ink", "--resolve", "#ff6600=palette:accent", *finish)
+        decision = (self.p / "decisions/001-import-orange.md").read_text()
+        self.assertIn("用户选择：保留原色并加入色板：accent #FF6600；换成色板里的颜色：#112233→ink（#111111）", decision)
+
+    def test_recolor_preserves_references_and_non_color_text(self):
+        svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- fill="#abc123" -->
+  <title>#abcdef</title>
+  <style>/* fill:#eee; */ #defabc { stroke /* accent */ : #abc123; --label:'fill:#abc;'; }</style>
+  <defs>
+    <linearGradient id="abc123"><stop stop-color="#abc123"/></linearGradient>
+    <rect id="defabc" width="100" height="100" fill="url(#abc123)"/>
+  </defs>
+  <use href="#defabc" style="color:#abc123; --label:'fill:#abc;'"/>
+</svg>
+'''
+        self.put("gradient.svg", svg)
+        args = ("gradient.svg", "--direction", "A")
+        out = self.imp(*args, "--analyze").stdout
+        self.assertIn("需要用户决定（颜色不在色板中）：#ABC123\n", out)
+        self.assertIn("不存在冲突", self.imp(*args, "--resolve", "#DEFABC=map:ink", "--analyze", ok=False).stderr)
+        args += ("--resolve", "#ABC123=map:ink")
+        self.imp(*args, "--analyze")
+        preview = self.ws.root / ".cache/import/gradient-preview.png"
+        self.assertEqual((pixel(preview, 250, 230), pixel(preview, 756, 230)), ("ABC123", "111111"))
+        self.imp(*args, "--terms", "自有", "--kind", "candidate", "--note", "换成墨色")
+        saved = (self.p / "directions/A-mark/v001/logo.svg").read_text()
+        for part in ('href="#defabc"', 'fill="url(#abc123)"', 'id="abc123"', 'stop-color="#111111"',
+                     '<!-- fill="#abc123" -->', '<title>#abcdef</title>', "/* fill:#eee; */", "color:#111111",
+                     "#defabc { stroke /* accent */ : #111111", "--label:'fill:#abc;'"):
+            self.assertIn(part, saved)
+        self.assertEqual(next((self.ws.root / ".cache/imported").glob("*/gradient.svg")).read_bytes(), svg.encode())
+
     def test_clean_file_kept_byte_for_byte(self):
         self.put("clean.svg", CLEAN)
         out = self.imp("clean.svg", "--direction", "A", "--analyze").stdout
@@ -162,13 +261,15 @@ class ImportTest(unittest.TestCase):
         # 即使预演记录被伪造（本机缓存可被改写），含硬性问题的文件也不能成为版本
         self.put("t2.svg", text)
         self.ws.py(
-            "import sys, json, argparse; sys.path.insert(0, 'tools'); import importer\n"
+            "import sys, argparse; sys.path.insert(0, 'tools'); import importer\n"
             "import logo\n"
             "a = argparse.Namespace(project='demo', init=False, as_concept=False, direction='A', new_direction=None,\n"
             "                       new_direction_letter=None, title=None, series_rule=None, resolve=None)\n"
             "data = (importer.INBOX / 'demo' / 't2.svg').read_bytes()\n"
-            "importer.PREVIEWS.mkdir(parents=True, exist_ok=True)\n"
-            "(importer.PREVIEWS / 'previewed.json').write_text(json.dumps({importer.preview_key(data, a, 't2'): logo.today()}))")
+            "rep = importer.analyze(logo.Project('demo'), data, 'svg', False, {}, False)\n"
+            "out = importer.PREVIEWS / 't2-preview.png'\n"
+            "out.write_bytes((importer.PREVIEWS / 't-preview.png').read_bytes())\n"
+            "importer.record_preview(out, importer.preview_key(data, a, 't2', rep))")
         self.assertIn("存在系统硬性规则问题", self.imp("t2.svg", "--direction", "A", "--terms", "x", "--kind", "final",
                                               ok=False).stderr)
         self.put("e.svg", '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "x">]>' + CLEAN)
@@ -180,6 +281,27 @@ class ImportTest(unittest.TestCase):
         out = self.imp("s.svg", "--direction", "A", "--analyze").stdout
         self.assertIn("格式整理后外观与原件不一致", out)
         self.assertNotIn("格式整理（外观不变", out)
+
+    def test_incomplete_concept_does_not_create_direction(self):
+        src = self.put("mark.svg", CLEAN)
+        args = ("--new-direction", "fresh", "--terms", "x", "--kind", "final")
+        orphan = self.p / "concepts" / "001-lost.png"
+        orphan.write_bytes(b"unpaired")
+        self.imp("mark.svg", *args, "--analyze")
+        before = (self.p / "project.toml").read_bytes()
+        for _ in range(2):
+            self.assertIn("一一对应", self.imp("mark.svg", *args, ok=False).stderr)
+            self.assertFalse((self.p / "directions" / "B-fresh").exists())
+            self.assertEqual((self.p / "project.toml").read_bytes(), before)
+            self.assertEqual(orphan.read_bytes(), b"unpaired")
+            self.assertTrue(src.is_file())
+
+    def test_css_comment_does_not_erase_preview_color(self):
+        self.put("comment.svg", CLEAN.replace(f'fill="{PRIMARY}"', 'style="/* @import */ fill:#FF6600"'))
+        out = self.imp("comment.svg", "--direction", "A", "--resolve", "#FF6600=map:ink", "--analyze").stdout
+        self.assertNotIn("外部引用", out)
+        preview = self.ws.root / ".cache/import/comment-preview.png"
+        self.assertEqual((pixel(preview, 250, 230), pixel(preview, 756, 230)), ("FF6600", "111111"))
 
     def test_changed_file_needs_new_preview(self):
         broken = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="#00897B" d="M10 10h80v80H10Z"/></svg>\n'
@@ -204,6 +326,82 @@ class ImportTest(unittest.TestCase):
         self.assertTrue(saved.exists())
         self.assertNotIn(b"GPS", saved.read_bytes())  # 去掉 EXIF / 注释等元数据
         self.assertFalse(list((self.p / "directions" / "A-mark").glob("v*")))
+
+    def test_multiframe_webp_replaces_old_sheet_and_keeps_both_frames(self):
+        src = self.inbox / "moving.webp"
+        preview = self.ws.root / ".cache/import/moving-preview.png"
+        make = ["magick", "-size", "90x30", "-define", "webp:lossless=true"]
+        subprocess.run([*make, "xc:orange", str(src)], check=True)
+        self.imp(src.name, "--analyze")
+        previous = preview.read_bytes()
+        subplot = ["-delay", "10", "xc:blue", "-delay", "20", "xc:red"]
+        subprocess.run([*make, *subplot, str(src)], check=True)
+        original = src.read_bytes()
+        report = self.imp(src.name, "--analyze").stdout
+        self.assertIn("共 2 帧", report)
+        self.assertNotEqual(preview.read_bytes(), previous)
+        self.assertEqual(list(preview.parent.glob("moving*.png")), [preview])
+        self.assertEqual((pixel(preview, 250, 230), pixel(preview, 756, 230)), ("0000FF", "FF0000"))
+        finish = ("--source", "x", "--terms", "自有", "--kind", "candidate")
+        preview.write_bytes(previous)  # 有旧图但与确认过的预演不符
+        self.assertIn("请先用同样的文件", self.imp(src.name, *finish, ok=False).stderr)
+        preview.unlink()
+        self.assertIn("请先用同样的文件", self.imp(src.name, *finish, ok=False).stderr)
+        self.imp(src.name, "--analyze")
+        self.imp(src.name, *finish)
+        concept = self.p / "concepts/001-moving.webp"
+        self.assertEqual(concept.read_bytes(), original)
+        self.assertEqual(next((self.ws.root / ".cache/imported").glob("*/moving.webp")).read_bytes(), original)
+
+    def test_missing_or_broken_new_sheet_cannot_reuse_previous_confirmation(self):
+        self.put("same.svg", CLEAN)
+        self.imp("same.svg", "--direction", "A", "--analyze")
+        for broken in (False, True):
+            with self.subTest(broken=broken):
+                self.ws.py(f"""
+from pathlib import Path
+import importer
+run = logo.run
+def fake_montage(cmd, *args, **kwargs):
+    if cmd[:2] == ['magick', 'montage']:
+        if {broken}:
+            Path(cmd[-1]).write_bytes(b'not a PNG')
+        return ''
+    return run(cmd, *args, **kwargs)
+logo.run = fake_montage
+a = logo.build_parser().parse_args(['import', 'demo/same.svg', '--direction', 'A', '--analyze'])
+try:
+    importer.cmd_import(a)
+except logo.LogoError:
+    pass
+else:
+    raise AssertionError('无效拼图不能报告预演成功')
+""")
+                out = self.imp("same.svg", "--direction", "A", "--terms", "自有", "--kind", "candidate", ok=False)
+                self.assertIn("请先用同样的文件", out.stderr)
+                self.imp("same.svg", "--direction", "A", "--analyze")
+
+    def test_apng_never_silently_uses_the_first_frame(self):
+        import struct
+        import zlib
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        def frame(seq: int) -> bytes:
+            return chunk(b"fcTL", struct.pack(">IIIIIHHBB", seq, 1, 1, 0, 0, 1, 10, 0, 0))
+
+        src = self.inbox / "motion.png"
+        data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+                + chunk(b"acTL", struct.pack(">II", 2, 0))
+                + frame(0) + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00"))
+                + frame(1) + chunk(b"fdAT", struct.pack(">I", 2) + zlib.compress(b"\x00\x00\x00\xff"))
+                + chunk(b"IEND", b""))
+        src.write_bytes(data)
+        for args in (("--analyze",), ("--source", "x", "--terms", "自有", "--kind", "candidate")):
+            self.assertIn("APNG 无法保证逐帧预演", self.imp(src.name, *args, ok=False).stderr)
+        self.assertEqual(src.read_bytes(), data)
+        self.assertFalse(list((self.p / "concepts").glob("*.png")))
 
     def test_init_project_from_image(self):
         ws = self.ws
@@ -315,6 +513,10 @@ class ImportHardeningTest(unittest.TestCase):
         self.assertNotIn("svg+xml", clean)
         self.assertNotIn("@import", clean)
         self.assertNotIn("file.svg", clean)
+        mixed = """<svg xmlns="http://www.w3.org/2000/svg"><style>
+        /* @import */ .x { --name:'url(old)';fill:url(#g);filter:url("a)b.svg") }
+        </style></svg>"""
+        self.assertEqual(importer.strip_external(mixed), (mixed.replace('url("a)b.svg")', "none"), 1))
 
     def test_source_notes_cannot_forge_document_structure(self):
         (self.inbox / "inj.svg").write_text(
@@ -402,7 +604,9 @@ class ImportHardeningTest(unittest.TestCase):
         for extra in (("--name", "other"), ("--title", "别的标题"), ("--new-direction-letter", "C")):
             self.assertIn("请先用同样的文件", self.ws.logo(*base, *extra, *rest, ok=False).stderr)
         store = self.ws.root / ".cache" / "import" / "previewed.json"
-        store.write_text(json.dumps({k: "2000-01-01" for k in json.loads(store.read_text())}), encoding="utf-8")
+        records = json.loads(store.read_text())
+        records["p-preview.png"]["date"] = "2000-01-01"
+        store.write_text(json.dumps(records), encoding="utf-8")
         self.assertIn("预演 1 天内有效", self.ws.logo(*base, *rest, ok=False).stderr)  # 过期须重新预演
 
 
@@ -636,6 +840,8 @@ class CoverImportTest(unittest.TestCase):
         self.assertTrue((ws.root / ".cache" / "import" / "hero-cover-preview.png").exists())
         self.assertIn("请先用同样的文件", self.ci(*base, "--terms", "可商用", "--kind", "final", ok=False).stderr)
         self.ci(*base, "--fit", "3x1=pad", "--analyze")
+        self.assertIn("请先用同样的文件", self.ci(*base, "--fit", "3x1=pad", "--fit", "3x1=crop",
+                                              "--terms", "x", "--kind", "final", ok=False).stderr)
         self.assertIn("请先用同样的文件", self.ci(*base, "--fit", "3x1=pad", "--name", "other", "--terms", "x", "--kind", "final",
                                               ok=False).stderr)  # 改了名称也须重新预演
         self.assertIn("--terms", self.ci(*base, "--fit", "3x1=pad", ok=False).stderr)
@@ -657,6 +863,18 @@ class CoverImportTest(unittest.TestCase):
         ws.logo("index")
         r = ws.commit("projects", "[demo] cover import")
         self.assertEqual(r.returncode, 0, ws.blocked(r))  # 导入的封面完整通过提交检查
+
+    def test_cover_image_uses_checked_bytes_when_file_changes(self):
+        self.image("red.png", "90x30", "#FF0000")
+        self.image("blue.png", "90x30", "#0000FF")
+        self.ws.py("""
+import importer
+red = importer.INBOX / 'demo/red.png'
+data, kind = importer.read_source(red)
+red.write_bytes(red.with_name('blue.png').read_bytes())
+importer.cover_image(red, data, kind, red.parent, 'checked')
+""")
+        self.assertEqual(pixel(self.inbox / "checked.png", 45, 15), "FF0000")
 
     def test_logo_in_image_refused_and_text_recorded(self):
         img = self.image("a.png", "1500x500")

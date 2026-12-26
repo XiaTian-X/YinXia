@@ -649,6 +649,91 @@ class SvgRulesTest(unittest.TestCase):
         self.assertTrue(self.errors_for("", ""))  # 缺 viewBox
 
 
+    def test_recolor_changes_paints_only(self):
+        text = """<svg xmlns="http://www.w3.org/2000/svg">
+<!-- fill="#abc123" --> <title>#abc123</title>
+<defs><linearGradient id="abc123"><stop stop-color='#abc123'/></linearGradient></defs>
+<style><![CDATA[#abc123:hover { fill /* note */ : #abc123 !important;stroke:url(#abc123) }]]></style>
+<use href="#abc123" data-label="#abc123" style="--name:'stroke:#abc123'; fill: #abc123"/>
+<path fill="url('#abc123')" stroke=" #abc123 "/></svg>"""
+        self.assertEqual(logo.svg_colors(text), ["#abc123"] * 4)
+        changed = logo.recolor_text(text, {"#ABC123": "#00897B"})
+        self.assertEqual(changed.count("#00897B"), 4)
+        self.assertEqual(changed.replace("#00897B", "#abc123"), text)
+        for token in ("<!-- fill=", "#abc123:hover", "href=", "data-label=", "--name:", "url("):
+            self.assertEqual(changed.split(token)[1][:9], text.split(token)[1][:9])
+        self.assertEqual(logo.recolor_text(text, {"#111111": "#00897B"}), text)
+
+    def test_style_values_can_span_xml_text_nodes(self):
+        text = """<svg><style>
+        rect { fill:<![CDATA[#FF6600]]>; stroke:#FF<![CDATA[66]]>00 }
+        .x { color:&#35;FF<!-- keep -->6600; --text:'<![CDATA[;fill:#FF6600;]]>' }
+        </style></svg>"""
+        self.assertEqual(logo.svg_colors(text), ["#FF6600"] * 3)
+        result = logo.recolor_text(text, {"#FF6600": "#112233"})
+        self.assertIn("fill:<![CDATA[#112233]]>; stroke:#11<![CDATA[22]]>33", result)
+        self.assertIn("color:#11<!-- keep -->2233; --text:'<![CDATA[;fill:#FF6600;]]>'", result)
+        self.assertEqual(logo.svg_colors(result), ["#112233"] * 3)
+
+    def test_xml_escapes_and_paint_fallbacks(self):
+        import xml.etree.ElementTree as ET
+        import covers
+        import motions
+        text = """<svg xmlns="http://www.w3.org/2000/svg"><g id="abc123"/>
+<path style="--label:&quot;blue;fill:#ff0000;test&quot;;fill:URL(&quot;#abc123&quot;) #abc123"/>
+<style>.x{stroke:&#35;abc123;--label:&apos;;fill:#ff0000;&apos;}</style>
+<path fill="URL(#abc123) #FFFFFF"/></svg>"""
+        self.assertEqual(logo.svg_colors(text), ["#abc123", "#abc123", "#FFFFFF"])
+        changed = logo.recolor_text(text, {"#ABC123": "#00897B", "#FF0000": "#000000"})
+        self.assertEqual(changed, text.replace(") #abc123", ") #00897B").replace("&#35;abc123", "#00897B"))
+        self.assertEqual(logo.recolor_text(text, {"#FF0000": "#000000"}), text)
+        root = covers.isolate(ET.fromstring(changed), "logo")
+        self.assertEqual(logo.svg_reference_errors(root, "test"), [])
+        self.assertIn("#FFFFFF", " ".join(motions.mask_color_problems(root, {"#00897B"})))
+        self.assertEqual(logo.paint_color('url("#abc123") #FFFFFF'), "#FFFFFF")
+        css = """.x { /* url(old.css) */ --label:"}@import old {"; fill:#00897B }"""
+        self.assertEqual(covers.cover_css_problems(css), [])
+        self.assertEqual(self.errors_for(f"<style>{css}</style>"), [])
+        self.assertTrue(self.errors_for('<style>.x{filter:url("old.css")}</style>'))
+
+    def test_css_and_fragment_checks_match_static_artwork(self):
+        self.assertEqual(self.errors_for("""<g id="abc123"/><use href="#abc123"/>
+            <path style="--label:'transition: blue; url(#old)';fill: url( '#abc123' )"/>
+            <style>/* url(#none) */ .animation:hover {fill: #00897B!important}</style>"""), [])
+        for body in ('<path fill="url(#absent)"/>', '<use href="#absent"/>',
+                     '<path style="clip-path:url( #absent )"/>', '<style>.x{stroke:url(#absent)}</style>'):
+            self.assertIn("#absent", " ".join(self.errors_for(body)), body)
+        for body in ('<g style="fill /* accent */ : #ff0000"/>', '<style>.s { STROKE: /*x*/ #FF0000 }</style>',
+                     '<path style="color:#FF0000 !important"/>'):
+            self.assertIn("#FF0000", " ".join(self.errors_for(body)).upper(), body)
+        for body in ('<style>@-webkit-keyframes slide {}</style>', '<g style="transition/**/:fill 1s"/>',
+                     r'<g style="anim\61 tion: spin 1s"/>'):
+            self.assertIn("动画", " ".join(self.errors_for(body)), body)
+
+
+class ImagePairTest(unittest.TestCase):
+    def test_partial_copy_rolls_back_without_removing_another_writers_file(self):
+        import os
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, patch.object(logo, "PROJECTS", Path(td)):
+            d = Path(td) / "assets"
+            src = Path(td) / "image.png"
+            src.write_bytes(b"original")
+            link = os.link
+
+            def race(tmp, target):
+                if target.suffix == ".md":
+                    target.write_text("已有说明")
+                link(tmp, target)
+
+            with patch.object(os, "link", side_effect=race), self.assertRaises(logo.LogoError):
+                logo.register_image_pair(d, src, "art", lambda *_: "本次登记")
+            self.assertEqual([f.name for f in d.iterdir()], ["001-art.md"])
+            self.assertEqual((d / "001-art.md").read_text(), "已有说明")
+            with self.assertRaises(logo.LogoError):
+                logo.register_image_pair(d, src, "art", lambda *_: "禁止复用缺图的编号")
+
+
 class PreviewAndModesTest(unittest.TestCase):
     class FakeProject:
         palette = {"primary": "#00897B", "ink": "#1A1A1A"}

@@ -322,12 +322,13 @@ def mask_color_problems(root: ET.Element, palette: set[str]) -> list[str]:
         in_mask = in_mask or tag == "mask"
         if not in_mask:
             values = [v for k, v in el.attrib.items() if k.split("}")[-1] in logo.COLOR_ATTRS]
-            values += [v for _, v in logo.STYLE_COLOR_RE.findall(el.get("style", ""))]
+            values += [v for _, v in logo.style_colors(el.get("style", ""))]
             if tag == "style":
-                values += [v for _, v in logo.STYLE_COLOR_RE.findall(el.text or "")]
+                values += [v for _, v in logo.style_colors(el.text or "")]
             for v in values:
-                if v.strip().upper() in extra:
-                    out.append(f"<{tag}> 用了色板外的 {v.strip().upper()}：纯黑白只能直接写在 <mask> 遮罩里的元素上")
+                color = logo.paint_color(v).upper()
+                if color in extra:
+                    out.append(f"<{tag}> 用了色板外的 {color}：纯黑白只能直接写在 <mask> 遮罩里的元素上")
         for child in el:
             walk(child, in_mask)
     walk(root, False)

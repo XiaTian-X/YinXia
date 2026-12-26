@@ -799,6 +799,33 @@ class ReadmeCoverTest(unittest.TestCase):
         (self.c / "readme-narrow.dark.svg").unlink()  # 有深色稿时每个首页头图画幅都要有
         self.assertIn("缺少 readme-narrow.dark.svg", self.ws.logo("check", ok=False).stdout)
 
+    def test_styles_and_guide_references_match_latest_and_hook(self):
+        good = self.design()
+        source = self.c / "readme.svg"
+        content = '<g id="content">'
+        layer = good.index(">", good.index('<g id="guides"')) + 1
+        with_definition = good[:layer] + '<defs><path id="temporary"/></defs>' + good[layer:]
+        for part, problem in (
+            ('<rect style="fill /* accent */ : #ff0000"/>', "#ff0000"),
+            ('<style>.title{fill /* accent */ : #ff0000}</style>', "#ff0000"),
+            ('<rect style="transition /*real*/ : fill 1s"/>', "静态封面"),
+            ('<use href="#temporary"/>', "#temporary"),
+            ('<rect clip-path="url(#temporary)"/>', "#temporary"),
+        ):
+            with self.subTest(part=part):
+                source.write_text(with_definition.replace(content, content + part, 1))
+                self.assertIn(problem, self.ws.logo("latest", "demo", ok=False).stderr)
+                self.assertIn(problem, self.ws.logo("check", ok=False).stdout)
+        source.write_text(good[:layer] + '<animate attributeName="fill" dur="1s"/>' + good[layer:])
+        self.assertIn("静态封面", self.ws.logo("latest", "demo", ok=False).stderr)
+        part = """<rect style="--label:'transition: blue'; fill /* accent */ : #00897B"/>"""
+        source.write_text(good.replace(content, content + part, 1))
+        self.ws.logo("latest", "demo")
+        self.ws.logo("index")
+        result = self.ws.commit("projects", "[demo] static card style")
+        self.assertEqual(result.returncode, 0, self.ws.blocked(result))
+        self.ws.git("projects", "reset", "-q", "--hard", "HEAD~1")
+
     def test_selection_rules(self):
         ws = self.ws
         base = self.meta.read_text(encoding="utf-8")

@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from helpers import PRIMARY, TRIANGLE, Workspace, fill_doc, logo
+from test_series import SeriesBase
 
 import covers  # noqa: E402  helpers 已把 tools/ 加入 sys.path
 
@@ -92,7 +93,11 @@ class PlatformConfigTest(unittest.TestCase):
 class FinishedSvgTest(unittest.TestCase):
     """成品 SVG 里的图片：类型按内容判断（扩展名写错的图片，有的软件会显示不出来），只带画面数据。"""
     PLATFORM = {"id": "x", "ratio": "3x1", "width": 1500, "height": 500}
-    JPEG = b"\xff\xd8\xff\xe0jpeg"
+
+    @classmethod
+    def setUpClass(cls):
+        if logo.shutil.which("magick"):
+            cls.JPEG = subprocess.check_output(["magick", "-size", "8x8", "xc:red", "jpg:-"])
 
     def embed(self, attrs: str, **files: bytes) -> str:
         with tempfile.TemporaryDirectory() as td:
@@ -107,11 +112,13 @@ class FinishedSvgTest(unittest.TestCase):
             self.assertEqual(used, {"001-a.png"})
             return text
 
+    @unittest.skipUnless(logo.shutil.which("magick"), "需要 magick")
     def test_type_follows_content(self):
         import base64
         data = base64.b64encode(self.JPEG).decode()
         self.assertIn(f'xlink:href="data:image/jpeg;base64,{data}"', self.embed('href="assets/001-a.png"', a=self.JPEG))
 
+    @unittest.skipUnless(logo.shutil.which("magick"), "需要 magick")
     def test_href_must_agree_and_is_written_once(self):
         for ref in ("assets/001-b.png", "#local"):
             for attrs in (f'xlink:href="{ref}" href="assets/001-a.png"', f'href="assets/001-a.png" xlink:href="{ref}"',
@@ -126,10 +133,10 @@ class FinishedSvgTest(unittest.TestCase):
 
     def test_animation_check_distinguishes_selectors_and_strings(self):
         for css in (".animation:hover{fill:red}", "--label:'transition: blue'", 'font-family:"@keyframes"'):
-            self.assertFalse(covers.animated_style(css), css)
+            self.assertFalse(logo.animated_style(css), css)
         for css in ("--label:'transition: blue';animation:flash 2s", ".box{fill:red;transition:fill 1s}",
                     "@-webkit-keyframes flash {}", r"anim\61 tion:flash 1s"):
-            self.assertTrue(covers.animated_style(css), css)
+            self.assertTrue(logo.animated_style(css), css)
 
     def test_animated_images_are_not_embedded(self):
         for data in (b"\x89PNG\r\n\x1a\n\0\0\0\x08acTL" + b"\0" * 12,
@@ -137,7 +144,16 @@ class FinishedSvgTest(unittest.TestCase):
                      b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x02" + b"\0" * 9):
             with self.assertRaisesRegex(logo.LogoError, "单帧"):
                 self.embed('href="assets/001-a.png"', a=data)
-        self.assertIsNone(covers.check_static_image(b"\x89PNG\r\n\x1a\n\0\0\0\x08tEXtacTLANIMcrc.", "测试"))
+
+    @unittest.skipUnless(logo.shutil.which("magick"), "需要 magick")
+    def test_static_image_requires_complete_pixels(self):
+        png = subprocess.check_output(["magick", "-size", "8x8", "xc:red", "-set", "comment", "acTLANIM", "png:-"])
+        self.assertIn(b"acTLANIM", png)
+        self.assertIsNone(covers.check_static_image(png, "测试"))
+        webp = subprocess.check_output(["magick", "-size", "8x8", "xc:red", "webp:-"])
+        for data in (png[:33], png[:50], self.JPEG[:-2], webp[:-8]):
+            with self.subTest(data=data[:8]), self.assertRaisesRegex(logo.LogoError, "无法完整解码"):
+                covers.check_static_image(data, "测试")
 
     def test_only_picture_data_is_kept(self):
         """拍摄方向、位置、色彩配置和文件末尾残留的内容都不带出去，画面数据逐字节不变。"""
@@ -429,6 +445,47 @@ class CoverWorkflowTest(unittest.TestCase):
         self.blocked("已冻结的文件被修改")  # 登记后不可替换
         self.ws.git("projects", "reset", "-q", "--hard", "HEAD~1")  # 撤销本用例的提交，不影响其他用例
 
+    @unittest.skipUnless(logo.shutil.which("magick"), "需要 magick")
+    def test_asset_registration_keeps_both_halves(self):
+        from concurrent.futures import ThreadPoolExecutor
+        originals = []
+        for color in ("red", "blue"):
+            src = self.ws.tmp / (color + ".png")
+            subprocess.run(["magick", "-size", "8x8", f"xc:{color}", str(src)], check=True)
+            originals.append(src)
+
+        def register(src, ok=True):
+            return self.ws.logo("cover", "asset", "demo", "001", str(src), "--name", "same",
+                                "--source", "测试", "--license", "测试", ok=ok)
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            list(workers.map(register, originals))
+        folder = self.c / "assets"
+        self.assertEqual({x.read_bytes() for x in folder.glob("*.png")}, {x.read_bytes() for x in originals})
+        for ext in ("md", "png"):
+            missing = folder / f"002-same.{ext}"
+            data = missing.read_bytes()
+            missing.unlink()
+            before = {f.name: f.read_bytes() for f in folder.iterdir()}
+            self.assertIn("恢复", register(originals[0], ok=False).stderr)
+            self.assertEqual({f.name: f.read_bytes() for f in folder.iterdir()}, before)
+            missing.write_bytes(data)
+
+    def test_mark_and_references_must_survive_guide_removal(self):
+        source = self.svg()
+        text = self.svg().read_text()
+        i, j = covers.group_span(text, "guides")
+        text = text[:i] + text[j:]
+        i, j = covers.group_span(text, "logo")
+        source.write_text(text[:i] + '<g id="guides">' + text[i:j] + '</g>' + text[j:])
+        self.blocked('须有且只有一个 <g id="logo">')
+        for ref in ('<use href="#shape"/>', '<rect fill="url(#shape)"/>', '<style>.accent{mask:url(#shape)}</style>'):
+            extra = '<g id="guides"><defs><path id="shape"/></defs></g>' + ref
+            source.write_text(text.replace('<g id="content">', '<g id="content">' + extra))
+            self.assertIn("#shape", self.ws.logo("cover", "export", "demo", "001", "x", ok=False).stderr)
+        source.write_text(text.replace('<g id="content">', '<g id="content"><use href="#shape"/><path id="shape"/>'))
+        self.ws.logo("cover", "export", "demo", "001", "x", "--format", "svg")
+
     def test_ratio_files(self):
         self.svg("3x4").unlink()
         self.blocked("缺少画幅稿 3x4.svg")
@@ -512,6 +569,21 @@ class CoverWorkflowTest(unittest.TestCase):
 
 
 PHOTO = "#E76F51"
+
+
+@unittest.skipUnless(logo.shutil.which("resvg") and logo.shutil.which("magick"), "需要 resvg 与 magick")
+class FamilyArtworkTest(SeriesBase):
+    def test_each_mark_survives_guide_removal(self):
+        self.released_family()
+        self.ws.logo("cover", "new", "series:pets", "fam", "--platforms", "x", "--members", "food,brand")
+        svg = self.ws.projects / "_series/pets/covers/001-fam/3x1.svg"
+        text = svg.read_text()
+        i, j = covers.group_span(text, "guides")
+        text = text[:i] + text[j:]
+        i, j = covers.group_span(text, "logo-food")
+        svg.write_text(text[:i] + '<g id="guides">' + text[i:j] + '</g>' + text[j:])
+        result = self.ws.logo("cover", "export", "series:pets", "001", ok=False)
+        self.assertIn('成员 food 的 Logo 分组 <g id="logo-food"> 应有 1 个，实有 0 个', result.stderr)
 
 
 @unittest.skipUnless(logo.shutil.which("resvg") and logo.shutil.which("magick"), "需要 resvg 与 magick")
@@ -636,6 +708,87 @@ class CoverOutputTest(unittest.TestCase):
         self.assertIn("RGB", r.stdout)
         for f in (self.c / "assets").glob("002-*"):
             self.addCleanup(f.unlink)
+
+    def test_damaged_photo_stops_registration_preview_and_export(self):
+        import hashlib
+        photo = self.c / "assets/001-photo.png"
+        damaged = self.ws.tmp / "damaged.png"
+        damaged.write_bytes(photo.read_bytes()[:33])
+        r = self.ws.logo("cover", "asset", "demo", "001", str(damaged), "--name", "broken",
+                         "--source", "测试", "--license", "测试", ok=False)
+        self.assertIn("damaged.png: 图片无法完整解码", r.stderr)
+        self.assertFalse(list(photo.parent.glob("002-*")))
+        # 模拟旧版登记的截断原件，登记摘要正确。未引用时保留，引用后必须报出文件名。
+        old = photo.with_name("002-broken.png")
+        old.write_bytes(photo.read_bytes()[:50])
+        record = old.with_suffix(".md")
+        record.write_text("**sha256**: " + hashlib.sha256(old.read_bytes()).hexdigest())
+        self.addCleanup(old.unlink)
+        self.addCleanup(record.unlink)
+        self.ws.logo("cover", "export", "demo", "001", "x")
+        source = self.c / "3x1.svg"
+        self.addCleanup(source.write_bytes, source.read_bytes())
+        source.write_text(source.read_text().replace(photo.name, old.name))
+        before = {f.name: f.read_bytes() for f in self.dist.iterdir()}
+        for action in ("preview", "export"):
+            result = self.ws.logo("cover", action, "demo", "001", "x", ok=False)
+            self.assertIn("002-broken.png: 图片无法完整解码", result.stderr)
+        self.assertEqual({f.name: f.read_bytes() for f in self.dist.iterdir()}, before)
+
+    def test_export_uses_checked_inputs_and_rolls_back_external_saves(self):
+        before = {f.name: f.read_bytes() for f in self.dist.iterdir()}
+        self.ws.py("""
+import covers, indexing
+from unittest.mock import patch
+c = logo.PROJECTS / 'demo/covers/001-spring'
+source, photo = c / '3x1.svg', c / 'assets/001-photo.png'
+dist = logo.PROJECTS / 'demo/dist/covers/001-spring'
+before = {f.name: f.read_bytes() for f in dist.iterdir()}
+def interrupt(module, name, path):
+    original = getattr(module, name)
+    data = path.read_bytes()
+    def save(*args, **kwargs):
+        result = original(*args, **kwargs)
+        path.write_bytes(data + b' ')
+        return result
+    with patch.object(module, name, side_effect=save) as injected:
+        try:
+            logo.main(['cover', 'export', 'demo', '001', 'x'])
+        except SystemExit as e:
+            assert e.code == 1 and injected.called
+        else:
+            raise AssertionError('输入已改变，不能报告成功')
+        finally:
+            path.write_bytes(data)
+    assert before == {f.name: f.read_bytes() for f in dist.iterdir()}
+interrupt(covers, 'cover_warnings', source)
+interrupt(covers, 'render_platform', photo)
+svg = source.read_bytes()
+source.write_bytes(svg + b' ')
+try:
+    interrupt(indexing, '_replace', photo)
+finally:
+    source.write_bytes(svg)
+
+# 在两个渲染步骤之间短暂更换原件，完成前恢复。两个成品都应使用先前检查过的图片。
+render, finish = covers.render_platform, covers.finished_svg
+original = photo.read_bytes()
+def swap(*args, **kwargs):
+    path = render(*args, **kwargs)
+    photo.write_bytes(b'not the original')
+    return path
+def restore(*args, **kwargs):
+    try:
+        return finish(*args, **kwargs)
+    finally:
+        photo.write_bytes(original)
+with patch.object(covers, 'render_platform', swap), patch.object(covers, 'finished_svg', restore):
+    logo.main(['cover', 'export', 'demo', '001', 'x'])
+""")
+        self.assertEqual({f.name: f.read_bytes() for f in self.dist.iterdir()}, before)
+        for name in ("x.svg", "x-1500x500.png"):
+            self.assertEqual(self.manifest()["files"][name]["assets"],
+                             {"assets/001-photo.png": logo.sha256_file(self.c / "assets/001-photo.png")})
 
     def test_export_failure_keeps_the_whole_batch(self):
         src, svg = self.c / "3x1.svg", self.dist / "x.svg"
@@ -896,6 +1049,8 @@ class CoverReviewTest(unittest.TestCase):
         self.new_release()
         self.assertTrue(any("使用的 Logo 发布 r1 不是当前发布 r2" in w and "./logo cover sync-logo demo 001" in w
                             for w in self.review()))
+        out = self.ws.logo("cover", "export", "demo", "001").stdout
+        self.assertIn("./logo cover sync-logo demo 001", out)
         self.ws.logo("cover", "status", "demo", "001", "live", "--on", "x")
         self.assertTrue(any("上线中的封面（x）仍在使用旧 Logo r1" in w and "./logo cover sync-logo demo 001" in w
                             for w in self.review()))

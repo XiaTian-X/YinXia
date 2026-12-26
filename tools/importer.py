@@ -15,8 +15,9 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import math
+import os
 import re
-import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -50,8 +51,6 @@ SIDECAR_FIELDS = {
 }
 ENTITY_RE = re.compile(r"<!DOCTYPE|<!ENTITY", re.I)
 SAFE_DATA_RE = re.compile(r"^data:image/(png|jpe?g|webp|gif)[;,]", re.I)  # 内嵌位图可以渲染；内嵌 SVG 里还能再引用本机文件
-CSS_URL_RE = re.compile(r"url\(\s*['\"]?(?!#)[^)]*\)", re.I)
-CSS_IMPORT_RE = re.compile(r"@import[^;]*;?", re.I)
 MAX_SIDE = 10000                 # 位图单边像素上限（只读文件头判断，不解码像素）
 MAX_PIXELS = 60_000_000          # 位图总像素上限，防止“解压炸弹”拖垮机器
 MAGICK_LIMITS = ["-limit", "memory", "1GiB", "-limit", "disk", "2GiB"]
@@ -95,25 +94,51 @@ def read_source(path: Path) -> tuple[bytes, str]:
         raise logo.LogoError(f"{path.name} 不是可识别的 SVG / PNG / JPEG / WebP（按文件内容判断）")
     if kind != "svg":
         try:  # 只读文件头取尺寸，不解码像素
-            dims = logo.run(["magick", "identify", *MAGICK_LIMITS, "-ping", "-format", "%w %h", f"{path}[0]"], capture=True)
-            w, h = (int(v) for v in dims.split()[:2])
+            with tempfile.TemporaryDirectory() as td:
+                # 只检查本次读入的字节。WebP 保存的第一帧可能小于动画画布。
+                src = Path(td) / f"input.{kind}"
+                src.write_bytes(data)
+                dims = logo.run(["magick", "identify", *MAGICK_LIMITS, "-ping", "-format", "%w %h %W %H",
+                                 f"{src}[0]"], capture=True)
+            w, h, canvas_w, canvas_h = map(int, dims.split())
+            if kind == "webp":
+                w, h = max(w, canvas_w), max(h, canvas_h)
         except (logo.LogoError, ValueError):
             raise logo.LogoError(f"{path.name} 无法读取图片尺寸（文件可能已损坏），拒绝处理")
         if max(w, h) > MAX_SIDE or w * h > MAX_PIXELS:
             raise logo.LogoError(f"{path.name} 声明的尺寸 {w}×{h} 过大（上限单边 {MAX_SIDE}、总计 {MAX_PIXELS // 1_000_000} 百万像素），拒绝处理")
+        if kind == "webp" and w * h * webp_frames(data) > MAX_PIXELS:
+            raise logo.LogoError(f"{path.name} 动画展开后的总像素超过 {MAX_PIXELS // 1_000_000} 百万，请缩小画布或提供选定的单帧图片")
     return data, kind
 
 
-def sidecar(path: Path) -> dict[str, str]:
-    """来源说明 <文件>.import.toml（其他 Agent 可随文件一起交付）；只取已知字段，内容只作资料。"""
+def webp_frames(data: bytes) -> int:
+    import covers
+    return sum(mark == b"ANMF" for mark, _, _ in covers.image_chunks(data, "webp")) or 1
+
+
+def concept_bitmap(data: bytes, kind: str) -> tuple[bytes, int]:
+    """预演与登记共用去元数据的同一份画面。保留 WebP 帧数据、时长和循环设置。"""
+    import covers
+    if kind == "png" and any(k in (b"acTL", b"fcTL", b"fdAT") for k, _, _ in covers.image_chunks(data, kind)):
+        raise logo.LogoError("APNG 无法保证逐帧预演，请提供多帧 WebP 或经用户确认的单帧图片")
+    frames = webp_frames(data) if kind == "webp" else 1
+    return covers.bare_image(data, kind), frames
+
+
+def sidecar(path: Path) -> tuple[dict[str, str], bytes | None]:
+    """来源说明只取已知字段作资料，同时保留本次实际读取的字节供归档。"""
     side = path.with_name(path.name + SIDECAR)
+    if side.is_symlink():
+        raise logo.LogoError(f"{side} 是符号链接，请提供真实文件")
     if not side.exists():
-        return {}
+        return {}, None
+    raw = side.read_bytes()
     try:
-        data = tomllib.loads(logo.read_utf8(side))
+        data = tomllib.loads(logo.decode_utf8(raw, side).replace("\r\n", "\n").replace("\r", "\n"))
     except tomllib.TOMLDecodeError as e:
         raise logo.LogoError(f"{side.name} 格式错误：{e}")
-    return {k: str(v) for k, v in data.items() if k in SIDECAR_FIELDS}
+    return {k: str(v) for k, v in data.items() if k in SIDECAR_FIELDS}, raw
 
 
 def inbox_items() -> list[dict]:
@@ -128,7 +153,7 @@ def inbox_items() -> list[dict]:
                 "age_days": (dt.date.today() - dt.date.fromtimestamp(f.stat().st_mtime)).days}
         try:
             info["type"] = sniff(f.read_bytes()[:65536]) or "unknown"
-            meta = sidecar(f)
+            meta, _ = sidecar(f)
         except (OSError, logo.LogoError) as e:
             info["type"], meta = "unknown", {}
             info["error"] = str(e)
@@ -163,22 +188,26 @@ def norm_color(value: str) -> str | None:
 
 def norm_style(text: str, changes: list[str]) -> str:
     """样式文本中的颜色写法统一（无法识别的保持原样，由检查报告）。"""
-    def fix(m: re.Match) -> str:
-        new = norm_color(m.group(2))
-        if new and new != m.group(2):
-            changes.append(f"颜色 {m.group(2)} 写作 {new}")
-            return f"{m.group(1)}:{new}"
-        return m.group(0)
-    return re.sub(r"(fill|stroke|stop-color|flood-color|lighting-color|color)\s*:\s*([^;}\"]+?)(?=\s*[;}]|$)", fix, text)
+    parts, cursor = [], 0
+    for _, start, end in logo.style_color_spans(text):
+        value = text[start:end]
+        new = norm_color(value)
+        if new and new != value:
+            changes.append(f"颜色 {value} 写作 {new}")
+            parts.extend((text[cursor:start], new))
+            cursor = end
+    return "".join([*parts, text[cursor:]])
 
 
 def expand_classes(root: ET.Element, changes: list[str]) -> None:
     """只含类选择器的 <style> 展开为元素属性并移除；含其他选择器时保留 <style>（颜色写法照样统一）。"""
     for style in [el for el in root.iter() if el.tag == f"{{{logo.SVG_NS}}}style"]:
-        css = re.sub(r"/\*.*?\*/", "", style.text or "", flags=re.S)
+        css = style.text or ""
         rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
         selectors = [s.strip() for sel, _ in rules for s in sel.split(",")]
-        if not rules or not all(re.fullmatch(r"\.[A-Za-z_][\w-]*", s) for s in selectors) or re.sub(r"[^{}]+\{[^{}]*\}", "", css).strip():
+        if (not rules or len(style) or re.search(r"""["'!]|/\*""", css)
+                or not all(re.fullmatch(r"\.[A-Za-z_][\w-]*", s) for s in selectors)
+                or re.sub(r"[^{}]+\{[^{}]*\}", "", css).strip()):
             style.text = norm_style(style.text or "", changes)
             continue
         decls: dict[str, list[tuple[str, str]]] = {}
@@ -200,7 +229,7 @@ def expand_classes(root: ET.Element, changes: list[str]) -> None:
 def normalize(text: str) -> tuple[str, list[str]]:
     """外观不变的格式整理，返回 (整理后的 SVG, 改动清单)。调用方须再逐像素核对。"""
     changes: list[str] = []
-    root = ET.fromstring(text)
+    root = ET.fromstring(text, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
     if root.tag != f"{{{logo.SVG_NS}}}svg":
         raise logo.LogoError("根元素不是带 xmlns 的 <svg>")
     if not root.get("viewBox"):
@@ -215,6 +244,8 @@ def normalize(text: str) -> tuple[str, list[str]]:
     removed = 0
     for parent in list(root.iter()):
         for child in list(parent):
+            if child.tag is ET.Comment:
+                continue
             ns = child.tag[1:].split("}")[0] if child.tag.startswith("{") else ""
             if ns != logo.SVG_NS or child.tag == f"{{{logo.SVG_NS}}}metadata":
                 parent.remove(child)
@@ -256,12 +287,14 @@ def strip_external(text: str) -> tuple[str, int]:
             if name == "href" and not (val.startswith("#") or SAFE_DATA_RE.match(val)):
                 del el.attrib[attr]  # 外部 href 全部去掉后，xml:base 也就无从生效
                 removed += 1
-            elif CSS_URL_RE.search(val) or CSS_IMPORT_RE.search(val):
-                el.set(attr, CSS_IMPORT_RE.sub("", CSS_URL_RE.sub("none", val)))
+            elif (clean := logo.strip_external_css(val)) != val:
+                el.set(attr, clean)
                 removed += 1
-        if el.tag == f"{{{logo.SVG_NS}}}style" and el.text and (CSS_URL_RE.search(el.text) or CSS_IMPORT_RE.search(el.text)):
-            el.text = CSS_IMPORT_RE.sub("", CSS_URL_RE.sub("none", el.text))
-            removed += 1
+        if el.tag == f"{{{logo.SVG_NS}}}style" and el.text:
+            clean = logo.strip_external_css(el.text)
+            if clean != el.text:
+                el.text = clean
+                removed += 1
     return (ET.tostring(root, encoding="unicode") if removed else text), removed
 
 
@@ -290,7 +323,7 @@ def hard_issues(text: str) -> list[str]:
         f = Path(td) / "x.svg"
         f.write_text(text, encoding="utf-8")
         errors: list[str] = []
-        logo.check_svg(f, {c.upper() for c in logo.HEX_IN_TEXT_RE.findall(text)}, errors, [])
+        logo.check_svg(f, {c.upper() for c in logo.svg_colors(text)}, errors, [])
     return [e.split(": ", 1)[-1] for e in errors]
 
 
@@ -303,7 +336,10 @@ def parse_resolves(items: list[str] | None) -> dict[str, tuple[str, str]]:
         m = RESOLVE_RE.match(item.strip())
         if not m:
             raise logo.LogoError(f"--resolve 写法为 #RRGGBB=palette:色名（加入色板）或 #RRGGBB=map:色名（换成色板色），收到：{item}")
-        out[m.group(1).upper()] = (m.group(2), m.group(3))
+        color, choice = m.group(1).upper(), (m.group(2), m.group(3))
+        if color in out and out[color] != choice:
+            raise logo.LogoError(f"{color} 的 --resolve 选择互相冲突，请与用户确认后只保留一种处理方式")
+        out[color] = choice
     return out
 
 
@@ -334,7 +370,7 @@ def analyze(p: "logo.Project", data: bytes, kind: str, init: bool, resolves: dic
     rep["hard"] += hard_issues(normalized)
     if rep["as_concept"]:
         return rep
-    colors = list(dict.fromkeys(c.upper() for c in logo.HEX_IN_TEXT_RE.findall(normalized)))
+    colors = list(dict.fromkeys(c.upper() for c in logo.svg_colors(normalized)))
     palette = {} if init else p.palette
     by_value = {v: k for k, v in palette.items()}
     rep["conflicts"] = [c for c in colors if c not in by_value]
@@ -365,17 +401,20 @@ def analyze(p: "logo.Project", data: bytes, kind: str, init: bool, resolves: dic
             used_names.add(name)
             rep["palette_add"][name] = c
     if not rep["unresolved"] and not rep["hard"]:
-        final = logo.HEX_IN_TEXT_RE.sub(lambda m: rep["mapped"].get(m.group(0).upper(), (None, m.group(0)))[1], normalized)
-        rep["final"] = final
+        final = logo.recolor_text(normalized, {c: v for c, (_, v) in rep["mapped"].items()})
+        if rep["mapped"]:
+            rep["hard"] += logo.svg_reference_errors(ET.fromstring(final), "换色后")
+        if not rep["hard"]:
+            rep["final"] = final
     rep["normalized"] = normalized
     return rep
 
 
-def preview_key(data: bytes, a, name: str) -> str:
-    """预演与正式导入须完全相同：文件内容与所有影响写入内容的参数。"""
+def preview_key(data: bytes, a, name: str, rep: dict) -> str:
+    """按实际生效的颜色处理与图样核对，不依赖选项的顺序、重复次数或原色大小写。"""
     fields = [hashlib.sha256(data).hexdigest(), a.project, bool(a.init), bool(a.as_concept), a.direction or "",
               a.new_direction or "", a.new_direction_letter or "", a.title or "", a.series_rule or "", name,
-              sorted(a.resolve or []), preview_context(logo.Project(a.project))]
+              rep["mapped"], rep["palette_add"], rep["final"], preview_context(logo.Project(a.project))]
     return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
@@ -403,35 +442,75 @@ def preview_context(owner, skeleton: Path | None = None) -> str:
     return hashlib.sha256(json.dumps(records, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def preview_ok(key: str) -> bool:
-    """有这次参数的预演记录，且未过期（超过 PREVIEW_DAYS 天须重新预演、重新给用户看）。"""
+def preview_ok(out: Path, key: str) -> bool:
+    """以同名预演图的最后一次成功预演为准。旧版只存日期的凭据不能证明用户看到了哪张图。"""
     try:
-        when = dt.date.fromisoformat(previewed().get(key, ""))
-    except ValueError:
+        record = previewed()[out.name]
+        when = dt.date.fromisoformat(record["date"])
+        return (record["key"] == key and 0 <= (dt.date.today() - when).days <= PREVIEW_DAYS
+                and out.is_file() and record["sha256"] == logo.sha256_file(out))
+    except (KeyError, TypeError, ValueError, OSError):
         return False
-    return (dt.date.today() - when).days <= PREVIEW_DAYS
 
 
 def previewed() -> dict:
     return logo.load_cache(PREVIEWS / "previewed.json")
 
 
-def write_preview(name: str, original: bytes, kind: str, rep: dict) -> Path:
-    """原件与导入结果的并排对比图，供 Agent 发给用户确认。"""
-    out = PREVIEWS / f"{name}-preview.png"
+def record_preview(out: Path, key: str | None = None) -> None:
+    """重新预演前和正式导入后注销旧凭据。只有当前图片生成并解码成功才能登记。"""
+    store = previewed()
+    if key is not None:
+        store[out.name] = {"key": key, "date": logo.today(), "sha256": logo.sha256_file(out)}
+    elif out.name in store:
+        del store[out.name]
+    else:
+        return
+    logo.write_atomic(PREVIEWS / "previewed.json", json.dumps(store))
+
+
+def preview_sheet(out: Path, cells: list[str], columns: int, size: int = 480, margin: int = 12) -> None:
+    """在空目录生成一张拼图。多页输出或解码失败时不能把旧图当作本次预演。"""
     out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as td:
+        sheet = Path(td) / "sheet.png"
+        logo.run(["magick", "montage", *MAGICK_LIMITS, "-regard-warnings", *cells, "-tile", f"{columns}x",
+                  "-geometry", f"{size}x{size}+{margin}+{margin}", "-background", "#DDDDDD", str(sheet)])
+        if not sheet.is_file():
+            raise logo.LogoError("未生成完整的预演图，请检查输入文件后重新预演")
+        logo.run(["magick", *MAGICK_LIMITS, "-regard-warnings", str(sheet), "null:"])
+        sheet.replace(out)
+
+
+def write_preview(out: Path, original: bytes, kind: str, rep: dict, frames: int) -> None:
+    """SVG 并排显示原图与导入结果，位图按播放顺序展示所有完整画面。"""
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
+        if kind == "svg":
+            a = safe_render(svg_text(original), t / "a.png", size=480)
+            cells = ["-label", "original", str(a)]
+            if rep.get("final"):
+                b = safe_render(rep["final"], t / "b.png", size=480)
+                cells += ["-label", "imported", str(b)]
+            preview_sheet(out, cells, len(cells) // 3)
+            return
         src = t / f"original.{kind}"
         src.write_bytes(original)
-        a = safe_render(svg_text(original), t / "a.png", size=480) if kind == "svg" else src
-        cells = ["-label", "original", str(a)]
-        if kind == "svg" and rep.get("final"):
-            b = safe_render(rep["final"], t / "b.png", size=480)
-            cells += ["-label", "imported", str(b)]
-        logo.run(["magick", "montage", *cells, "-tile", f"{len(cells) // 3}x1", "-geometry", "480x480+12+12",
-                  "-background", "#DDDDDD", str(out)])
-    return out
+        columns = math.ceil(math.sqrt(frames))
+        size = min(480, math.isqrt(MAX_PIXELS) // columns - 48)  # 留出每格的边距和帧号
+        if size < 64:
+            raise logo.LogoError("动画帧数过多，无法在一张预演图中清楚展示，请提供较短的动画或选定的单帧图片")
+        # 增量帧须先合成完整画面。首帧不透明时也要保留后续帧清空的透明区域。
+        coalesce = ["-alpha", "set", "-background", "none", "-coalesce"] if frames > 1 else []
+        logo.run(["magick", *MAGICK_LIMITS, "-regard-warnings", str(src), *coalesce, "+repage",
+                  "-thumbnail", f"{size}x{size}>", str(t / "frame-%d.png")])
+        paths = [t / f"frame-{i}.png" for i in range(frames)]
+        if set(t.glob("frame-*.png")) != set(paths):
+            raise logo.LogoError("未能解码原图的所有帧，请检查图片后重新预演")
+        cells = []
+        for i, path in enumerate(paths, 1):
+            cells.extend(["-label", f"frame {i}/{frames}" if frames > 1 else "original", str(path)])
+        preview_sheet(out, cells, columns, size)
 
 
 def report_lines(rep: dict, init: bool) -> list[str]:
@@ -537,26 +616,78 @@ def write_decision(p: "logo.Project", name: str, meta: dict, rep: dict, note: st
     return f
 
 
-def archive_original(src: Path) -> Path:
-    """原件留在本机 .cache/imported/<日期>/（不进仓库）；来自收件箱的连同来源说明一起移走。"""
+def inbox_identity(src: Path) -> tuple | None:
+    """只移走读取时收件箱里的那一对文件，连同名同内容的替换件也保留。"""
+    if INBOX not in src.resolve().parents:
+        return None
+
+    def identity(path: Path):
+        try:
+            s = path.lstat()
+        except FileNotFoundError:
+            return None
+        return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
+
+    return identity(src), identity(src.with_name(src.name + SIDECAR))
+
+
+def retire_inbox(src: Path, data: bytes, side_data: bytes | None, identity: tuple) -> bool:
+    """先移到同目录的临时位置再核对，避免在校验旧文件后误删刚换入的新文件。"""
+    files = [(src, data)]
+    if side_data is not None:
+        files.append((src.with_name(src.name + SIDECAR), side_data))
+    try:
+        if inbox_identity(src) != identity:
+            return False
+        stage = Path(tempfile.mkdtemp(dir=src.parent, prefix=".archive-"))
+    except OSError:
+        return False
+    moved = []
+    try:
+        for path, raw in files:
+            moved.append((path, path.rename(stage / path.name), raw))
+        if (inbox_identity(stage / src.name) == identity
+                and all(not tmp.is_symlink() and tmp.read_bytes() == raw for _, tmp, raw in moved)):
+            for _, tmp, _ in moved:
+                tmp.unlink()
+            moved.clear()
+            return True
+    except OSError:
+        pass
+    finally:
+        # 移动期间另有保存或移动失败，只恢复到空缺的路径，不覆盖用户的新文件。
+        for path, tmp, _ in moved:
+            try:
+                os.link(tmp, path, follow_symlinks=False)
+                tmp.unlink()
+            except OSError:
+                pass
+        try:
+            stage.rmdir()
+        except OSError:
+            print(f"⚠ 暂时无法归位的收件箱文件保留在 {logo.rel(stage)}，请核对")
+    return False
+
+
+def archive_original(src: Path, data: bytes, side_data: bytes | None, identity: tuple | None) -> str:
+    """归档与来源记录使用同一份字节。收件箱外的原件只复制，不移走。"""
+    def save(path: Path, raw: bytes) -> None:
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            f.write(raw)
+
     dest_dir = IMPORTED / logo.today()
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest, n = dest_dir / src.name, 2
-    while dest.exists():
+    while dest.exists() or dest.with_name(dest.name + SIDECAR).exists():
         dest, n = dest_dir / f"{src.stem}-{n}{src.suffix}", n + 1
-    in_inbox = INBOX in src.resolve().parents
-    (shutil.move if in_inbox else shutil.copy2)(str(src), str(dest))
-    side = src.with_name(src.name + SIDECAR)
-    if in_inbox and side.exists():
-        shutil.move(str(side), str(dest.with_name(dest.name + SIDECAR)))
-    return dest
-
-
-def archived_text(src_in_inbox: bool, kept: Path) -> str:
-    """原件去向的说明：收件箱里的文件被移走；其他位置的文件只复制一份，原文件保留在原处。"""
-    if src_in_inbox:
-        return f"原件已从收件箱移至本机 {logo.rel(kept)}（不进仓库）"
-    return f"原件已复制一份到本机 {logo.rel(kept)}（不进仓库；原文件保留在原处）"
+    save(dest, data)
+    if identity is None:
+        return f"原件已复制一份到本机 {logo.rel(dest)}（不进仓库；原文件保留在原处）"
+    if side_data is not None:
+        save(dest.with_name(dest.name + SIDECAR), side_data)
+    if not retire_inbox(src, data, side_data, identity):
+        return f"⚠ 收件箱原件或说明已变化或无法移走，请核对 {logo.rel(src)}。本次读取的原件已归档到 {logo.rel(dest)}"
+    return f"原件已从收件箱移至本机 {logo.rel(dest)}（不进仓库）"
 
 
 def import_hint(missing: list[str], reanalyze: bool = False) -> None:
@@ -574,8 +705,9 @@ def cmd_import(a) -> None:
     src = Path(a.file)
     if not src.exists() and (INBOX / a.file).exists():
         src = INBOX / a.file
+    identity = inbox_identity(src)
     data, kind = read_source(src)
-    meta = sidecar(src)
+    meta, side_data = sidecar(src)
     if src.resolve().parent.parent == INBOX.resolve():
         meta["project"] = src.resolve().parent.name  # inbox/<项目>/ 下的文件属于该项目，来源说明不能改变去向
     described = [f"{label}：{meta.pop(k)}" for k, label in (("layout", "版式"), ("text", "需要的文字"), ("ratio", "画幅"))
@@ -592,12 +724,16 @@ def cmd_import(a) -> None:
     a.direction = a.direction or meta.get("direction")
     p = logo.Project(a.project)
     name = logo.to_slug(meta.get("name") or src.stem)
+    out = PREVIEWS / f"{name}-preview.png"
+    if a.analyze:
+        record_preview(out)
     init = bool(a.init)
     if init:
         check_init(p)
     resolves = parse_resolves(a.resolve)
     rep = analyze(p, data, kind, init, resolves, bool(a.as_concept))
-    key = preview_key(data, a, name)
+    preview_data, frames = (data, 1) if kind == "svg" else concept_bitmap(data, kind)
+    key = preview_key(data, a, name, rep)
     # 预演提示与正式导入共用条件。方向和系列处理属于预演参数，补上后须重新预演。
     m = series.membership(p)
     inheriting_sub = bool(m and m.get("role") == "sub"
@@ -612,20 +748,19 @@ def cmd_import(a) -> None:
                  "还是更新系列规则（--series-rule update）")
     direction_hint = "须指定放入哪个方向：--direction <字母>，或 --new-direction <英文短名>"
     if a.analyze:
-        out = write_preview(name, data, kind, rep)
+        write_preview(out, preview_data, kind, rep, frames)
         print(f"导入预演：{src.name}（{kind}，{len(data)} 字节）→ {p.slug}" + ("（初始化项目）" if init else ""))
         for line in report_lines(rep, init) or ["与项目规范没有冲突，可原样导入"]:
             print(f"  {line}")
         layout = "左边是原图预览，右边是导入效果" if rep["final"] else "图中只有原图预览"
+        if frames > 1:
+            layout = f"共 {frames} 帧，从左到右、从上到下按播放顺序展示。概念图保留动画"
         print(f"请把预演图 {logo.rel(out)} 发给用户确认。{layout}。")
         if claims:
             print("来源方声明（仅供参考，须向用户确认）：" + "；".join(
                 f"{'使用条款' if k == 'terms' else '类型'} {v}" for k, v in claims.items()))
         if not rep["unresolved"] and (rep["final"] or rep["as_concept"]) and not (rep["hard"] and not rep["as_concept"]):
-            store = previewed()
-            store[key] = logo.today()
-            PREVIEWS.mkdir(parents=True, exist_ok=True)
-            (PREVIEWS / "previewed.json").write_text(json.dumps(store), encoding="utf-8")
+            record_preview(out, key)
             if missing_rule:
                 print(rule_hint)
             elif series_change:
@@ -637,7 +772,7 @@ def cmd_import(a) -> None:
             if changes_spec:
                 print("正式导入时用 --note 写明用户的原话或要点，作为调色决定的依据。")
         return
-    if not preview_ok(key):
+    if not preview_ok(out, key):
         raise logo.LogoError("请先用同样的文件与参数加上 --analyze 预演，把对比图发给用户确认，再正式导入（预演 1 天内有效）")
     if missing:
         raise logo.LogoError(f"须写明 {', '.join('--' + k for k in missing)}（向用户问清：来自哪个工具 / Agent、"
@@ -646,6 +781,8 @@ def cmd_import(a) -> None:
         raise logo.LogoError("--kind 只能是 candidate（候选）或 final（成品）")
     if rep["hard"] and not rep["as_concept"]:
         raise logo.LogoError("存在系统硬性规则问题，不能成为版本；用 --as-concept 只登记为概念图，或请来源修正后重交")
+    if rep["unresolved"]:
+        raise logo.LogoError("还有颜色待用户决定，请补齐 --resolve 后重新预演")
     if changes_spec and not note:
         raise logo.LogoError("处理了与项目规范的冲突，须用 --note 写明用户的原话或要点（写进决策记录）")
     if missing_rule:
@@ -656,13 +793,14 @@ def cmd_import(a) -> None:
     letter = None
     if not rep["as_concept"] and a.new_direction:  # 新方向的全部检查（含访谈门槛）在任何写入之前
         letter = logo.check_new_direction(p, a.new_direction_letter or next_letter(p))
+        logo.next_image_number(p.dir / "concepts")
     terms = terms_text(meta["terms"])
     with tempfile.TemporaryDirectory() as td:
         if kind == "svg":  # 原件渲染存档（概念图须为位图）；先剔除外部引用，不读入本机任何其他文件
             image = safe_render(svg_text(data), Path(td) / f"{name}.png", size=800)
         else:
             image = Path(td) / f"{name}.{kind}"
-            logo.run(["magick", *MAGICK_LIMITS, str(src), "-strip", str(image)])  # 去掉 EXIF / GPS 等元数据
+            image.write_bytes(preview_data)
         # 渲染成功后才开始写入：新方向（含访谈门槛）→ 概念图 → 版本 → 色板 → 决策 → 系列记录
         if letter:
             ddir = logo.create_direction(p, letter, a.new_direction, a.title)
@@ -705,12 +843,9 @@ def cmd_import(a) -> None:
                 f"- **颜色**：{'、'.join(f'{k} {v}' for k, v in rep['palette_add'].items())}\n"
                 f"- **用户意见**：{note}\n"))
             print(f"已在 {series.rules_path(m['id'])} 追加{label}记录")
-    in_inbox = INBOX in src.resolve().parents
-    kept = archive_original(src)
-    store = previewed()
-    store.pop(key, None)
-    (PREVIEWS / "previewed.json").write_text(json.dumps(store), encoding="utf-8")
-    print(archived_text(in_inbox, kept))
+    archived = archive_original(src, data, side_data, identity)
+    record_preview(out)
+    print(archived)
     if terms == UNCONFIRMED:
         print("⚠ 使用条款未确认：发布基于这个导入的版本时 check 会提醒")
     if meta["kind"] == "final" and ddir:
@@ -765,17 +900,18 @@ def cover_image(src: Path, data: bytes, kind: str, td: Path, name: str) -> tuple
                 # 单帧 GIF 仅在 SVG 内嵌时支持。
                 gif = td / "embedded.gif"
                 gif.write_bytes(image)
-                if logo.run(["magick", "identify", *MAGICK_LIMITS, "-ping", "-format", "%n", str(gif)], capture=True) != "1":
+                if logo.run(["magick", *MAGICK_LIMITS, "-regard-warnings", str(gif),
+                             "-format", "%n", "info:"], capture=True) != "1":
                     raise logo.LogoError("静态封面不能使用动画，请将 SVG 内嵌的 GIF 另存为确认过的单帧图片再导入")
             elif warning := covers.check_static_image(image, "SVG 内嵌图片"):
                 notes.append(f"⚠ {warning}")
         return logo.render_text(text, td / f"{name}.png", width=2560), notes
-    warning = covers.check_static_image(data, "封面底图")
+    warning = covers.check_static_image(data, f"封面底图 {src.name}")
     notes = ["已去掉 EXIF / GPS 等元数据"]
     if warning:
         notes.append(f"⚠ {warning}")
     out = td / f"{name}.{kind}"
-    logo.run(["magick", *MAGICK_LIMITS, str(src), "-strip", str(out)])
+    out.write_bytes(covers.bare_image(data, kind))
     return out, notes
 
 
@@ -900,10 +1036,8 @@ def composed(canvas: dict, href: str, fit: str, bg: str) -> str:
             f'<image href="{href}" x="0" y="0" width="{w}" height="{h}" preserveAspectRatio="{FITS[fit]}"/></svg>')
 
 
-def cover_preview(name: str, img: Path, plan: dict, decided: dict) -> Path:
+def cover_preview(out: Path, img: Path, plan: dict, decided: dict) -> None:
     """原图与各画幅的铺放效果（未决定的画幅同时给出裁切与留边两种），供用户选择。"""
-    out = PREVIEWS / f"{name}-cover-preview.png"
-    out.parent.mkdir(parents=True, exist_ok=True)
     cells = ["-label", "original", str(img)]
     for r in plan["ratios"]:
         bg = plan["colors"][r] or plan["default"]
@@ -911,8 +1045,7 @@ def cover_preview(name: str, img: Path, plan: dict, decided: dict) -> Path:
             png = logo.render_text(composed(plan["canvas"][r], img.name, fit, bg), img.parent / f"{r}-{fit}.png",
                                    resources=img.parent, width=480)
             cells += ["-label", f"{r} {fit}", str(png)]
-    logo.run(["magick", "montage", *cells, "-geometry", "480x480+10+10", "-tile", "3x", "-background", "#DDDDDD", str(out)])
-    return out
+    preview_sheet(out, cells, 3, margin=10)
 
 
 def place_background(svg: Path, href: str, fit: str, canvas: dict) -> None:
@@ -935,8 +1068,9 @@ def cmd_cover_import(a) -> None:
     src = Path(a.file)
     if not src.exists() and (INBOX / a.file).exists():
         src = INBOX / a.file
+    identity = inbox_identity(src)
     data, kind = read_source(src)
-    meta = sidecar(src)
+    meta, side_data = sidecar(src)
     claims = {k: meta.pop(k) for k in ("terms", "kind") if meta.get(k)}
     a.ratio = a.ratio or (meta.get("ratio") if a.cover else None)
     described = [f"{label}：{meta.pop(k)}" for k, label in (("ratio", "画幅"), ("text", "需要的文字")) if meta.get(k)]
@@ -950,6 +1084,9 @@ def cmd_cover_import(a) -> None:
                              "让对方重出底图。")
     name = logo.to_slug(a.name or meta.get("name") or src.stem)
     a.name = name
+    out = PREVIEWS / f"{name}-cover-preview.png"
+    if a.analyze:
+        record_preview(out)
     plan = cover_plan(owner, a)
     fits = {}
     for item in a.fit or []:
@@ -968,7 +1105,7 @@ def cmd_cover_import(a) -> None:
         decided, unresolved = fit_plan(size, plan, fits)
         missing = [k for k in ("source", "terms", "kind") if not meta.get(k)]
         if a.analyze:
-            out = cover_preview(name, img, plan, decided)
+            cover_preview(out, img, plan, decided)
             target = f"{plan['cdir'].name} 的画幅 {a.ratio}" if plan["cdir"] else f"新封面（画幅：{', '.join(plan['ratios'])}）"
             print(f"封面导入预演：{src.name}（{size[0]}×{size[1]}）→ {owner.slug} {target}")
             for n in notes:
@@ -990,13 +1127,10 @@ def cmd_cover_import(a) -> None:
                     f"{'使用条款' if k == 'terms' else '类型'} {v}" for k, v in claims.items()))
             print(f"对比图：{logo.rel(out)}（原图与各画幅的铺放效果）——请发给用户确认后再正式导入")
             if not unresolved:
-                store = previewed()
-                store[key] = logo.today()
-                PREVIEWS.mkdir(parents=True, exist_ok=True)
-                (PREVIEWS / "previewed.json").write_text(json.dumps(store), encoding="utf-8")
+                record_preview(out, key)
                 import_hint(missing)
             return
-        if not preview_ok(key):
+        if not preview_ok(out, key):
             raise logo.LogoError("请先用同样的文件与参数加上 --analyze 预演，把对比图发给用户确认，再正式导入（预演 1 天内有效）")
         if missing:
             raise logo.LogoError(f"须写明 {', '.join('--' + k for k in missing)}（向用户问清来源、使用条款或版权、候选还是成品）")
@@ -1019,13 +1153,10 @@ def cmd_cover_import(a) -> None:
         stem, dst = covers.register_asset(cdir, img, name, logo.md_inline(meta["source"]), terms, extra)
     for r in plan["ratios"]:
         place_background(cdir / f"{r}.svg", f"assets/{dst.name}", decided[r], plan["canvas"][r])
-    in_inbox = INBOX in src.resolve().parents
-    kept = archive_original(src)
-    store = previewed()
-    store.pop(key, None)
-    (PREVIEWS / "previewed.json").write_text(json.dumps(store), encoding="utf-8")
+    archived = archive_original(src, data, side_data, identity)
+    record_preview(out)
     print(f"已导入为封面底图：{logo.rel(dst)} → {cdir.name}（{', '.join(plan['ratios'])}）")
-    print(archived_text(in_inbox, kept))
+    print(archived)
     print(f"下一步：与用户填写 {logo.rel(dst.with_suffix('.md'))} 的“用途与授权范围”"
           + ("与 cover.md" if not plan["cdir"] else "") + f"，{logo.cli_prefix()} cover preview {owner.slug} {cdir.name[:3]} 给用户看")
     if terms == UNCONFIRMED:
