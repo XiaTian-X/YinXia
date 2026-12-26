@@ -230,9 +230,83 @@ def _replace(path: Path, expected: bytes | None, content: bytes) -> None:
             print(f"⚠ 请手动清理临时文件 {logo.rel(tmp)}")
 
 
+def _identity(path: Path) -> tuple[int, int, int]:
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_mode
+
+
 @contextmanager
-def replace_group(before: dict[Path, bytes | None], after: dict[Path, bytes | None]):
-    """调用者持有目录锁。写入或最终复核失败时回滚，不覆盖外部编辑。"""
+def _refresh_latest(before: dict[Path, bytes | None], after: dict[Path, bytes | None]):
+    """同一目录内备齐新稿，给原件留硬链接。磁盘满时也无需重写旧稿即可恢复。"""
+    changes = [p for p in after if after[p] != before[p]]
+    if not changes:
+        yield
+        return
+    changes.sort(key=lambda p: after[p] is None)  # 最后删除旧副本
+    with tempfile.TemporaryDirectory(dir=changes[0].parent, prefix=".latest-") as tmp:
+        backups, prepared = {}, {}
+        originals, replacements = {}, {}
+        for i, path in enumerate(changes):
+            if before[path] is not None:
+                backups[path] = Path(tmp) / f"old-{i}"
+                os.link(path, backups[path], follow_symlinks=False)
+                originals[path] = _identity(backups[path])
+            if after[path] is not None:
+                fd, name = tempfile.mkstemp(dir=tmp)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(after[path])
+                    f.flush()
+                    os.fsync(f.fileno())  # 延迟分配失败也要在替换旧稿前发现
+                prepared[path] = Path(name)
+                if path in originals:
+                    prepared[path].chmod(originals[path][2] & 0o777)
+                replacements[path] = _identity(prepared[path])
+
+        written = []
+        try:
+            for path in changes:
+                if (_read(path) != before[path] or
+                        (path in originals and _identity(path) != originals[path])):
+                    raise logo.LogoError(f"{path.name} 在更新期间变化，请核对后重试")
+                written.append(path)
+                if path not in prepared:
+                    path.unlink()
+                elif path not in backups:
+                    os.link(prepared[path], path)
+                else:
+                    os.replace(prepared[path], path)
+            yield
+        except BaseException as error:
+            failed = []
+            for path in reversed(written):
+                try:
+                    actual = _read(path)
+                    if actual == before[path]:
+                        continue
+                    # 同内容也可能来自其他程序，只有本次写入且未被改动的文件可以撤回。
+                    if (actual != after[path] or
+                            (path in replacements and _identity(path) != replacements[path])):
+                        failed.append(logo.rel(path))
+                    elif path not in backups:
+                        path.unlink()
+                    elif path not in prepared:
+                        os.link(backups[path], path)
+                    else:
+                        os.replace(backups[path], path)
+                except (OSError, logo.LogoError):
+                    failed.append(logo.rel(path))
+            if failed:
+                raise logo.LogoError(f"写入失败，以下文件无法安全恢复，请人工核对：{'、'.join(failed)}") from error
+            raise
+
+
+@contextmanager
+def replace_group(before: dict[Path, bytes | None], after: dict[Path, bytes | None], *, remove_obsolete=False):
+    """调用者持有目录锁。仅刷新固定副本时删除过时文件，默认保留未启用的输出。"""
+    if remove_obsolete:
+        with _refresh_latest(before, after):
+            yield
+        return
     written = []
     try:
         for path, new in after.items():

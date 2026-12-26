@@ -210,6 +210,13 @@ def files(p: "logo.Project", read=None) -> dict[str, bytes]:
         covers.validate_cover_canvas(root, where, ratios[ratio])
         # 校验即将复制的内容，防止参考线未能完整移除，或把仅供预览的位图带入成品。
         if any(el.get("id") == "guides" for el in root.iter()):
+            # 参考线中的样式也可能作用于整份设计稿，按与预览相同的规则检查。
+            problems = []
+            assets = {f"assets/{img.name}" for img in covers.cover_files(cdir / "assets", logo.STAGED_CHECK)
+                      if img.suffix.lower() in covers.ASSET_SUFFIXES}
+            covers.check_cover_elements(root, where, problems, assets=assets, colors=colors)
+            if problems:
+                raise logo.LogoError("；".join(problems))
             text = strip_guides(text)
             try:
                 root = ET.fromstring(text)
@@ -219,8 +226,8 @@ def files(p: "logo.Project", read=None) -> dict[str, bytes]:
                 raise logo.LogoError(f'{where}: 无法完整移除参考线，请核对 <g id="guides"> 分组')
         problems = []
         covers.check_cover_elements(root, where, problems, assets=set(), colors=colors)
-        problems.extend(covers.logo_errors(p, root, where, read))
-        problems.extend(covers.tagline_errors(p, root, where, read))
+        problems.extend(logo.svg_reference_errors(root, where))
+        problems.extend(covers.artwork_errors(p, root, where, cfg["cover"], read))
         if problems:
             raise logo.LogoError("；".join(problems))
         out[card_name(p.slug, size, dark)] = text.encode("utf-8")

@@ -33,6 +33,9 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from svgstyles import (COLOR_ATTRS, HEX_IN_TEXT_RE, animated_style, external_css, mask_css, paint_color,
+                       recolor_text, strip_external_css, style_color_spans, style_colors, svg_colors, svg_reference_errors)
+
 # ./logo 以脚本方式运行本文件（__main__）；登记为 logo，使 covers.py 的 import logo 拿到同一份模块
 sys.modules.setdefault("logo", sys.modules[__name__])
 
@@ -71,13 +74,10 @@ LICENSE_REVIEW_NAME = "LICENSE-REVIEW.md"  # 非开源字体的授权复核记�
 LICENSE_REVIEW_REQUIRED = ("允许用于 Logo / 商标", "允许转曲（文字转路径）")
 FONT_BINARY_RE = re.compile(r"\.(otf|ttf|ttc|woff2?)$", re.I)  # 字体文件不进 Git
 HEX6_RE = re.compile(r"^#[0-9A-F]{6}$")
-HEX_IN_TEXT_RE = re.compile(r"#[0-9A-Fa-f]{6}\b")
 STAGES = ["briefing", "exploring", "iterating", "releasing", "delivered", "paused"]
 STATE_KEYS = ["stage", "selected_direction", "selected_version", "current_release"]
-COLOR_ATTRS = {"fill", "stroke", "stop-color", "flood-color", "lighting-color", "color"}
 # CSS 中指向外部资源的 url(...)（url(#id) 引用文档内元素，允许）与 @import
-EXTERNAL_CSS_RE = re.compile(r"url\(\s*['\"]?(?!#)|@import", re.I)
-STYLE_COLOR_RE = re.compile(r"(fill|stroke|stop-color|flood-color|lighting-color|color)\s*:\s*([^;}\s]+)")
+EXTERNAL_CSS_RE = re.compile(r"""url\((?!\s*['"]?#)|@import""", re.I)
 FORBIDDEN_TAGS = {
     "text": "文字必须转为路径（使用 ./logo outline）",
     "tspan": "文字必须转为路径（使用 ./logo outline）",
@@ -694,10 +694,6 @@ def recolor_svg(src: Path, mapping: dict[str, str]) -> str:
     return recolor_text(read_utf8(src), mapping)
 
 
-def recolor_text(text: str, mapping: dict[str, str]) -> str:
-    return HEX_IN_TEXT_RE.sub(lambda m: mapping.get(m.group(0).upper(), m.group(0)), text)
-
-
 def layout_mode_text(p: Project, ldir: Path, name: str, mode: str, read=None) -> str:
     """某版式在某配色下的 SVG 文本：优先使用手工覆盖文件 name.mode.svg，否则按色板自动换色。"""
     override = ldir / f"{name}.{mode}.svg"
@@ -1285,6 +1281,7 @@ def create_version(p: Project, ddir: Path, svg_text: str, based_on: str, inspire
     return vid, vdir
 
 
+@project_lock()
 def cmd_concept(a) -> None:
     p = Project(a.slug)
     src = Path(a.image)
@@ -1317,19 +1314,70 @@ def md_inline(text: str, limit: int = 300) -> str:
     return f"{fence}{pad}{s}{pad}{fence}"
 
 
-def register_concept(p: Project, src: Path, name: str, prompt: str, tool: str, extra: str = "") -> tuple[str, Path]:
-    """把图片登记为下一个编号的概念图（图片与同名 .md）；extra 追加在记录末尾。返回 (编号-短名, 图片路径)。"""
-    cdir = p.dir / "concepts"
-    nums = [int(m.group(1)) for f in cdir.glob("*.md") if (m := re.match(r"(\d{3})-", f.name))]
-    num = max(nums, default=0) + 1
-    stem = f"{num:03d}-{to_slug(name)}"
-    dst = cdir / f"{stem}{src.suffix.lower()}"
-    shutil.copyfile(src, dst)
-    write_new(cdir / f"{stem}.md", render_template(
-        "concept.md", id=stem, image=dst.name, prompt_block=md_fence(prompt), tool=tool, date=today(),
-        sha256=sha256_file(dst)) + extra)
-    (cdir / ".gitkeep").unlink(missing_ok=True)
+def next_image_number(directory: Path) -> int:
+    """只读核对图片、说明和已登记的文件。导入新方向时先确认仍可编号。"""
+    files = directory.iterdir() if directory.exists() else ()
+    present = {f.name for f in files if re.match(r"^\d{3}-", f.name)}
+    if projects_repo_ready() and directory.is_relative_to(PROJECTS):
+        prefix = directory.relative_to(PROJECTS).as_posix() + "/"
+        known = (projects_paths("ls-files", "-z", "--", prefix)
+                 | projects_paths("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", prefix))
+        missing = sorted(Path(path).name for path in known
+                         if re.match(r"^\d{3}-", Path(path).name) and not (PROJECTS / path).is_file())
+        if missing:
+            raise LogoError(f"{rel(directory)} 缺少已登记的 {missing[0]}，请先核对并恢复原文件")
+    images = [Path(f).stem for f in present if Path(f).suffix.lower() in CONCEPT_SUFFIXES]
+    records = {Path(f).stem for f in present if f.endswith(".md")}
+    if set(images) != records or len(images) != len(records):
+        raise LogoError(f"{rel(directory)} 的图片和登记说明没有一一对应，请先核对并恢复原文件")
+    number = max((int(f[:3]) for f in present), default=0) + 1
+    if number > 999:
+        raise LogoError(f"{rel(directory)} 的三位编号已用完，请先核对登记记录")
+    return number
+
+
+@project_lock()
+def register_image_pair(directory: Path, src: Path, name: str, make_record) -> tuple[str, Path]:
+    """概念图和封面素材共用编号规则。持锁检查两侧，图片与说明均只允许首次创建。"""
+    slug = to_slug(name)
+    number = next_image_number(directory)
+    directory.mkdir(exist_ok=True)
+    stem = f"{number:03d}-{slug}"
+    dst = directory / (stem + src.suffix.lower())
+    data = src.read_bytes()
+    record = make_record(stem, dst, hashlib.sha256(data).hexdigest()).encode("utf-8")
+    # 先在同盘备齐文件。排他链接不会覆盖抢先出现的同名文件，回滚只移除自己的链接。
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".register-") as tmp:
+        pairs = [(Path(tmp) / dst.name, dst), (Path(tmp) / (stem + ".md"), directory / (stem + ".md"))]
+        for (temp, _), content in zip(pairs, (data, record)):
+            temp.write_bytes(content)
+        try:
+            for temp, target in pairs:
+                try:
+                    os.link(temp, target)
+                except FileExistsError as e:
+                    raise LogoError(f"文件已存在，拒绝覆盖：{rel(target)}") from e
+        except BaseException:
+            for temp, target in reversed(pairs):
+                try:
+                    if os.path.samestat(temp.stat(), target.lstat()):
+                        target.unlink()
+                except FileNotFoundError:
+                    pass
+            raise
     return stem, dst
+
+
+def register_concept(p: Project, src: Path, name: str, prompt: str, tool: str, extra: str = "") -> tuple[str, Path]:
+    """登记概念图（图片与同名 .md），extra 追加在记录末尾。"""
+    def make_record(stem, dst, digest):
+        return render_template("concept.md", id=stem, image=dst.name, prompt_block=md_fence(prompt),
+                               tool=tool, date=today(), sha256=digest) + extra
+
+    cdir = p.dir / "concepts"
+    result = register_image_pair(cdir, src, name, make_record)
+    (cdir / ".gitkeep").unlink(missing_ok=True)
+    return result
 
 
 def cmd_decision(a) -> None:
@@ -2166,20 +2214,24 @@ def cmd_export(a) -> None:
 @project_lock()
 def cmd_latest(a) -> None:
     """把当前发布的标志版式（各配色）写入 <slug>/latest/，供外部用固定地址引用；需与发布一起提交。"""
+    import indexing
     p = Project(a.slug)
     rid, ldir, root_version = export_release(p, None)
     files = latest_files(p, ldir)
     import cards  # 延迟导入：cards.py 依赖本模块
     d = p.dir / "latest"
     d.mkdir(exist_ok=True)
-    removed = []
-    for f in sorted(d.iterdir()):
-        if f.name not in files and f.is_file() and f.name.endswith("-latest.svg"):
-            f.unlink()
-            removed.append(f.name)
-    changed = [n for n, data in files.items() if not (d / n).exists() or (d / n).read_bytes() != data]
-    for n in changed:
-        (d / n).write_bytes(files[n])
+    removed = sorted(f.name for f in d.glob("*-latest.svg") if f.name not in files and f.is_file())
+    after = {d / name: data for name, data in files.items()}
+    after.update({d / name: None for name in removed})
+    before = {path: indexing._read(path) for path in after}
+    changed = [name for name, data in files.items() if before[d / name] != data]
+    for path, data in before.items():
+        if data is not None and data != after[path] and (not path.stat().st_mode & 0o222 or not os.access(path, os.W_OK)):
+            raise LogoError(f"{rel(path)} 不可写，未更新固定副本。请核对文件权限")
+    with indexing.replace_group(before, after, remove_obsolete=True):
+        if any(indexing._read(path) != data for path, data in after.items()):
+            raise LogoError("更新期间固定副本发生变化，请核对后重试")
     print(f"latest/ 已对齐 {rid}（← {root_version}）：共 {len(files)} 个文件，更新 {len(changed)} 个"
           + (f"，删除 {', '.join(removed)}" if removed else "") + f" → {rel(d)}")
     print("请与发布一起提交；外部可引用 " + f"{p.slug}/latest/{latest_name(p.slug, 'primary', 'color')}")
@@ -2708,8 +2760,10 @@ def load_release_meta(rdir: Path) -> dict:
 # 命令：check
 # ---------------------------------------------------------------------------
 def check_color_value(val: str, palette: set[str], where: str, errors: list[str]) -> None:
-    v = val.strip()
-    if v == "none" or v.startswith("url(#"):
+    v = paint_color(val)
+    if not v and val.strip():
+        return
+    if v == "none":
         return
     if HEX6_RE.match(v.upper()):
         if v.upper() not in palette:
@@ -2954,7 +3008,6 @@ def check_selection_record(p: Project, md: Path, state: dict, errors: list[str],
 
 
 ANIMATION_TAGS = ("animate", "animateTransform", "animateMotion", "animateColor", "set", "discard")
-CSS_ANIMATION_RE = re.compile(r"@keyframes|(?<![\w-])(animation|transition)(-[a-z-]+)?\s*:", re.I)
 
 
 def check_svg(path: Path, palette: set[str], errors: list[str], warnings: list[str],
@@ -2976,30 +3029,31 @@ def check_svg(path: Path, palette: set[str], errors: list[str], warnings: list[s
         validate_svg_canvas(root, r)
     except LogoError as e:
         errors.append(str(e))
+    errors.extend(svg_reference_errors(root, r))
     for el in root.iter():
         tag = el.tag.split("}")[-1]
         if tag in FORBIDDEN_TAGS:
             errors.append(f"{r}: <{tag}> {scope_hint(FORBIDDEN_TAGS[tag])}")
-        if not animated and (tag in ANIMATION_TAGS or (tag == "style" and CSS_ANIMATION_RE.search(el.text or ""))
-                             or CSS_ANIMATION_RE.search(el.get("style", ""))):
+        if not animated and (tag in ANIMATION_TAGS or (tag == "style" and animated_style("".join(el.itertext())))
+                             or animated_style(el.get("style", ""))):
             errors.append(f"{r}: <{tag}> 静态 SVG 不能含动画；动态标志请用 {cli_prefix()} motion 单独管理")
         for attr, val in el.attrib.items():
             name = attr.split("}")[-1]
             if name.lower().startswith("on"):
                 errors.append(f"{r}: <{tag} {name}> 禁止事件属性（等同脚本）")
-            elif EXTERNAL_CSS_RE.search(val):
+            elif (external_css(val) if name == "style" else EXTERNAL_CSS_RE.search(val)):
                 errors.append(f"{r}: <{tag} {name}> 禁止引用外部资源")
             elif name == "href" and not val.startswith("#"):
                 errors.append(f"{r}: 禁止外部引用 {val}")
             elif name in COLOR_ATTRS and not (tag in ANIMATION_TAGS and name == "fill"):  # 动画的 fill 是 freeze/remove
                 check_color_value(val, palette, f"{r} <{tag} {name}>", errors)
             elif name == "style":
-                for prop, v in STYLE_COLOR_RE.findall(val):
+                for prop, v in style_colors(val):
                     check_color_value(v, palette, f"{r} <{tag} style {prop}>", errors)
         if tag == "style" and el.text:
-            if EXTERNAL_CSS_RE.search(el.text):
+            if external_css(el.text):
                 errors.append(f"{r}: <style> 禁止 @import 或引用外部资源")
-            for prop, v in STYLE_COLOR_RE.findall(el.text):
+            for prop, v in style_colors(el.text):
                 check_color_value(v, palette, f"{r} <style {prop}>", errors)
 
 

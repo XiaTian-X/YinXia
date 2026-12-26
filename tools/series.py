@@ -684,11 +684,11 @@ def palette_users(p: "logo.Project") -> dict[str, set[tuple[str, ...]]]:
             tag = el.tag.split("}")[-1]
             mask = mask or (motion and tag == "mask")
             values = [v for k, v in el.attrib.items() if k.split("}")[-1] in logo.COLOR_ATTRS]
-            values += [v for _, v in logo.STYLE_COLOR_RE.findall(el.get("style", ""))]
+            values += [v for _, v in logo.style_colors(el.get("style", ""))]
             if tag == "style":
-                values += [v for _, v in logo.STYLE_COLOR_RE.findall(el.text or "")]
+                values += [v for _, v in logo.style_colors(el.text or "")]
             for value in values:
-                color = value.strip().upper()
+                color = logo.paint_color(value).upper()
                 if (black_white or mask) and color in ("#000000", "#FFFFFF"):
                     continue
                 if logo.HEX6_RE.fullmatch(color):

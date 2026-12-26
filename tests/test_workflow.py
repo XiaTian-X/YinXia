@@ -1042,6 +1042,71 @@ class TaglineTest(unittest.TestCase):
         self.assertIn("标语 r1 → r2：跟进", (tdir / "tagline.md").read_text(encoding="utf-8"))
 
 
+class LatestBatchTest(unittest.TestCase):
+    """针对固定副本整批写入的故障测试。"""
+
+    def test_no_space_during_preparation_or_recovery(self):
+        import errno
+        import indexing
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            first, second, old, new = (d / f"{name}-latest.svg" for name in ("one", "two", "old", "new"))
+            before = {first: b"a", second: b"b", old: b"old", new: None}
+            after = {first: b"A", second: b"B", old: None, new: b"new"}
+            for path, data in before.items():
+                if data is not None:
+                    path.write_bytes(data)
+                    path.chmod(0o640)
+
+            def snapshot():
+                return {p: (p.read_bytes(), p.stat().st_mode, p.stat().st_ino) for p in d.iterdir()}
+
+            original = snapshot()
+            mkstemp = tempfile.mkstemp
+            calls = 0
+            capacity = 1
+
+            def fill_disk(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls > capacity:
+                    raise OSError(errno.ENOSPC, "磁盘已满")
+                return mkstemp(*args, **kwargs)
+
+            with patch.object(tempfile, "mkstemp", fill_disk), self.assertRaises(OSError) as error:
+                with indexing.replace_group(before, after, remove_obsolete=True):
+                    self.fail("新稿尚未备齐")
+            self.assertEqual(error.exception.errno, errno.ENOSPC)
+            self.assertEqual(snapshot(), original)
+
+            calls, capacity = 0, 3
+            with patch.object(tempfile, "mkstemp", fill_disk), self.assertRaisesRegex(OSError, "复核失败"):
+                with indexing.replace_group(before, after, remove_obsolete=True):
+                    self.assertEqual({p: indexing._read(p) for p in after}, after)
+                    self.assertEqual(first.stat().st_mode & 0o777, 0o640)
+                    raise OSError("复核失败")
+            self.assertEqual(snapshot(), original)
+
+    def test_external_replacement_with_identical_content_survives_rollback(self):
+        import indexing
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            first, second = d / "one-latest.svg", d / "two-latest.svg"
+            first.write_bytes(b"old")
+            before = {first: b"old", second: None}
+            after = {first: b"new", second: b"added"}
+            with self.assertRaisesRegex(logo.LogoError, "two-latest.svg"):
+                with indexing.replace_group(before, after, remove_obsolete=True):
+                    other = d / "other"
+                    other.write_bytes(after[second])
+                    other.replace(second)
+                    raise OSError("复核失败")
+            self.assertEqual({p: p.read_bytes() for p in d.iterdir()}, {first: b"old", second: b"added"})
+
+
 class LatestTest(unittest.TestCase):
     """latest/：当前发布的固定地址副本，由 ./logo latest 生成，提交时必须与当前发布一致。"""
 
@@ -1097,6 +1162,49 @@ class LatestTest(unittest.TestCase):
                 source.write_bytes(data)
         ws.logo("latest", "demo")
         self.assertEqual(snapshot(), before)
+
+    def test_latest_rejects_readonly_and_rolls_back_deletions(self):
+        ws = self.ws
+        prepare_release(ws)
+        ws.logo("latest", "demo")
+        latest = self.p / "latest"
+        changed = latest / "demo-primary-latest.svg"
+        locked = latest / "demo-primary-reversed-latest.svg"
+        changed.write_bytes(b"previous")
+        locked.write_bytes(b"previous")
+        for name in ("first", "second"):
+            (latest / f"demo-{name}-latest.svg").write_bytes(name.encode())
+
+        def snapshot():
+            return {f.name: (f.read_bytes(), f.stat().st_mode) for f in latest.iterdir()}
+
+        mode = locked.stat().st_mode
+        locked.chmod(0o444)
+        before = snapshot()
+        self.assertIn("不可写", ws.logo("latest", "demo", ok=False).stderr)
+        self.assertEqual(snapshot(), before)
+        locked.chmod(mode)
+        before = snapshot()
+        ws.py("""
+from unittest.mock import patch
+from pathlib import Path
+unlink = Path.unlink
+def fail(path, *args, **kwargs):
+    if path.name == 'demo-second-latest.svg':
+        raise OSError('模拟删除第二份旧文件时失败')
+    return unlink(path, *args, **kwargs)
+with patch.object(Path, 'unlink', fail):
+    try:
+        logo.main(['latest', 'demo'])
+    except SystemExit as e:
+        assert e.code == 1
+    else:
+        raise AssertionError('未拦截删除失败')
+""")
+        self.assertEqual(snapshot(), before)
+        ws.logo("latest", "demo")
+        self.assertEqual(len(snapshot()), 3)
+        self.assertEqual(changed.read_bytes(), (self.p / "releases/r1/layouts/primary.svg").read_bytes())
 
     def test_latest_follows_current_release(self):
         ws, p = self.ws, self.p
@@ -1623,6 +1731,21 @@ class LifecycleTest(unittest.TestCase):
 
     def state(self) -> dict:
         return tomllib.loads((self.p / "project.toml").read_text(encoding="utf-8"))["state"]
+
+    def test_missing_concept_record_never_reuses_the_image(self):
+        src = self.ws.tmp / "ref.png"
+        src.write_bytes(b"first")
+        args = ("concept", "demo", str(src), "--name", "ref", "--prompt", "参考")
+        self.ws.logo(*args)
+        image = self.p / "concepts/001-ref.png"
+        image.with_suffix(".md").unlink()
+        src.write_bytes(b"second")
+        self.assertNotEqual(self.ws.logo(*args, ok=False).returncode, 0)
+        self.assertEqual(image.read_bytes(), b"first")
+        self.assertFalse(image.with_suffix(".md").exists())
+        image.with_suffix(".md").write_text("已恢复原说明")
+        self.ws.logo(*args)
+        self.assertEqual((image.parent / "002-ref.png").read_bytes(), b"second")
 
     def test_concept_and_inspired_version(self):
         ws = self.ws
