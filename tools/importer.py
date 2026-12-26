@@ -709,7 +709,7 @@ BACKGROUND_RECT = re.compile(r"""<rect\b[^>]*\sid\s*=\s*["']background["'][^>]*?
 
 
 def cover_image(src: Path, data: bytes, kind: str, td: Path, name: str) -> tuple[Path, list[str]]:
-    """准备底图：位图去掉元数据；SVG 按原样渲染为 PNG（封面以位图导出，外观不变）。"""
+    """准备底图：位图去掉元数据；SVG 按原样渲染为 PNG（底图一律用位图，外观不变）。"""
     if kind == "svg":
         text = svg_text(data)
         try:
@@ -719,7 +719,7 @@ def cover_image(src: Path, data: bytes, kind: str, td: Path, name: str) -> tuple
         if removed:
             raise logo.LogoError(f"SVG 含 {removed} 处外部引用（指向本机文件或网址），封面底图不能这样导入；"
                                  "请来源把图片内嵌或改为位图后重交")
-        return logo.render_text(text, td / f"{name}.png", width=2560), ["SVG 已按原样渲染为 PNG（封面以位图导出）"]
+        return logo.render_text(text, td / f"{name}.png", width=2560), ["SVG 已按原样渲染为 PNG（底图一律用位图）"]
     out = td / f"{name}.{kind}"
     logo.run(["magick", *MAGICK_LIMITS, str(src), "-strip", str(out)])
     return out, ["已去掉 EXIF / GPS 等元数据"]

@@ -13,7 +13,7 @@
 - 交付范围：印夏系统 Git 仓库所交付的源码、工具、配置、模板、测试、工作流及文档；字体许可原文和 README 引用的品牌标识按其独立依据处理。
 - 接收者：通过 GitHub 获取印夏系统源码的公众
 
-采用日期：2026-12-25
+采用日期：2026-12-26
 
 - 版本策略：明示跟随后续版本
 - 基准版：`yunxia-license` / `2026.12.12`，正文 SHA-256 `c58c3cd1ae0ab10ee31dc8df7ca03c772d738b65a4d17c69ef84f5e4357be6c7`，[首次正式交付](https://github.com/XiaTian-X/YunXia-Agreements/releases/tag/yunxia-license/v2026.12.12)为北京时间 2026.12.12。
@@ -29,7 +29,7 @@
 
 | 文件 | 内容 SHA-256 | 范围 |
 |---|---|---|
-| .agents/skills/cover-workflow/SKILL.md | 2db014107dd1e476e9df18a237b52458bde704be62e9f4dbed69561579d3e7aa | 所选协议范围 |
+| .agents/skills/cover-workflow/SKILL.md | c1e4a0f6720fa1dfbdf7712e030e2194a652158b7e7664d5bcf770ab02ea4a5d | 所选协议范围 |
 | .agents/skills/import-workflow/SKILL.md | 990410273faba9d47b9c3625e5f384ab9c0aab9e77c281c955ff34f5ad7c4a9b | 所选协议范围 |
 | .agents/skills/logo-workflow/SKILL.md | 16c110b9390091c1a50bd79fe8c993ed10a3905d2edd56b7274875dbafced055 | 所选协议范围 |
 | .agents/skills/logo-workflow/references/chinese-typography.md | a270dc044065b4c618bc380ca1058d74d34b9f08a7a8cf34bfddb3ca29951d36 | 所选协议范围 |
@@ -41,13 +41,13 @@
 | .githooks/projects/pre-commit | 509adbaf718410d3cff38b995a1ff80d7632fbf39645f2718170bfac055ab05c | 所选协议范围 |
 | .gitignore | 37d03d4a2cdcde319b47e3e60332e85e1a267e47a3b645756915629878e6d525 | 所选协议范围 |
 | AGENTS.md | 6cb05af1f978502dd0526b2acd0834de35599cd7f5aec54291b41b02250369e4 | 所选协议范围 |
-| README.md | 9cf77ae59d9f19cc130e6310735aee0c930f811bb75f85af74fa40627f362b89 | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
+| README.md | 0abd4c400277b95dca3ae0a7b78ef44621669bd46bbd6f5dc3780b7f9c709eb2 | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
 | assets/fonts/fonts.toml | f84af726fbc5ad4f4f83797ec3b436c1678bd4af014d7c64df3fe03f44d47cd9 | 所选协议范围<br>公开说明：本仓原创登记与编排采用宽松许可证。各字体软件、名称和上游权利声明按其原有依据保留。 |
 | assets/fonts/inter/LICENSE.txt | 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a | 保留原许可 |
 | assets/fonts/lxgw-pinyin/LICENSE.txt | 5ff4da1dae5c4497d019b0daeeecd4515cab77c478a4088a24a3161fc8f62e49 | 保留原许可 |
 | assets/fonts/lxgw-wenkai/LICENSE.txt | 1a25e35da1031c6c3436fde545bb9cb5aca954e9873afe510c834b8b79bd21a0 | 保留原许可 |
 | assets/fonts/source-han-sans/LICENSE.txt | fcac737e761ec63dbfbdce11030a1780161920d80315edba9c8beff1c2bac5a2 | 保留原许可 |
-| config/cover-platforms.toml | 8c900660f013040d606a983e93e14107c042cc6ceef09dc07c3d45691fdda2ca | 所选协议范围 |
+| config/cover-platforms.toml | 092db9a91e74f65f25ee43b7e6ced5d6139251df2ab34028c1cbe412fef0b04c | 所选协议范围 |
 | config/logo-targets.toml | 26a92cf3aacf16061717025e468a9e97625579ffffe1b963d521c746fe987cd0 | 所选协议范围 |
 | logo | 56598d513371383c015990acde8537ed436bda26ad3cd59be0e516075e745df0 | 所选协议范围 |
 | templates/blank.svg | 44e45721371d54561f7a12539bd2d9790bab542bd3fa4e6a3bb063a093611987 | 所选协议范围 |
@@ -75,7 +75,7 @@
 | tests/helpers.py | 358139a8f247e6ab7d84e7a2736d8d552d1eb698b9a6000b54e85e0e32742b89 | 所选协议范围 |
 | tests/parallel.py | e5b1bbbbfcf42970ea3842f5227509c01e453f58c9d9fa9ed44d83ae432c3f57 | 所选协议范围 |
 | tests/test_cards.py | 23e3b099ff4a047a30abd4607fbd792f01de2f8a0c393c6c08fc93ec3a2b9284 | 所选协议范围 |
-| tests/test_covers.py | 570034b0286a15543e8c59078d0d7e82e7a11965ce1889cbd35f3c8d3db74771 | 所选协议范围 |
+| tests/test_covers.py | c12f717c8e4f6ab55da1d2560ca239bad8648f2e530db083ef52238c7dad38a3 | 所选协议范围 |
 | tests/test_fonts.py | 1af0c18d0660eb2455bac79a39ce5a72c51d2fc4d2bb080014656bb23d455ec4 | 所选协议范围 |
 | tests/test_functional_audit.py | 19f6bddc2c591bf50fbdae7fe94b1b14927caa4e49a9a823ccf003ab3a22ee0f | 所选协议范围 |
 | tests/test_guards.py | 7f8d2e500c0b592365b202d382f36fa9b0d5dc6c143625983fe2c7fdc57380da | 所选协议范围 |
@@ -93,10 +93,10 @@
 | tests/test_unit.py | 55535b39bf56827edb33a988505921233351a73f3ad32759db9f7db8262fac91 | 所选协议范围 |
 | tests/test_workflow.py | 307d5280d7cbb269e7b22de719a0d8d2b126c4cf140a28234b60d49f66d237dd | 所选协议范围 |
 | tools/cards.py | fb97b3bcf46c130ed6548d5d8fb49c537a16aa341890df26cdb9bcdd19382a7e | 所选协议范围 |
-| tools/covers.py | 190878396123e9ae73ae9d8740e8347f6a8b406202f5beb4600267ec8f01bb98 | 所选协议范围 |
+| tools/covers.py | eda88084efe82ccd9986f935aa65fb1fb2692fd02d4b405dbb871c4feaf53c4f | 所选协议范围 |
 | tools/handoff.py | c4e58214be8f7a42624dcd86e94482d3ce54752f92db96869672ed7554211f79 | 所选协议范围 |
 | tools/icons.py | 601389e4c712213f716ac1a66e6830c6b8140d5a2bf0edbfcf8774cdf6be8a4e | 所选协议范围 |
-| tools/importer.py | 0c76375aa187131810c40897f6616733234f6b43085f897ce48a0d2dd374fdea | 所选协议范围 |
+| tools/importer.py | 4a6f526b04ce46fd38732d3a8141d56f2c446a97b760a3bff247356f63420c23 | 所选协议范围 |
 | tools/indexing.py | 5c977ce9257147594a04cbb0cdc76d98f6380747e037990c02068260bc8ae6c3 | 所选协议范围 |
 | tools/logo.py | 07b183370fa99678c6536d353b63a4fc5980d36ec8a693a70ef6250992c4414b | 所选协议范围 |
 | tools/motions.py | 0955037747af26eea4e115e75922faa05c587dbdf0226ea7a6f9fc04f8d26b92 | 所选协议范围 |

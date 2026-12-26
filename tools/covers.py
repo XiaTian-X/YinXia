@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -117,6 +118,8 @@ def cmd_platforms(a) -> None:
 COVER_DIR_RE = re.compile(r"^\d{3}-[a-z0-9-]+$")
 COVER_STATUSES = ("draft", "live", "archived")
 ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}  # 图片内容的实际格式 → 写进 SVG 时的类型
+JPEG_MARK = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")  # JPG 的分段标记；FF00 与 FFD0–FFD7 属于画面数据
 LOGO_FREE_ATTRS = {"x", "y", "width", "height", "preserveAspectRatio"}  # 嵌入 Logo 时允许改动的根属性
 LOGO_GROUP_ATTRS = {"id", "data-project", "data-release", "data-layout", "data-mode", "transform"}  # Logo 分组允许的属性
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
@@ -307,12 +310,13 @@ def guides_xml(platforms: list[dict], canvas: dict) -> str:
     n = logo.fmt_num
     unit = max(canvas["width"], canvas["height"]) / 400
     out = [f'<g id="guides" fill="none" stroke-width="{n(unit)}" font-family="sans-serif" font-size="{n(unit * 9)}">']
+    names = []  # 平台名最后画，名字较长时也不会被框线盖住
     for i, p in enumerate(platforms):
         x, y, w, h = crop_window(p, canvas)
         out.append(f'<rect x="{n(x)}" y="{n(y)}" width="{n(w)}" height="{n(h)}" stroke="#2F6FED" '
                    f'stroke-dasharray="{n(unit * 6)} {n(unit * 4)}"/>')
-        out.append(f'<text x="{n(x + w - unit * 4)}" y="{n(y + unit * 12 * (i + 1))}" fill="#2F6FED" '
-                   f'stroke="none" text-anchor="end">{p["id"]}</text>')  # 右上角逐行标注，不与左上角的 Logo 重叠
+        names.append(f'<text x="{n(x + w - unit * 4)}" y="{n(y + unit * 12 * (i + 1))}" fill="#2F6FED" '
+                     f'stroke="none" text-anchor="end">{p["id"]}</text>')  # 右上角逐行标注，不与左上角的 Logo 重叠
         win = (x, y, w, h)
         if "safe" in p:
             sx, sy, sw, sh = map_box(p["safe"], p, win)
@@ -325,8 +329,7 @@ def guides_xml(platforms: list[dict], canvas: dict) -> str:
         x, y, w, h = cs
         out.append(f'<rect id="common-safe" x="{n(x)}" y="{n(y)}" width="{n(w)}" height="{n(h)}" '
                    f'stroke="#2DBE60" stroke-width="{n(unit * 3)}"/>')
-    out.append("</g>")
-    return "\n  ".join(out)
+    return "\n  ".join([*out, *names, "</g>"])
 
 
 # -- Logo：从发布嵌入，指纹校验 ----------------------------------------------------
@@ -979,6 +982,66 @@ def render_platform(cdir: Path, root: ET.Element, platform: dict, out: Path, wid
                             width=width or platform["width"], height=None if width else platform["height"])
 
 
+def bare_image(data: bytes, kind: str) -> bytes:
+    """只留画面数据（原样保留，不重新压缩），去掉拍摄方向、位置、说明、色彩配置和附在文件末尾的内容。
+    导出 PNG 时不看这些，浏览器却会照着旋转、调色，两边画面就不一致；位置等信息也不该随封面发出去。"""
+    out, i = bytearray(), 0
+    if kind == "jpg":
+        while m := JPEG_MARK.search(data, i):
+            at, mark = m.start(), data[m.start() + 1]
+            out += data[i:at]
+            if mark == 0xD9:  # 画面到此结束，手机照片后面可能还附着视频
+                return bytes(out) + b"\xff\xd9"
+            i = at + (2 if mark in (0x01, 0xD8) else 2 + int.from_bytes(data[at + 2:at + 4], "big"))
+            if mark in (0xE0, 0xEE) or not (0xE0 <= mark <= 0xEF or mark == 0xFE):  # 附带信息只留解码要用的两种
+                out += data[at:i]
+        return bytes(out) + data[i:]
+    if kind == "png":
+        out, i = bytearray(data[:8]), 8
+        while i < len(data):
+            name, end = data[i + 4:i + 8], i + 12 + int.from_bytes(data[i:i + 4], "big")
+            if name in (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"):
+                out += data[i:end]
+            if name == b"IEND":  # 画面到此结束，裁剪过的截图后面可能残留着原图
+                break
+            i = end
+        return bytes(out)
+    data, i = data[:8 + int.from_bytes(data[4:8], "little")], 12  # WebP：文件头写明了画面到哪里结束
+    while i < len(data):
+        size = int.from_bytes(data[i + 4:i + 8], "little")
+        name, end = data[i:i + 4], i + 8 + size + size % 2
+        if name == b"VP8X":
+            out += data[i:i + 8] + bytes([data[i + 8] & ~0x2C]) + data[i + 9:end]  # 去掉“含色彩配置 / Exif / XMP”的标记
+        elif name in (b"VP8 ", b"VP8L", b"ALPH", b"ANIM", b"ANMF"):
+            out += data[i:end]
+        i = end
+    return b"RIFF" + (len(out) + 4).to_bytes(4, "little") + b"WEBP" + bytes(out)
+
+
+def finished_svg(cdir: Path, root: ET.Element, platform: dict) -> tuple[str, set[str]]:
+    """某平台的成品 SVG，单个文件就能用：（已去参考线的）设计稿引用的图片一并写进文件。返回 (SVG 文本, 写进的图片)。
+    平台与画布比例一致时保留设计稿的图层，方便在设计软件里打开；要裁切时与 PNG 用同一个外框，两者画面才一致。"""
+    import importer  # 延迟导入：importer.py 依赖 logo
+    canvas = load_config()["ratios"][platform["ratio"]]
+    whole = platform["width"] * canvas["height"] == platform["height"] * canvas["width"]
+    out = ET.fromstring(ET.tostring(root, encoding="unicode") if whole else platform_svg(root, platform))
+    xlink, used = f"{{{logo.XLINK_NS}}}href", set()
+    for el in out.iter():
+        ref = (el.get("href") or el.get(xlink)) if el.tag.split("}")[-1] == "image" else None
+        if not ref or ref.startswith("#"):
+            continue
+        img = cdir / ref
+        data = img.read_bytes()
+        kind = importer.sniff(data)  # 扩展名可能与内容不符，写错类型会显示不出来
+        if kind not in IMAGE_TYPES:
+            raise logo.LogoError(f"{logo.rel(img)}: 认不出图片格式，不能写进 SVG；请换成 PNG、JPG 或 WebP 重新登记")
+        el.attrib.pop("href", None)
+        text = base64.b64encode(bare_image(data, kind)).decode("ascii")
+        el.set(xlink, f"data:{IMAGE_TYPES[kind]};base64,{text}")  # 旧软件只认 xlink:href
+        used.add(img.name)
+    return ET.tostring(out, encoding="unicode") + "\n", used
+
+
 def has_transparency(png: Path) -> bool:
     val = logo.run(["magick", str(png), "-alpha", "extract", "-format", "%[fx:minima]", "info:"], capture=True)
     return float(val.strip() or 1) < 0.99
@@ -1048,28 +1111,36 @@ def cmd_export(a) -> None:
     dist.mkdir(parents=True, exist_ok=True)
     old = read_manifest(dist)
     roots: dict[str, ET.Element] = {}
-    written, warnings = [], []
+    formats = (a.format,) if a.format else ("png", "svg")
+    written, warnings, photos = [], [], set()
     origin = {"release": cfg["cover"].get("release") or cfg["cover"].get("releases"), "git_head": logo.short_head("projects"),
               "system_head": logo.short_head("system"), "renderer": logo.resvg_version()}
     # 暂存目录建在目标旁边（同一磁盘），os.replace 才能原子替换；系统临时目录可能在另一块磁盘上
     with tempfile.TemporaryDirectory(dir=dist.parent, prefix=".build-") as td:
         staged = []
-        for pl in platforms:  # 全部渲染成功后再逐个替换，失败不动已有产物
+        for pl in platforms:  # 全部生成成功后再逐个替换，失败不动已有产物
             root = roots.setdefault(pl["ratio"], design_root(cdir, pl["ratio"]))
-            name = f"{pl['id']}-{pl['width']}x{pl['height']}.png"
-            staged.append((render_platform(cdir, root, pl, Path(td) / name), dist / name))
+            if "png" in formats:
+                name = f"{pl['id']}-{pl['width']}x{pl['height']}.png"
+                staged.append((render_platform(cdir, root, pl, Path(td) / name), dist / name, pl))
+            if "svg" in formats:
+                svg = Path(td) / f"{pl['id']}.svg"
+                text, used = finished_svg(cdir, root, pl)
+                svg.write_text(text, encoding="utf-8")
+                photos |= used
+                staged.append((svg, dist / svg.name, pl))
         records = {}
-        for (tmp, final), pl in zip(staged, platforms):
+        for tmp, final, pl in staged:
             os.replace(tmp, final)
             written.append(final.name)
             design = f"{pl['ratio']}.svg"
             records[final.name] = {"sha256": logo.sha256_file(final), "platform": pl["id"], "design": design,
                                    "design_sha256": logo.sha256_file(cdir / design), **origin}
-            if has_transparency(final):
+            if final.suffix == ".png" and has_transparency(final):
                 warnings.append(f"{final.name} 含透明区域：多数平台会以黑或白显示透明处，封面通常应铺满底色")
-    # 每张图记录自己的来源：只导出部分平台时，其余图保留上次导出时的记录（文件仍在且未被改动）
+    # 每张图记录自己的来源：只导出部分平台或一种格式时，其余图保留上次导出时的记录（文件仍在且未被改动）
     files = {}
-    for f in sorted(f for f in dist.iterdir() if f.is_file() and f.suffix == ".png"):
+    for f in sorted(f for f in dist.iterdir() if f.is_file() and f.suffix in (".png", ".svg")):
         prev = old.get(f.name)
         if f.name in records:
             files[f.name] = records[f.name]
@@ -1080,6 +1151,8 @@ def cmd_export(a) -> None:
     manifest = {"project": p.slug, "repository": logo.REPOSITORY_ID, "cover": cdir.name, "title": cfg["cover"]["title"], "files": files}
     (dist / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"已导出 {', '.join(written)} → {logo.rel(dist)}（不提交）")
+    if photos:
+        print(f"SVG 里带有整张图片 {', '.join(sorted(photos))}，发给别人前请核对素材说明里的授权")
     for w in warnings + stale_exports(p, cdir, cfg):
         print(f"⚠ {w}")
 
@@ -2034,10 +2107,11 @@ def register(sub) -> None:
     c.add_argument("cover")
     c.add_argument("platforms", nargs="*", help="只看这些平台（默认全部目标平台）")
     c.set_defaults(fn=cmd_preview)
-    c = cs.add_parser("export", help="按平台尺寸导出 PNG 到 dist/covers/（不提交，结果可重复）")
+    c = cs.add_parser("export", help="导出成品到 dist/covers/：每个平台一份 PNG 和一份可单独使用的 SVG（不提交，结果可重复）")
     c.add_argument("slug")
     c.add_argument("cover")
     c.add_argument("platforms", nargs="*", help="只导出这些平台（默认全部目标平台）")
+    c.add_argument("--format", choices=["png", "svg"], help="只导出这一种格式（默认两种都导出）")
     c.set_defaults(fn=cmd_export)
     c = cs.add_parser("retarget", help="修改目标平台：新画幅起稿，共用画幅的参考线随之更新")
     c.add_argument("slug")
