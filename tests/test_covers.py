@@ -112,10 +112,32 @@ class FinishedSvgTest(unittest.TestCase):
         data = base64.b64encode(self.JPEG).decode()
         self.assertIn(f'xlink:href="data:image/jpeg;base64,{data}"', self.embed('href="assets/001-a.png"', a=self.JPEG))
 
-    def test_href_wins_and_is_written_once(self):
-        text = self.embed('xlink:href="assets/001-b.png" href="assets/001-a.png"', a=self.JPEG, b=b"\x89PNG\r\n\x1a\n")
-        self.assertEqual(text.count("href="), 1)
-        self.assertIn("data:image/jpeg", text)
+    def test_href_must_agree_and_is_written_once(self):
+        for ref in ("assets/001-b.png", "#local"):
+            for attrs in (f'xlink:href="{ref}" href="assets/001-a.png"', f'href="assets/001-a.png" xlink:href="{ref}"',
+                          f'href="{ref}" xlink:href="assets/001-a.png"'):
+                with self.subTest(attrs), self.assertRaisesRegex(logo.LogoError, "href 冲突"):
+                    self.embed(attrs, a=self.JPEG, b=self.JPEG)
+        for attrs in ('xlink:href="assets/001-a.png"', 'xlink:href="assets/001-a.png" href="assets/001-a.png"'):
+            text = self.embed(attrs, a=self.JPEG)
+            self.assertEqual(text.count("href="), 1)
+            self.assertIn("data:image/jpeg", text)
+            self.assertNotIn("assets/", text)
+
+    def test_animation_check_distinguishes_selectors_and_strings(self):
+        for css in (".animation:hover{fill:red}", "--label:'transition: blue'", 'font-family:"@keyframes"'):
+            self.assertFalse(covers.animated_style(css), css)
+        for css in ("--label:'transition: blue';animation:flash 2s", ".box{fill:red;transition:fill 1s}",
+                    "@-webkit-keyframes flash {}", r"anim\61 tion:flash 1s"):
+            self.assertTrue(covers.animated_style(css), css)
+
+    def test_animated_images_are_not_embedded(self):
+        for data in (b"\x89PNG\r\n\x1a\n\0\0\0\x08acTL" + b"\0" * 12,
+                     b"RIFF\x0c\0\0\0WEBPANIM\0\0\0\0",
+                     b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x02" + b"\0" * 9):
+            with self.assertRaisesRegex(logo.LogoError, "单帧"):
+                self.embed('href="assets/001-a.png"', a=data)
+        self.assertIsNone(covers.check_static_image(b"\x89PNG\r\n\x1a\n\0\0\0\x08tEXtacTLANIMcrc.", "测试"))
 
     def test_only_picture_data_is_kept(self):
         """拍摄方向、位置、色彩配置和文件末尾残留的内容都不带出去，画面数据逐字节不变。"""
@@ -361,6 +383,18 @@ class CoverWorkflowTest(unittest.TestCase):
         self.svg().write_text(text.replace('viewBox="0 0 1500 500"', 'viewBox="0 0 1500 600"', 1), encoding="utf-8")
         self.blocked("viewBox 须为 0 0 1500 500")
 
+    def test_static_cover_rules(self):
+        original = self.svg().read_text()
+        for part in ('<animate attributeName="fill" dur="1s"/>', '<set attributeName="x" to="1"/>',
+                     '<style>.box{animation:flash 2s}</style>', '<style>@keyframes flash {}</style>',
+                     '<rect style="-webkit-animation-name:flash"/>', '<g style="transition/**/:fill 2s"/>',
+                     r'<g style="anim\61 tion:flash 2s"/>'):
+            self.svg().write_text(original.replace('<g id="content">', '<g id="content">' + part))
+            errors = []
+            covers.check_cover_svg(self.svg(), covers.load_config()["ratios"]["3x1"], set(), errors, False)
+            self.assertIn("静态封面不能含动画", str(errors), part)
+        self.blocked("静态封面不能含动画")
+
     def test_invalid_viewbox_cannot_be_used_as_a_cover_source(self):
         primary = self.p / "releases/r1/layouts/primary.svg"
         original = primary.read_bytes()
@@ -562,6 +596,108 @@ class CoverOutputTest(unittest.TestCase):
         layers = {el.get("id") for el in ET.parse(self.dist / "x.svg").getroot()}
         self.assertTrue({"background", "logo", "content"} <= layers, layers)  # 不裁切时图层都在最外层
         self.assertIn("SVG 里带有整张图片 001-photo.png，发给别人前请核对素材说明里的授权", self.out.stdout)
+
+    def test_double_href_preview_and_export(self):
+        src = self.c / "3x1.svg"
+        original = src.read_text()
+        ref = 'href="assets/001-photo.png"'
+        self.addCleanup(self.ws.logo, "cover", "export", "demo", "001", "x")
+        self.addCleanup(src.write_text, original)
+        src.write_text(original.replace(ref, 'href="#local" xlink:' + ref))
+        for action in ("preview", "export"):
+            r = self.ws.logo("cover", action, "demo", "001", "x", ok=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("href 冲突", r.stderr)
+        src.write_text(original.replace(ref, "xlink:" + ref + " " + ref))
+        self.ws.logo("cover", "preview", "demo", "001", "x")
+        preview = self.ws.root / ".cache/demo/covers/001-spring"
+        self.assertEqual(self.px(preview / "x-thumb.png", 252, 60), PHOTO[1:])
+        out = self.ws.logo("cover", "export", "demo", "001", "x", "x").stdout
+        self.assertEqual(out.count("x.svg"), 1)
+        text = (self.dist / "x.svg").read_text()
+        self.assertNotIn("assets/", text)
+        self.assertEqual(text.count("data:image/"), 1)
+        shown = logo.render_text(text, self.ws.tmp / "shown.png", width=1500, height=500)
+        self.assertEqual(shown.read_bytes(), (self.dist / "x-1500x500.png").read_bytes())
+        self.assertEqual(self.px(shown, 1050, 250), PHOTO[1:])
+
+    def test_animated_asset_and_cmyk(self):
+        animated, cmyk = self.ws.tmp / "motion.webp", self.ws.tmp / "four.jpg"
+        subprocess.run(["magick", "-size", "16x16", "xc:red", "xc:blue", str(animated)], check=True)
+        subprocess.run(["magick", "-size", "16x16", "xc:yellow", "-colorspace", "CMYK", str(cmyk)], check=True)
+        args = ("--name", "other", "--source", "测试", "--license", "自有版权")
+        original = animated.read_bytes()
+        r = self.ws.logo("cover", "asset", "demo", "001", str(animated), *args, ok=False)
+        self.assertIn("单帧", r.stderr)
+        self.assertEqual(animated.read_bytes(), original)
+        self.assertFalse(list((self.c / "assets").glob("002-*")))
+        r = self.ws.logo("cover", "asset", "demo", "001", str(cmyk), *args)
+        self.assertIn("CMYK", r.stdout)
+        self.assertIn("RGB", r.stdout)
+        for f in (self.c / "assets").glob("002-*"):
+            self.addCleanup(f.unlink)
+
+    def test_export_failure_keeps_the_whole_batch(self):
+        src, svg = self.c / "3x1.svg", self.dist / "x.svg"
+        original = src.read_text()
+        self.addCleanup(src.write_text, original)
+        src.write_text(original.replace('<g id="content">', '<g id="content"><rect width="32" height="32" fill="#FF1100"/>'))
+        self.assertNotEqual(src.read_text(), original)
+        unrelated = self.dist / "keep.txt"
+        unrelated.write_text("保留")
+        self.addCleanup(unrelated.unlink)
+        snapshot = lambda: {f.name: f.read_bytes() for f in self.dist.iterdir() if f.is_file()}  # noqa: E731
+        old = snapshot()
+        svg.unlink()
+        svg.mkdir()
+        try:
+            r = self.ws.logo("cover", "export", "demo", "001", "x", ok=False)
+            self.assertIn("不是普通文件", r.stderr)
+        finally:
+            svg.rmdir()
+            svg.write_bytes(old[svg.name])
+        self.assertEqual(snapshot(), old)
+        # 透明度检测报错、清单已经写入才收到异常，都必须保持整批原样。
+        self.ws.py("""
+import covers, indexing
+from unittest.mock import patch
+replace = indexing._replace
+failed = False
+def fail_after_manifest(path, before, after):
+    global failed
+    replace(path, before, after)
+    if path.name == 'manifest.json' and not failed:
+        failed = True
+        raise OSError('清单写入后中断')
+for module, name, fail in ((covers, 'has_transparency', OSError('透明度检测失败')),
+                           (indexing, '_replace', fail_after_manifest)):
+    with patch.object(module, name, side_effect=fail) as injected:
+        try:
+            logo.main(['cover', 'export', 'demo', '001', 'x'])
+        except SystemExit as e:
+            assert e.code == 1 and injected.called, e
+        else:
+            raise AssertionError('应导出失败')
+assert failed
+""")
+        self.assertEqual(snapshot(), old)
+
+    def test_preview_checks_actual_files(self):
+        import json
+        svg, png, manifest = self.dist / "x.svg", self.dist / "x-1500x500.png", self.dist / "manifest.json"
+        gone = self.dist / "weibo.svg"
+        for path in (svg, gone, manifest):
+            self.addCleanup(path.write_bytes, path.read_bytes())
+        svg.write_text("被外部改动")
+        gone.unlink()
+        records = self.manifest()
+        del records["files"][png.name]
+        manifest.write_text(json.dumps(records))
+        out = self.ws.logo("cover", "preview", "demo", "001", "x").stdout
+        self.assertIn("x.svg：来源不明（成品已被修改", out)
+        self.assertIn("x-1500x500.png：来源不明（没有有效的导出记录", out)
+        self.assertNotIn("weibo.svg", out)
+        self.assertNotIn("weibo-980x300.png", out)
 
     def test_single_format(self):
         png, svg = self.dist / "x-1500x500.png", self.dist / "x.svg"

@@ -1059,7 +1059,8 @@ class LatestTest(unittest.TestCase):
         ws.logo("release", "demo", "--from", "r1")
         release = self.p / "releases/r2"
         guide = release / "guide.md"
-        guide.write_text(guide.read_text().replace("- **最小尺寸**：", "- **最小尺寸**：主标志宽度不小于 180px。"))
+        fill_doc(guide)
+        guide.write_text(guide.read_text().replace("- **最小尺寸**： 测试内容", "- **最小尺寸**：主标志宽度不小于 180px。"))
         source = (release / "layouts/primary.svg").read_bytes()
         text = ws.logo("latest", "demo").stdout
         self.assertIn("实际显示宽度至少为 180px", text)
@@ -1220,7 +1221,7 @@ class ReadmeTest(unittest.TestCase):
         self.assertIn('src="demo/latest/demo-primary-latest.svg"', text)
         self.assertIn('<b>查看文件</b>', text)
         self.assertIn('href="demo/latest/demo-primary-reversed-latest.svg">反白（用于深色背景）</a>', text)
-        self.assertIn('href="demo/latest/">全部文件</a>', text)
+        self.assertIn('href="demo/latest/">当前版本文件</a>', text)
         self.assertEqual(ws.commit("projects", "[demo] latest").returncode, 0)
         ws.new_project("alpha")  # 未发布的品牌排在已发布的之后，即使短名靠前
         text = self.readme.read_text(encoding="utf-8")
@@ -1250,7 +1251,7 @@ class ReadmeTest(unittest.TestCase):
         self.assertIn("**简介**", text)
         self.assertIn("[声明](terms.md)", text)
         self.assertIn('<tr><td nowrap><b>品牌关系</b></td><td><a href="_series/grove/series.md">青林（grove）</a> 系列的母品牌</td></tr>', text)
-        self.assertIn('<tr><td nowrap><b>系列</b></td><td><a href="_series/grove/series.md">青林（grove）</a> · 独立型</td></tr>\n'
+        self.assertIn('<tr><td nowrap><b>系列</b></td><td><a href="_series/grove/series.md">青林（grove）</a></td></tr>\n'
                       '<tr><td nowrap><b>设计约定</b></td><td>各品牌独立取名、设计标志，只放在一起管理，外观不要求统一。</td></tr>\n'
                       '<tr><td nowrap><b>母品牌</b></td><td><a href="#brand-demo">青禾</a></td></tr>', text)
         self.assertNotIn("_series/empty", text)

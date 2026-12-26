@@ -2215,7 +2215,9 @@ def snippet_height(rdir: Path, reversed_available: bool, default: int = 120, rea
     """主版的显示高度：默认 default，指南规定的最小宽度更大时按比例放大。返回 (高度, 最小宽度)。
     只采纳当前指南中明确的主标志像素下限。印刷、图标、建议值均不当作下限。"""
     try:
-        guide = read(rdir / "guide.md")
+        # 工作区读取会转换换行，暂存文件按原字节解码。两处必须按同一规则识别续行。
+        guide = read(rdir / "guide.md").replace("\r\n", "\n").replace("\r", "\n")
+        guide = re.sub(r"<!--[\s\S]*?-->", "", guide)
         # 同一字段允许缩进续写。重复下限或涉及尺寸的补充与勘误需人工核实。
         guide = re.sub(r"(?m)^([ \t]*-\s+\*\*最小尺寸\*\*[：:])[ \t]*\n[ \t]+(?=主标志宽度)", r"\1", guide)
         fields = brief_fields(guide)
@@ -3621,6 +3623,7 @@ LEGACY_PLACEHOLDERS = {
         "- **行动号召**：（如“立即订阅”，没有则写“无”）",
     ),
     "release-guide.md": (
+        "- **最小尺寸**：",
         "（品牌名在文字中的标准写法：中文、英文或拼音，大小写、连写或分写，如“印夏 Yìn Xià”）",
         "- **商标检索**：（是否做过商标检索与近似查询；没做写“未做，正式使用或注册前须由专业机构检索”）",
     ),
@@ -4374,7 +4377,7 @@ def layout_src(p: Project, ldir: Path, layout: str, exists) -> str | None:
     return (latest if exists(latest) else ldir / f"{layout}.svg").relative_to(PROJECTS).as_posix()
 
 
-def build_readme() -> str | None:
+def build_readme(warnings: list[str] | None = None) -> str | None:
     """设计仓库首页 README：标题与简介、各品牌当前标志（优先引用 latest/）、系列、所用字体与使用声明。
     文字来自 repository.toml 的 [readme]，其余均由项目记录生成；没有 [readme] 时返回 None。"""
     cfg = readme_config()
@@ -4471,11 +4474,14 @@ def build_readme() -> str | None:
         primary = layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix()
         extra = dict(details.get(p.slug, []))
         rows = []
-        if p.slug in card_cfgs:  # 展示卡是宣传图，表格第一行放主版原件，显示宽度不小于指南的规定
-            height, _ = snippet_height(p.release_dir(rid), False, 96, read)
+        if p.slug in card_cfgs:
+            height, minimum = snippet_height(p.release_dir(rid), False, 96, read)
+            if minimum is None and warnings is not None:
+                warnings.append(f"{rdir}/guide.md：无法确定主标志最小宽度。首页信息表暂按 {height}px 高显示，"
+                                "请对照指南核实实际显示尺寸。")
             rows.append(f'<tr><td colspan="2" align="center"><a href="{primary}"><img src="{primary}" '
-                        f'alt="{html.escape(names[p.slug])}" height="{height}"></a><br><sub>点击图片打开标志原件（SVG）。'
-                        f'上方是宣传图，不能当作标志使用。</sub></td></tr>')
+                        f'alt="{html.escape(names[p.slug])}" height="{height}"></a><br><sub>点击表内标志打开主版 SVG 原件。'
+                        '表格上方的展示卡仅供宣传，不能用作标志或标志组合。</sub></td></tr>')
         rows.append(info_row("品牌关系", role))
         if "用途" in extra:
             rows.append(info_row("用途", extra["用途"]))
@@ -4496,7 +4502,7 @@ def build_readme() -> str | None:
                     title += "（用于深色背景）"
                 take.append(f'<a href="{path.relative_to(PROJECTS).as_posix()}">{title}</a>')
         if exists(latest):
-            take.append(f'<a href="{p.slug}/latest/">全部文件</a>')
+            take.append(f'<a href="{p.slug}/latest/">当前版本文件</a>')
         rows.append(info_row("查看文件", " · ".join(take) or f'<a href="{primary}">主版</a>'))
         if "链接" in extra:
             rows.append(info_row("链接", extra["链接"]))
@@ -4514,8 +4520,8 @@ def build_readme() -> str | None:
         if not members:
             continue
         key = s.get("architecture")
-        arch = series.ARCHITECTURES.get(key, "")
-        rows = [("系列", f'<a href="_series/{sid}/series.md">{series_label(sid)}</a>' + (f" · {arch}" if arch else ""))]
+        # 公开首页直接解释品牌关系。看板和系列命令仍显示管理用的分类名。
+        rows = [("系列", f'<a href="_series/{sid}/series.md">{series_label(sid)}</a>')]
         if note := series.ARCHITECTURE_NOTES.get(key):
             rows.append(("设计约定", note))
         for role, title in series.ROLES.items():
@@ -4600,7 +4606,7 @@ def cmd_check(a) -> None:
                     (perr if staged else warnings).append(msg)
                 readme = staged_bytes(README_MD) if staged else README_MD.read_bytes() if README_MD.exists() else None
                 try:
-                    want = build_readme()
+                    want = build_readme(warnings)
                     if want is None and readme is not None:
                         (perr if staged else warnings).append(
                             f"{rel(README_MD)} 只能由 {cli_prefix()} index 生成，请先核实原文与维护来源，再配置 [readme] 或迁移原文")

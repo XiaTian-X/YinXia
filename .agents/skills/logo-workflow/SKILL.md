@@ -212,7 +212,7 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
 展示卡是**宣传资料**：设计仓库首页的头图，仅供展示，不是标志或标志组合版式。它按封面流程管理（`readme` / `readme-narrow` 平台，见 cover-workflow 技能“首页展示卡”一节），起稿沿用原展示卡版式：标志居中，其下是朱色短线和生效标语图的各行，宽版和窄版（640 px 以下）各有浅色稿和可选的深色稿。
 1. 先问用户：首页头图要不要带标语、浅色底与可选深色底、短线颜色（色板色名）。深色稿要用独立标语图的深色版 `tagline.dark.svg`（`./logo tagline dark`，4.7 节）。有 `slogan.svg` 时起稿直接嵌入它，不另放标语。
 2. 起稿、预览（**图发给用户**）、上线后，`./logo cover select <slug> <编号> --readme --decision <编号>` 设为首页头图（只记这一处；换头图要新的决策记录，取消用 `--readme --clear`）。
-3. `./logo latest <slug>` 把设计稿去掉参考线写入 `latest/<slug>-card[-narrow][-dark]-latest.svg`，再 `./logo index`，首页头图换成 `<picture>`，不再显示头图下的标语图。信息表第一行放主版原件，显示宽度不小于 `guide.md` 规定的最小宽度。与封面一起提交。
+3. `./logo latest <slug>` 把设计稿去掉参考线写入 `latest/<slug>-card[-narrow][-dark]-latest.svg`，再 `./logo index`，首页头图换成 `<picture>`，不再显示头图下的标语图。信息表第一行放主版原件，默认高 96px。在 `guide.md` 的“留白与最小尺寸”一节中，“最小尺寸”以“主标志宽度不小于 180px”这样的写法开头时，系统会按比例调高过小的主版。无法判断时按提示核实。展示卡内的标志会随整张图缩放，另按小屏显示宽度核对尺寸和安全留白。连同封面一起提交。
 4. `[readme.hero]` 与首页头图封面不能同时指定同一品牌（check 报冲突）。旧的 `repository.toml` `[readme.card]` 已废弃，check 与 `index` 会报错并给出迁移步骤。
 5. 出新发布或换了生效的标语图后，首页头图封面须 `./logo cover sync-logo` 跟上（check 报错），预览给用户看后重新 `./logo latest`。宣传资料不自动列入使用声明，是否对外授权由许可人决定。
 
@@ -232,7 +232,8 @@ App 图标、网站图标、社交头像从标志派生，但显示方式（满�
    **字体文件不进 Git**，只提交 fonts.toml 登记与授权原文。
 2. 新字体入库：需要新字体时，先看 [references/font-candidates.md](references/font-candidates.md) 里核对过的备选，登记用的数据在同目录的 `font-candidates.toml`，
    两份都不是登记表，里面的字体登记后才能使用。没有合适的再另找。优先 OFL/Apache 等开源字体，授权原文存入 `assets/fonts/<目录>/`，
-   在 fonts.toml 登记全部字段（含 sha256、download_url、压缩包内路径 archive_member、retrieved_on），
+   先核对官方固定下载地址、字体文件摘要及格式。只有第三方地址、没有直链或只有不支持的压缩格式时，暂不登记。
+   在 `assets/fonts/fonts.toml` 新增独立的 `[[font]]` 条目，填全字段（含 sha256、download_url、retrieved_on，ZIP 包另填 archive_member），
    之后用 `./logo fonts fetch <id>` 下载并校验。新字体下载前须征得用户同意。
    非开源的免费商用字体（tier = "free-commercial"）还须 `./logo fonts review <id>` 创建并填完授权复核，
    “允许用于 Logo / 商标”“允许转曲”都为“是”才能使用。

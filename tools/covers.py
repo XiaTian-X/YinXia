@@ -8,7 +8,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -678,6 +677,39 @@ def family_logo_errors(fam: Family, root: ET.Element, where: str, c: dict, read=
 
 # -- 设计稿规则 --------------------------------------------------------------------
 COVER_SELECTOR_RE = re.compile(rf"\.(?!{ISOLATE_PREFIX})-?[A-Za-z_][\w-]*")
+XLINK_HREF = f"{{{logo.XLINK_NS}}}href"
+
+
+def cover_href(el: ET.Element) -> str | None:
+    """SVG 2 和旧版引用必须指向同一资源，不能让渲染器按属性顺序决定。"""
+    ref, legacy = el.get("href"), el.get(XLINK_HREF)
+    if ref is not None and legacy is not None and ref != legacy:
+        raise logo.LogoError("href 与 xlink:href 冲突，请只保留一个引用")
+    return ref if ref is not None else legacy
+
+
+def normalize_hrefs(root: ET.Element) -> None:
+    """只在渲染副本上合并双引用，保留旧软件也能读取的 xlink:href。"""
+    for el in root.iter():
+        if XLINK_HREF in el.attrib:
+            cover_href(el)
+            el.attrib.pop("href", None)
+
+
+def animated_style(css: str) -> bool:
+    # 跳过注释和字符串，按声明起点识别属性，避免把 .animation:hover 等选择器当作动画。
+    css = re.sub(r"""/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", "", css, flags=re.S)
+    css = re.sub(r"\\([0-9a-fA-F]{1,6})\s?|\\(.)",
+                 lambda m: chr(min(int(m[1], 16), 0x10FFFF)) if m[1] else m[2], css)
+    css = re.sub(r"-(?:webkit|moz|ms|o)-", "", css, flags=re.I)
+    return bool(re.search(r"@keyframes\b|(?:^|[;{}])\s*(?:animation|transition)(?:-[a-z-]+)?\s*:", css, re.I))
+
+
+def animated_element(el: ET.Element) -> bool:
+    """设计稿和导入底图共用同一套静态检查。"""
+    tag = el.tag.split("}")[-1]
+    return (tag in logo.ANIMATION_TAGS or (tag == "style" and animated_style("".join(el.itertext())))
+            or bool(el.get("style") and animated_style(el.get("style"))))
 
 
 def cover_css_problems(text: str) -> list[str]:
@@ -698,7 +730,7 @@ def validate_cover_canvas(root: ET.Element, where: str, canvas: dict) -> None:
 
 
 def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str], staged: bool,
-                    family: bool = False, colors: set[str] | None = None) -> ET.Element | None:
+                    family: bool = False, colors: set[str] | None = None, image_issues: dict | None = None) -> ET.Element | None:
     """封面设计稿规则：画布尺寸固定；位图只能引用已登记素材；颜色不限；文字须转曲（参考线层除外）；
     禁止脚本、事件属性与外部资源。首页头图画幅（colors 给出时）另有：只用矢量，颜色限 colors（色板及配色）。
     返回解析后的根元素。"""
@@ -713,7 +745,13 @@ def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str
     except logo.LogoError as e:
         errors.append(str(e))
         return None
+    check_cover_elements(root, r, errors, assets=assets, family=family, colors=colors, image_issues=image_issues)
+    return root
 
+
+def check_cover_elements(root: ET.Element, r: str, errors: list[str], *, assets: set[str],
+                         family: bool = False, colors: set[str] | None = None, image_issues: dict | None = None) -> None:
+    """检查已读取的图稿或去掉参考线后的展示卡成品。"""
     def walk(el: ET.Element, in_guides: bool, in_logo: bool = False) -> None:
         tag = el.tag.split("}")[-1]
         guides = in_guides or el.get("id") == "guides"
@@ -723,6 +761,12 @@ def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str
         in_logo = in_logo or (tag == "g" and (gid.startswith("logo-") if family else gid == "logo"))
         if tag in ("script", "foreignObject"):
             errors.append(f"{r}: 禁止 <{tag}>")
+        if animated_element(el):
+            errors.append(f"{r}: <{tag}> 静态封面不能含动画或过渡效果")
+        try:
+            cover_href(el)
+        except logo.LogoError as e:
+            errors.append(f"{r}: <{tag}> {e}")
         if tag in ("text", "tspan", "textPath") and not guides:
             errors.append(f"{r}: <{tag}> 文字须转曲（{logo.cli_prefix()} outline）；只有参考线层可以用文字标注")
         if colors is not None and not guides:
@@ -744,10 +788,13 @@ def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str
             elif logo.EXTERNAL_CSS_RE.search(val):
                 errors.append(f"{r}: <{tag} {name}> 禁止引用外部资源")
             elif name == "href" and not val.startswith("#"):
-                if tag != "image":
+                if tag != "image" or attr not in ("href", XLINK_HREF):
                     errors.append(f"{r}: 禁止外部引用 {val}")
                 elif val not in assets:
                     errors.append(f"{r}: 位图 {val} 未登记（{logo.cli_prefix()} cover asset 登记来源与授权后再引用）")
+                elif image_issues and val in image_issues:  # 同一素材只报告一次，未引用的冻结原件保留
+                    sink, message = image_issues.pop(val)
+                    sink.append(message)
         if tag == "style" and el.text and logo.EXTERNAL_CSS_RE.search(el.text):
             errors.append(f"{r}: <style> 禁止 @import 或引用外部资源")
         if tag == "style" and el.text and not in_logo:
@@ -759,7 +806,17 @@ def check_cover_svg(path: Path, canvas: dict, assets: set[str], errors: list[str
             walk(child, guides, in_logo)
 
     walk(root, False)
-    return root
+
+
+def readme_colors(p: "logo.Project") -> set[str]:
+    """首页头图的颜色限于色板及各配色的映射色。"""
+    colors = set(p.palette.values())
+    for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
+        try:
+            colors.update(p.mode_map(mode).values())
+        except logo.LogoError:
+            pass
+    return colors
 
 
 def check_covers(p: "logo.Project", errors: list[str], warnings: list[str], staged: bool = False) -> None:
@@ -862,6 +919,7 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
             errors.append(f"{where}/cover.toml: 所用 Logo 发布 {c.get('release')!r} 不存在")
     # 素材：每张图须有登记记录，且内容与登记的 sha256 一致
     assets: set[str] = set()
+    image_issues = {}
     adir = cdir / "assets"
     for img in cover_files(adir, staged):
         if img.suffix.lower() not in ASSET_SUFFIXES:
@@ -879,21 +937,20 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
         if not m or m.group(1) != hashlib.sha256(data).hexdigest():
             errors.append(f"{logo.rel(img)}: 内容与登记的 sha256 不符（素材登记后不可替换，换图请重新登记）")
             continue
-        assets.add(f"assets/{img.name}")
+        ref = f"assets/{img.name}"
+        assets.add(ref)
+        try:
+            if warning := check_static_image(data, logo.rel(img)):
+                image_issues[ref] = (warnings, warning)
+        except logo.LogoError as e:
+            image_issues[ref] = (errors, str(e))
     need = needed_ratios(targets)
     for key in need:
         if not logo.present(cdir / f"{key}.svg", staged):
             errors.append(f"{where}: 缺少画幅稿 {key}.svg（目标平台需要）" + ("（未暂存）" if staged else ""))
     readme = readme_ratios()
     read = logo.staged_bytes if staged else (lambda x: x.read_bytes() if x.exists() else None)
-    colors = None
-    if not is_family(p):  # 首页头图画幅的颜色限色板及各配色的映射色（latest/ 中的展示卡按 SVG 规范检查）
-        colors = set(p.palette.values())
-        for mode in p.cfg.get("color_modes", {}).get("modes", ["color"]):
-            try:
-                colors |= set(p.mode_map(mode).values())
-            except logo.LogoError:
-                pass
+    colors = None if is_family(p) else readme_colors(p)
     darks = []
     for svg in cover_files(cdir, staged, ".svg"):  # 目录里的每一份设计稿都按规则检查，不只是目标平台需要的
         ratio, dark = design_ratio(svg)
@@ -911,7 +968,7 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
             warnings.append(f"{logo.rel(svg)}: 当前目标平台不需要画幅 {ratio}"
                             f"（若是为新平台预备，可用 {logo.cli_prefix()} cover retarget 加入目标平台）")
         root = check_cover_svg(svg, ratios[ratio], assets, errors, staged, is_family(p),
-                               colors if ratio in readme else None)
+                               colors if ratio in readme else None, image_issues)
         if root is not None and is_family(p):
             errors.extend(family_logo_errors(p, root, logo.rel(svg), c, read))
             fonts = {f.get("id") for f in logo.load_fonts()}  # 家族封面不属于项目：转曲字体只须已登记
@@ -942,9 +999,12 @@ def check_cover(p: "logo.Project", cdir: Path, errors: list[str], warnings: list
 
 
 # -- 渲染：去掉参考线，按平台“铺满后居中裁切”（预览与导出共用同一套） ----------------
-def design_root(cdir: Path, ratio: str, dark: bool = False) -> ET.Element:
-    """读入画幅设计稿（dark 时为深色稿）并去掉参考线层。"""
+def design_root(cdir: Path, ratio: str, dark: bool = False, *, canvas: Path | None = None) -> ET.Element:
+    """合并双引用，可选先渲染带参考线的校对画布，再从同一副本去掉参考线。"""
     root = ET.parse(cdir / f"{ratio}{DARK_SUFFIX if dark else ''}.svg").getroot()
+    normalize_hrefs(root)
+    if canvas is not None:
+        logo.render_text(ET.tostring(root, encoding="unicode"), canvas, width=900, resources=cdir)
     for parent in list(root.iter()):
         for child in list(parent):
             if child.get("id") == "guides":
@@ -956,6 +1016,7 @@ def platform_svg(root: ET.Element, platform: dict, overlay: bool = False) -> str
     """把（已去参考线的）设计稿装进平台尺寸的外框，按比例铺满后居中裁切；overlay 时叠加安全区与遮挡区。"""
     w, h = platform["width"], platform["height"]
     inner = ET.fromstring(ET.tostring(root))
+    normalize_hrefs(inner)
     for k, v in (("x", "0"), ("y", "0"), ("width", str(w)), ("height", str(h)),
                  ("preserveAspectRatio", "xMidYMid slice")):
         inner.set(k, v)
@@ -982,39 +1043,77 @@ def render_platform(cdir: Path, root: ET.Element, platform: dict, out: Path, wid
                             width=width or platform["width"], height=None if width else platform["height"])
 
 
+def image_chunks(data: bytes, kind: str):
+    """按分段边界读取图片，避免把像素或附加信息里的同名字符串认作动画。"""
+    if kind == "jpg":
+        i = 0
+        while m := JPEG_MARK.search(data, i):
+            at, mark = m.start(), data[m.start() + 1]
+            i = at + (2 if mark in (0x01, 0xD8, 0xD9) else 2 + int.from_bytes(data[at + 2:at + 4], "big"))
+            yield mark, at, i
+            if mark == 0xD9:
+                break
+    elif kind == "png":
+        i = 8
+        while i < len(data):
+            name, end = data[i + 4:i + 8], i + 12 + int.from_bytes(data[i:i + 4], "big")
+            yield name, i, end
+            if name == b"IEND":
+                break
+            i = end
+    elif kind == "webp":
+        i, limit = 12, min(len(data), 8 + int.from_bytes(data[4:8], "little"))
+        while i < limit:
+            size = int.from_bytes(data[i + 4:i + 8], "little")
+            end = min(limit, i + 8 + size + size % 2)
+            yield data[i:i + 4], i, end
+            i = end
+
+
+def check_static_image(data: bytes, where: str) -> str | None:
+    """只读素材。拒绝动图，不替用户抽帧；四分量 JPEG 仅提醒核色。"""
+    import importer  # 延迟导入：importer.py 依赖 logo
+    kind = importer.sniff(data)
+    if kind not in IMAGE_TYPES:
+        raise logo.LogoError(f"{where}: 认不出图片格式，请使用单帧 PNG、JPG 或 WebP")
+    for mark, i, end in image_chunks(data, kind):
+        if kind == "jpg":
+            if 0xC0 <= mark <= 0xCF and mark not in (0xC4, 0xC8, 0xCC):  # 帧头 SOF
+                if data[i + 9:i + 10] == b"\x04":
+                    return f"{where}: CMYK 等四分量 JPEG 在不同软件中可能偏色，建议另存为 RGB 并核对颜色"
+                break
+        elif (mark in (b"acTL", b"fcTL", b"fdAT", b"ANIM", b"ANMF")
+              or (mark == b"VP8X" and i + 8 < end and data[i + 8] & 2)):
+            raise logo.LogoError(f"{where}: 静态封面不能使用动画，请确认画面后另存为单帧图片并重新登记")
+    return None
+
+
 def bare_image(data: bytes, kind: str) -> bytes:
     """只留画面数据（原样保留，不重新压缩），去掉拍摄方向、位置、说明、色彩配置和附在文件末尾的内容。
     导出 PNG 时不看这些，浏览器却会照着旋转、调色，两边画面就不一致；位置等信息也不该随封面发出去。"""
     out, i = bytearray(), 0
     if kind == "jpg":
-        while m := JPEG_MARK.search(data, i):
-            at, mark = m.start(), data[m.start() + 1]
+        for mark, at, end in image_chunks(data, kind):
             out += data[i:at]
             if mark == 0xD9:  # 画面到此结束，手机照片后面可能还附着视频
                 return bytes(out) + b"\xff\xd9"
-            i = at + (2 if mark in (0x01, 0xD8) else 2 + int.from_bytes(data[at + 2:at + 4], "big"))
+            i = end
             if mark in (0xE0, 0xEE) or not (0xE0 <= mark <= 0xEF or mark == 0xFE):  # 附带信息只留解码要用的两种
                 out += data[at:i]
         return bytes(out) + data[i:]
     if kind == "png":
-        out, i = bytearray(data[:8]), 8
-        while i < len(data):
-            name, end = data[i + 4:i + 8], i + 12 + int.from_bytes(data[i:i + 4], "big")
+        out = bytearray(data[:8])
+        for name, i, end in image_chunks(data, kind):
             if name in (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"):
                 out += data[i:end]
-            if name == b"IEND":  # 画面到此结束，裁剪过的截图后面可能残留着原图
-                break
-            i = end
         return bytes(out)
-    data, i = data[:8 + int.from_bytes(data[4:8], "little")], 12  # WebP：文件头写明了画面到哪里结束
-    while i < len(data):
-        size = int.from_bytes(data[i + 4:i + 8], "little")
-        name, end = data[i:i + 4], i + 8 + size + size % 2
+    for name, i, end in image_chunks(data, kind):
         if name == b"VP8X":
+            if i + 8 >= end:
+                raise logo.LogoError("WebP 图片头损坏")
             out += data[i:i + 8] + bytes([data[i + 8] & ~0x2C]) + data[i + 9:end]  # 去掉“含色彩配置 / Exif / XMP”的标记
-        elif name in (b"VP8 ", b"VP8L", b"ALPH", b"ANIM", b"ANMF"):
+        elif name in (b"VP8 ", b"VP8L", b"ALPH"):
             out += data[i:end]
-        i = end
     return b"RIFF" + (len(out) + 4).to_bytes(4, "little") + b"WEBP" + bytes(out)
 
 
@@ -1025,26 +1124,37 @@ def finished_svg(cdir: Path, root: ET.Element, platform: dict) -> tuple[str, set
     canvas = load_config()["ratios"][platform["ratio"]]
     whole = platform["width"] * canvas["height"] == platform["height"] * canvas["width"]
     out = ET.fromstring(ET.tostring(root, encoding="unicode") if whole else platform_svg(root, platform))
-    xlink, used = f"{{{logo.XLINK_NS}}}href", set()
+    normalize_hrefs(out)
+    used = set()
     for el in out.iter():
-        ref = (el.get("href") or el.get(xlink)) if el.tag.split("}")[-1] == "image" else None
+        ref = cover_href(el)
         if not ref or ref.startswith("#"):
             continue
+        if el.tag.split("}")[-1] != "image":
+            raise logo.LogoError(f"成品 SVG 不能引用外部资源 {ref}")
         img = cdir / ref
         data = img.read_bytes()
+        check_static_image(data, logo.rel(img))
         kind = importer.sniff(data)  # 扩展名可能与内容不符，写错类型会显示不出来
-        if kind not in IMAGE_TYPES:
-            raise logo.LogoError(f"{logo.rel(img)}: 认不出图片格式，不能写进 SVG；请换成 PNG、JPG 或 WebP 重新登记")
         el.attrib.pop("href", None)
         text = base64.b64encode(bare_image(data, kind)).decode("ascii")
-        el.set(xlink, f"data:{IMAGE_TYPES[kind]};base64,{text}")  # 旧软件只认 xlink:href
+        el.set(XLINK_HREF, f"data:{IMAGE_TYPES[kind]};base64,{text}")  # 旧软件只认 xlink:href
         used.add(img.name)
+    if any(not val.startswith(("#", "data:image/")) for el in out.iter() for key, val in el.attrib.items()
+           if key.split("}")[-1] == "href"):
+        raise logo.LogoError("成品 SVG 仍有未嵌入的外部引用，请核对设计稿")
     return ET.tostring(out, encoding="unicode") + "\n", used
 
 
 def has_transparency(png: Path) -> bool:
     val = logo.run(["magick", str(png), "-alpha", "extract", "-format", "%[fx:minima]", "info:"], capture=True)
-    return float(val.strip() or 1) < 0.99
+    try:
+        minimum = float(val.strip())
+        if 0 <= minimum <= 1:
+            return minimum < 0.99
+    except ValueError:
+        pass
+    raise logo.LogoError(f"{png.name} 透明度检测结果无效，未导出")
 
 
 def cover_targets(p: "logo.Project", cdir: Path, names: list[str]) -> tuple[dict, list[dict]]:
@@ -1062,9 +1172,10 @@ def cover_targets(p: "logo.Project", cdir: Path, names: list[str]) -> tuple[dict
     if bad:
         raise logo.LogoError(f"不是该封面的目标平台：{', '.join(bad)}（目标：{', '.join(targets)}）")
     plats = platforms_by_id()
-    return cfg, [plats[t] for t in (names or targets)]
+    return cfg, [plats[t] for t in dict.fromkeys(names or targets)]
 
 
+@logo.project_lock()
 def cmd_preview(a) -> None:
     p = owner_of(a.slug)
     cdir = cover_dir(p, a.cover)
@@ -1079,8 +1190,8 @@ def cmd_preview(a) -> None:
     for ratio, dark in jobs:
         on_ratio = [pl for pl in platforms if pl["ratio"] == ratio]
         name = ratio + (DARK_SUFFIX if dark else "")
-        root = design_root(cdir, ratio, dark)
-        canvas = logo.render(cdir / f"{name}.svg", out_dir / f"{name}-canvas.png", width=900, resources=cdir)
+        canvas = out_dir / f"{name}-canvas.png"
+        root = design_root(cdir, ratio, dark, canvas=canvas)
         crops, thumbs = [], []
         for pl in on_ratio:
             tag = pl["id"] + (DARK_SUFFIX if dark else "")
@@ -1103,84 +1214,104 @@ def cmd_preview(a) -> None:
         print(f"⚠ {w}")
 
 
+def export_images(dist: Path) -> list[Path]:
+    """只清点实际存在的成品，不按清单中的路径读文件。"""
+    if not dist.is_dir():
+        return []
+    return sorted(f for f in dist.iterdir() if f.suffix in (".png", ".svg") and f.is_file())
+
+
+@logo.project_lock()
 def cmd_export(a) -> None:
+    import indexing  # 与配置和首页共用文件组替换、回读和回滚
     p = owner_of(a.slug)
     cdir = cover_dir(p, a.cover)
     cfg, platforms = cover_targets(p, cdir, a.platforms)
     dist = p.dir / "dist" / "covers" / cdir.name
     dist.mkdir(parents=True, exist_ok=True)
+    jobs = {}
+    for pl in platforms:
+        if a.format in (None, "png"):
+            jobs[dist / f"{pl['id']}-{pl['width']}x{pl['height']}.png"] = pl
+        if a.format in (None, "svg"):
+            jobs[dist / f"{pl['id']}.svg"] = pl
+    manifest_path = dist / "manifest.json"
+    # 逐个预检所有目标（含清单），非普通文件在渲染前就停。只替换点名的文件。
+    before = {path: indexing._read(path) for path in [*jobs, manifest_path]}
     old = read_manifest(dist)
-    roots: dict[str, ET.Element] = {}
-    formats = (a.format,) if a.format else ("png", "svg")
-    written, warnings, photos = [], [], set()
+    designs = {pl["ratio"]: f"{pl['ratio']}.svg" for pl in platforms}
+    digests = {name: logo.sha256_file(cdir / name) for name in designs.values()}
+    roots = {ratio: design_root(cdir, ratio) for ratio in designs}
+    after, records, warnings, photos = {}, {}, [], set()
     origin = {"release": cfg["cover"].get("release") or cfg["cover"].get("releases"), "git_head": logo.short_head("projects"),
               "system_head": logo.short_head("system"), "renderer": logo.resvg_version()}
-    # 暂存目录建在目标旁边（同一磁盘），os.replace 才能原子替换；系统临时目录可能在另一块磁盘上
     with tempfile.TemporaryDirectory(dir=dist.parent, prefix=".build-") as td:
-        staged = []
-        for pl in platforms:  # 全部生成成功后再逐个替换，失败不动已有产物
-            root = roots.setdefault(pl["ratio"], design_root(cdir, pl["ratio"]))
-            if "png" in formats:
-                name = f"{pl['id']}-{pl['width']}x{pl['height']}.png"
-                staged.append((render_platform(cdir, root, pl, Path(td) / name), dist / name, pl))
-            if "svg" in formats:
-                svg = Path(td) / f"{pl['id']}.svg"
+        for path, pl in jobs.items():
+            root = roots[pl["ratio"]]
+            if path.suffix == ".png":
+                png = render_platform(cdir, root, pl, Path(td) / path.name)
+                if has_transparency(png):
+                    warnings.append(f"{path.name} 含透明区域：多数平台会以黑或白显示透明处，封面通常应铺满底色")
+                after[path] = png.read_bytes()
+            else:
                 text, used = finished_svg(cdir, root, pl)
-                svg.write_text(text, encoding="utf-8")
                 photos |= used
-                staged.append((svg, dist / svg.name, pl))
-        records = {}
-        for tmp, final, pl in staged:
-            os.replace(tmp, final)
-            written.append(final.name)
-            design = f"{pl['ratio']}.svg"
-            records[final.name] = {"sha256": logo.sha256_file(final), "platform": pl["id"], "design": design,
-                                   "design_sha256": logo.sha256_file(cdir / design), **origin}
-            if final.suffix == ".png" and has_transparency(final):
-                warnings.append(f"{final.name} 含透明区域：多数平台会以黑或白显示透明处，封面通常应铺满底色")
-    # 每张图记录自己的来源：只导出部分平台或一种格式时，其余图保留上次导出时的记录（文件仍在且未被改动）
-    files = {}
-    for f in sorted(f for f in dist.iterdir() if f.is_file() and f.suffix in (".png", ".svg")):
-        prev = old.get(f.name)
-        if f.name in records:
-            files[f.name] = records[f.name]
-        elif prev and prev.get("sha256") == logo.sha256_file(f):
-            files[f.name] = prev
-        else:
-            files[f.name] = {"sha256": logo.sha256_file(f), "design": None}  # 来源不明（旧格式或被改动）
-    manifest = {"project": p.slug, "repository": logo.REPOSITORY_ID, "cover": cdir.name, "title": cfg["cover"]["title"], "files": files}
-    (dist / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"已导出 {', '.join(written)} → {logo.rel(dist)}（不提交）")
+                after[path] = text.encode("utf-8")
+            design = designs[pl["ratio"]]
+            records[path.name] = {"sha256": hashlib.sha256(after[path]).hexdigest(), "platform": pl["id"],
+                                  "design": design, "design_sha256": digests[design], **origin}
+    # 部分导出只沿用仍与成品匹配的原记录，不能把外部改动算在上次导出名下。
+    for path in export_images(dist):
+        if path not in jobs:
+            digest = logo.sha256_file(path)
+            prev = old.get(path.name, {})
+            records[path.name] = prev if prev.get("sha256") == digest else {"sha256": digest, "design": None}
+    manifest = {"project": p.slug, "repository": logo.REPOSITORY_ID, "cover": cdir.name,
+                "title": cfg["cover"]["title"], "files": dict(sorted(records.items()))}
+    after[manifest_path] = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    with indexing.replace_group(before, after):
+        if any(indexing._read(path) != data for path, data in after.items()):
+            raise logo.LogoError("导出期间成品或清单发生变化，请核对后重试")
+        if any(logo.sha256_file(cdir / name) != digest for name, digest in digests.items()):
+            raise logo.LogoError("导出期间设计稿发生变化，请核对后重试")
+        warnings.extend(stale_exports(p, cdir, cfg))
+    print(f"已导出 {', '.join(path.name for path in jobs)} → {logo.rel(dist)}（不提交）")
     if photos:
-        print(f"SVG 里带有整张图片 {', '.join(sorted(photos))}，发给别人前请核对素材说明里的授权")
-    for w in warnings + stale_exports(p, cdir, cfg):
+        print(f"SVG 里带有整张图片 {', '.join(sorted(photos))}，发给别人前请核对素材说明里的授权"
+              "。裁切后看不见的部分也能取出，请同时核对隐私信息。")
+    for w in warnings:
         print(f"⚠ {w}")
 
 
 def read_manifest(dist: Path) -> dict[str, dict]:
     """读取已导出封面的逐张记录 {文件名: 来源}；没有或无法解析时返回空。旧格式（文件名 → sha256）视为来源不明。"""
-    try:
-        files = json.loads((dist / "manifest.json").read_text(encoding="utf-8")).get("files", {})
-    except (OSError, ValueError, AttributeError):
+    path = dist / "manifest.json"
+    files = logo.load_cache(path).get("files") if path.is_file() else None
+    if not isinstance(files, dict):
         return {}
     return {k: (v if isinstance(v, dict) else {"sha256": v, "design": None}) for k, v in files.items()}
 
 
 def stale_exports(p: "logo.Project", cdir: Path, cfg: dict) -> list[str]:
-    """dist 中由旧版设计稿导出、来源不明或已不是目标平台的图（只提醒）。"""
+    """检查现存成品及来源。已移走的图无需重导，清单本身也可能缺失或损坏。"""
     dist = p.dir / "dist" / "covers" / cdir.name
+    records = read_manifest(dist)
     targets = set(cfg["cover"]["platforms"])
+    designs = {f"{ratio}.svg" for ratio in load_config()["ratios"]}
     out = []
-    for name, rec in read_manifest(dist).items():
-        if not (dist / name).exists():
-            continue
-        design = rec.get("design")
-        if rec.get("platform") and rec["platform"] not in targets:
-            out.append(f"{logo.rel(dist / name)}：{rec['platform']} 已不是该封面的目标平台，可删除")
-        elif not design:
-            out.append(f"{logo.rel(dist / name)}：来源不明（旧版导出记录），请重新导出")
-        elif not (cdir / design).exists() or logo.sha256_file(cdir / design) != rec.get("design_sha256"):
-            out.append(f"{logo.rel(dist / name)}：由旧版设计稿 {design} 导出，设计稿已修改，请重新导出")
+    for path in export_images(dist):
+        rec = records.get(path.name, {})
+        design, platform = rec.get("design"), rec.get("platform")
+        if not rec or not rec.get("sha256"):
+            out.append(f"{logo.rel(path)}：来源不明（没有有效的导出记录），请重新导出")
+        elif logo.sha256_file(path) != rec["sha256"]:
+            out.append(f"{logo.rel(path)}：来源不明（成品已被修改，与清单摘要不符），请重新导出")
+        elif not isinstance(design, str) or design not in designs or not isinstance(platform, str):
+            out.append(f"{logo.rel(path)}：来源不明（旧版导出记录或记录不完整），请重新导出")
+        elif platform not in targets:
+            out.append(f"{logo.rel(path)}：{platform} 已不是该封面的目标平台，可删除")
+        elif not (cdir / design).is_file() or logo.sha256_file(cdir / design) != rec.get("design_sha256"):
+            out.append(f"{logo.rel(path)}：由旧版设计稿 {design} 导出，设计稿已修改，请重新导出")
     return out
 
 
@@ -1334,7 +1465,13 @@ def cover_warnings(p: "logo.Project", cdir: Path, staged: bool = False) -> list[
 
 def group_span(text: str, group_id: str) -> tuple[int, int]:
     """在设计稿文本中定位 <g id="…">…</g> 的起止位置（按 <g> 的嵌套层级配对），用于逐字保留其余内容的替换。"""
-    m = re.search(rf'<g\b[^>]*\bid="{re.escape(group_id)}"[^>]*>', text)
+    # 参考线整组移除或替换，可以接受不同的引号和空白。Logo、标语同步还要按原格式更新组内属性。
+    if group_id == "guides":
+        m = re.search(r"""<g\b[^>]*\sid\s*=\s*(["'])guides\1[^>]*>""", text)
+        if m and m.group().endswith("/>"):
+            return m.span()
+    else:
+        m = re.search(rf'<g\b[^>]*\bid="{re.escape(group_id)}"[^>]*>', text)
     if not m:
         raise logo.LogoError(f'找不到 <g id="{group_id}">')
     depth, pos = 1, m.end()
@@ -1986,6 +2123,8 @@ def cmd_asset(a) -> None:
         raise logo.LogoError(f"图片不存在：{src}")
     if src.suffix.lower() not in ASSET_SUFFIXES:
         raise logo.LogoError(f"素材只支持 {', '.join(sorted(ASSET_SUFFIXES))}，收到：{src.suffix}")
+    if warning := check_static_image(src.read_bytes(), src.name):
+        print(f"⚠ {warning}")
     _, dst = register_asset(cdir, src, a.name, a.source, a.license)
     print(f"已登记素材：{logo.rel(dst)}；在设计稿中用 <image href=\"assets/{dst.name}\" …/> 引用")
 
@@ -2107,7 +2246,9 @@ def register(sub) -> None:
     c.add_argument("cover")
     c.add_argument("platforms", nargs="*", help="只看这些平台（默认全部目标平台）")
     c.set_defaults(fn=cmd_preview)
-    c = cs.add_parser("export", help="导出成品到 dist/covers/：每个平台一份 PNG 和一份可单独使用的 SVG（不提交，结果可重复）")
+    c = cs.add_parser("export", help="导出成品到 dist/covers/，默认每个平台一份 PNG 和一份可单独使用的 SVG（含整张素材）",
+                      description="默认同时导出 PNG 和 SVG。SVG 包含整张素材，包括裁切后看不见的部分。"
+                                  "只需上传图片时可用 --format png，此前导出的 SVG 仍会保留。")
     c.add_argument("slug")
     c.add_argument("cover")
     c.add_argument("platforms", nargs="*", help="只导出这些平台（默认全部目标平台）")

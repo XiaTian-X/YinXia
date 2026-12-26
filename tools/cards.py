@@ -188,6 +188,7 @@ def files(p: "logo.Project", read=None) -> dict[str, bytes]:
     missing_dark = []
     has_dark = False
     ratios = covers.load_config().get("ratios", {})
+    colors = covers.readme_colors(p)
     for size, dark, name in designs(cfg):
         svg = cdir / name
         data = read(svg)
@@ -207,10 +208,22 @@ def files(p: "logo.Project", read=None) -> dict[str, bytes]:
         if ratio not in ratios:
             raise logo.LogoError(f"{where}: 画幅 {ratio} 未在 [ratios] 中定义")
         covers.validate_cover_canvas(root, where, ratios[ratio])
-        problems = covers.logo_errors(p, root, where, read) + covers.tagline_errors(p, root, where, read)
+        # 校验即将复制的内容，防止参考线未能完整移除，或把仅供预览的位图带入成品。
+        if any(el.get("id") == "guides" for el in root.iter()):
+            text = strip_guides(text)
+            try:
+                root = ET.fromstring(text)
+            except (ET.ParseError, LookupError, ValueError) as e:
+                raise logo.LogoError(f"{where}: 去掉参考线后 XML 解析失败：{e}") from e
+            if any(el.get("id") == "guides" for el in root.iter()):
+                raise logo.LogoError(f'{where}: 无法完整移除参考线，请核对 <g id="guides"> 分组')
+        problems = []
+        covers.check_cover_elements(root, where, problems, assets=set(), colors=colors)
+        problems.extend(covers.logo_errors(p, root, where, read))
+        problems.extend(covers.tagline_errors(p, root, where, read))
         if problems:
             raise logo.LogoError("；".join(problems))
-        out[card_name(p.slug, size, dark)] = strip_guides(text).encode("utf-8")
+        out[card_name(p.slug, size, dark)] = text.encode("utf-8")
     if has_dark and missing_dark:
         raise logo.LogoError(f"{logo.rel(cdir)}: 首页头图有深色稿时，每个首页头图画幅都要有（缺少 {', '.join(missing_dark)}）")
     return out

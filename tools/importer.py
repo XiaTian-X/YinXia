@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -21,6 +22,7 @@ import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import unquote_to_bytes
 
 import logo
 
@@ -557,7 +559,18 @@ def archived_text(src_in_inbox: bool, kept: Path) -> str:
     return f"原件已复制一份到本机 {logo.rel(kept)}（不进仓库；原文件保留在原处）"
 
 
+def import_hint(missing: list[str], reanalyze: bool = False) -> None:
+    """只将正式导入时能直接补上的参数列为缺项。影响预演结果的选择须单独确认。"""
+    if reanalyze:
+        print("请带上用户选定的参数和 --analyze 重新预演，再把预演图发给用户确认。")
+    else:
+        print("用户确认后，去掉 --analyze，保留其余预演参数。")
+    if missing:
+        print("正式导入时请补上用户确认的 " + "、".join("--" + k for k in missing) + "。")
+
+
 def cmd_import(a) -> None:
+    import series  # 延迟导入：series.py 依赖 logo
     src = Path(a.file)
     if not src.exists() and (INBOX / a.file).exists():
         src = INBOX / a.file
@@ -585,13 +598,26 @@ def cmd_import(a) -> None:
     resolves = parse_resolves(a.resolve)
     rep = analyze(p, data, kind, init, resolves, bool(a.as_concept))
     key = preview_key(data, a, name)
+    # 预演提示与正式导入共用条件。方向和系列处理属于预演参数，补上后须重新预演。
+    m = series.membership(p)
+    inheriting_sub = bool(m and m.get("role") == "sub"
+                          and series.load_series(m["id"]).get("architecture") in series.INHERITING)
+    changes_spec = bool(rep["palette_add"] or rep["mapped"]) and not init
+    series_change = bool(rep["palette_add"] and inheriting_sub and not init)
+    missing_rule = series_change and a.series_rule not in ("exception", "update")
+    missing_direction = not rep["as_concept"] and not (a.new_direction or a.direction)
+    missing = [k for k in ("source", "terms", "kind") if not meta.get(k)]
+    note = " ".join((a.note or "").split())  # 用户的原话：只能来自本次会话的 --note
+    rule_hint = ("子品牌新增颜色会偏离母品牌的色板。请向用户确认是作为子品牌的例外（--series-rule exception），"
+                 "还是更新系列规则（--series-rule update）")
+    direction_hint = "须指定放入哪个方向：--direction <字母>，或 --new-direction <英文短名>"
     if a.analyze:
         out = write_preview(name, data, kind, rep)
         print(f"导入预演：{src.name}（{kind}，{len(data)} 字节）→ {p.slug}" + ("（初始化项目）" if init else ""))
         for line in report_lines(rep, init) or ["与项目规范没有冲突，可原样导入"]:
             print(f"  {line}")
         layout = "左边是原图预览，右边是导入效果" if rep["final"] else "图中只有原图预览"
-        print(f"请把预演图 {logo.rel(out)} 发给用户。{layout}。用户确认后再正式导入。")
+        print(f"请把预演图 {logo.rel(out)} 发给用户确认。{layout}。")
         if claims:
             print("来源方声明（仅供参考，须向用户确认）：" + "；".join(
                 f"{'使用条款' if k == 'terms' else '类型'} {v}" for k, v in claims.items()))
@@ -600,12 +626,19 @@ def cmd_import(a) -> None:
             store[key] = logo.today()
             PREVIEWS.mkdir(parents=True, exist_ok=True)
             (PREVIEWS / "previewed.json").write_text(json.dumps(store), encoding="utf-8")
-            print("用户确认后，去掉 --analyze、其余参数不变，补上用户确认的 --terms 与 --kind"
-                  "（--source / --prompt 来源说明中已有的可省略）")
+            if missing_rule:
+                print(rule_hint)
+            elif series_change:
+                label = "只给这个子品牌破例" if a.series_rule == "exception" else "更新系列规则"
+                print(f"请向用户确认本次选择是否正确（--series-rule {a.series_rule}，{label}）。")
+            if missing_direction:
+                print(direction_hint)
+            import_hint(missing, missing_rule or missing_direction)
+            if changes_spec:
+                print("正式导入时用 --note 写明用户的原话或要点，作为调色决定的依据。")
         return
     if not preview_ok(key):
         raise logo.LogoError("请先用同样的文件与参数加上 --analyze 预演，把对比图发给用户确认，再正式导入（预演 1 天内有效）")
-    missing = [k for k in ("source", "terms", "kind") if not meta.get(k)]
     if missing:
         raise logo.LogoError(f"须写明 {', '.join('--' + k for k in missing)}（向用户问清：来自哪个工具 / Agent、"
                              "使用条款或版权、候选还是成品；来源说明里的条款与类型只作参考，须由用户确认）")
@@ -613,19 +646,12 @@ def cmd_import(a) -> None:
         raise logo.LogoError("--kind 只能是 candidate（候选）或 final（成品）")
     if rep["hard"] and not rep["as_concept"]:
         raise logo.LogoError("存在系统硬性规则问题，不能成为版本；用 --as-concept 只登记为概念图，或请来源修正后重交")
-    changes_spec = bool(rep["palette_add"] or rep["mapped"]) and not init
-    note = " ".join((a.note or "").split())  # 用户的原话：只能来自本次会话的 --note
     if changes_spec and not note:
         raise logo.LogoError("处理了与项目规范的冲突，须用 --note 写明用户的原话或要点（写进决策记录）")
-    import series  # 延迟导入：series.py 依赖 logo
-    m = series.membership(p)
-    inheriting_sub = bool(m and m.get("role") == "sub"
-                          and series.load_series(m["id"]).get("architecture") in series.INHERITING)
-    if rep["palette_add"] and inheriting_sub and not init and a.series_rule not in ("exception", "update"):
-        raise logo.LogoError("子品牌新增颜色会偏离母品牌的色板：先问用户是作为子品牌的例外（--series-rule exception），"
-                             "还是更新系列规则（--series-rule update）")
-    if not rep["as_concept"] and not (a.new_direction or a.direction):
-        raise logo.LogoError("须指定放入哪个方向：--direction <字母>，或 --new-direction <英文短名>")
+    if missing_rule:
+        raise logo.LogoError(rule_hint)
+    if missing_direction:
+        raise logo.LogoError(direction_hint)
     ddir = p.direction(a.direction) if not rep["as_concept"] and not a.new_direction else None  # 先校验
     letter = None
     if not rep["as_concept"] and a.new_direction:  # 新方向的全部检查（含访谈门槛）在任何写入之前
@@ -670,7 +696,7 @@ def cmd_import(a) -> None:
     if changes_spec:
         d = write_decision(p, name, meta, rep, note)
         print(f"已写入决策记录：{logo.rel(d)}")
-    if rep["palette_add"] and inheriting_sub and not init:
+    if series_change:
         label = "子品牌例外" if a.series_rule == "exception" else "系列规则调整"
         rmd = series.SERIES_DIR / m["id"] / "series.md"
         if rmd.exists():
@@ -710,6 +736,7 @@ BACKGROUND_RECT = re.compile(r"""<rect\b[^>]*\sid\s*=\s*["']background["'][^>]*?
 
 def cover_image(src: Path, data: bytes, kind: str, td: Path, name: str) -> tuple[Path, list[str]]:
     """准备底图：位图去掉元数据；SVG 按原样渲染为 PNG（底图一律用位图，外观不变）。"""
+    import covers
     if kind == "svg":
         text = svg_text(data)
         try:
@@ -719,10 +746,37 @@ def cover_image(src: Path, data: bytes, kind: str, td: Path, name: str) -> tuple
         if removed:
             raise logo.LogoError(f"SVG 含 {removed} 处外部引用（指向本机文件或网址），封面底图不能这样导入；"
                                  "请来源把图片内嵌或改为位图后重交")
-        return logo.render_text(text, td / f"{name}.png", width=2560), ["SVG 已按原样渲染为 PNG（底图一律用位图）"]
+        notes = ["SVG 已按原样渲染为 PNG（底图一律用位图）"]
+        for el in ET.fromstring(text).iter():
+            if covers.animated_element(el):
+                raise logo.LogoError("静态封面不能含动画或过渡效果，请确认画面后另存为单帧图片再导入")
+            href = covers.cover_href(el)
+            if not href or not SAFE_DATA_RE.match(href):
+                continue
+            # 转 PNG 前也要检查内嵌位图，不能替用户决定动画取哪一帧。
+            header, _, payload = href.partition(",")
+            image = unquote_to_bytes(payload)
+            if header.lower().endswith(";base64"):
+                try:
+                    image = base64.b64decode(b"".join(image.split()), validate=True)
+                except ValueError:
+                    raise logo.LogoError("SVG 内嵌图片编码无效，请检查原件")
+            if image.startswith((b"GIF87a", b"GIF89a")):
+                # 单帧 GIF 仅在 SVG 内嵌时支持。
+                gif = td / "embedded.gif"
+                gif.write_bytes(image)
+                if logo.run(["magick", "identify", *MAGICK_LIMITS, "-ping", "-format", "%n", str(gif)], capture=True) != "1":
+                    raise logo.LogoError("静态封面不能使用动画，请将 SVG 内嵌的 GIF 另存为确认过的单帧图片再导入")
+            elif warning := covers.check_static_image(image, "SVG 内嵌图片"):
+                notes.append(f"⚠ {warning}")
+        return logo.render_text(text, td / f"{name}.png", width=2560), notes
+    warning = covers.check_static_image(data, "封面底图")
+    notes = ["已去掉 EXIF / GPS 等元数据"]
+    if warning:
+        notes.append(f"⚠ {warning}")
     out = td / f"{name}.{kind}"
     logo.run(["magick", *MAGICK_LIMITS, str(src), "-strip", str(out)])
-    return out, ["已去掉 EXIF / GPS 等元数据"]
+    return out, notes
 
 
 def image_size(path: Path) -> tuple[int, int]:
@@ -912,6 +966,7 @@ def cmd_cover_import(a) -> None:
         img, notes = cover_image(src, data, kind, Path(td), name)
         size = image_size(img)
         decided, unresolved = fit_plan(size, plan, fits)
+        missing = [k for k in ("source", "terms", "kind") if not meta.get(k)]
         if a.analyze:
             out = cover_preview(name, img, plan, decided)
             target = f"{plan['cdir'].name} 的画幅 {a.ratio}" if plan["cdir"] else f"新封面（画幅：{', '.join(plan['ratios'])}）"
@@ -939,11 +994,10 @@ def cmd_cover_import(a) -> None:
                 store[key] = logo.today()
                 PREVIEWS.mkdir(parents=True, exist_ok=True)
                 (PREVIEWS / "previewed.json").write_text(json.dumps(store), encoding="utf-8")
-                print("用户确认后，去掉 --analyze、其余参数不变，补上用户确认的 --terms 与 --kind")
+                import_hint(missing)
             return
         if not preview_ok(key):
             raise logo.LogoError("请先用同样的文件与参数加上 --analyze 预演，把对比图发给用户确认，再正式导入（预演 1 天内有效）")
-        missing = [k for k in ("source", "terms", "kind") if not meta.get(k)]
         if missing:
             raise logo.LogoError(f"须写明 {', '.join('--' + k for k in missing)}（向用户问清来源、使用条款或版权、候选还是成品）")
         if meta["kind"] not in KINDS:
