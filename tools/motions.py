@@ -612,6 +612,60 @@ def hero_warning(p: "logo.Project", vdir: Path, ldir: Path) -> str | None:
             "请按当前主版出新版本并选定，或去掉这项配置")
 
 
+def _transparent_gif(data: bytes) -> bytearray:
+    """为 ImageMagick 输出的全不透明帧补上透明索引，供播放器在帧结束时清空画布。"""
+    if len(data) < 14 or not data.startswith(b"GIF89a") or not data.endswith(b";"):
+        raise logo.LogoError("ImageMagick 未生成完整的 GIF89a 文件")
+    gif = bytearray(data)
+
+    def table_size(flags: int) -> int:
+        return (2 << (flags & 7)) if flags & 0x80 else 0
+
+    # GIF89a 的全局色表可以供多帧共用，也可以逐帧指定局部色表。按块长度跳过压缩数据和注释，
+    # 不在任意字节中搜索控制标记。图像数据和延时原样保留。
+    global_size = table_size(gif[10])
+    expand = {}
+    control = None
+    first = True
+    i = 13 + 3 * global_size
+    while i < len(gif) and gif[i] != 0x3B:
+        if gif[i] == 0x21:  # 扩展块
+            if gif[i + 1:i + 3] == b"\xf9\x04":  # 图形控制扩展
+                control = i + 3
+            i += 2
+        elif gif[i] == 0x2C and control is not None and i + 10 < len(gif):  # 图像描述符
+            local_size = table_size(gif[i + 9])
+            if not gif[control] & 1:
+                # -colors 255 为最大色表预留了最后一项。小色表可能恰好用满，扩展一级，
+                # 取原表之外的第一项，绝不把画面中的某个颜色改成透明。
+                size = local_size or global_size
+                if size < 256:
+                    if local_size:
+                        expand[i + 9] = (i + 10, size)
+                    else:
+                        expand[10] = (13, size)
+                gif[control] |= 1
+                gif[control + 3] = min(size, 255)
+            if first and not local_size:
+                gif[11] = gif[control + 3]  # 逻辑画布的背景也使用首帧的透明索引
+            first = False
+            control = None
+            i += 10 + 3 * local_size + 1  # 跳过描述符、局部色表和 LZW 最小码长
+        else:
+            raise logo.LogoError("无法识别 ImageMagick 生成的 GIF 帧")
+        while i < len(gif) and gif[i]:
+            i += 1 + gif[i]
+        i += 1
+    if first or i != len(gif) - 1:
+        raise logo.LogoError("ImageMagick 生成的 GIF 帧不完整")
+    # 逆序扩展，保证前面记录的偏移量仍有效。
+    for flags, (start, size) in sorted(expand.items(), reverse=True):
+        gif[flags] += 1
+        end = start + 3 * size
+        gif[end:end] = bytes(3 * size)
+    return gif
+
+
 def build_gif(text: str, out: Path, cfg: dict | None = None) -> tuple[float, bool, int]:
     """按 [motion] 的帧率逐帧取样并合成 GIF：一次性动画在结尾停留 hold 秒后重播。返回 (时长, 是否循环, 帧数)。"""
     cfg = cfg or motion_config()
@@ -635,8 +689,13 @@ def build_gif(text: str, out: Path, cfg: dict | None = None) -> tuple[float, boo
             last = i == len(times) - 1 and not loops
             args += ["-delay", str(delay + (round(cfg["hold"] * 100) if last else 0)), str(png)]
         out.parent.mkdir(parents=True, exist_ok=True)
-        args += ["-loop", "0", *(["-layers", "Optimize"] if bg else []), str(out)]
-        logo.run(args)
+        if bg:
+            logo.run([*args, "-loop", "0", "-layers", "Optimize", str(out)])
+        else:
+            raw = Path(td) / "frames.gif"
+            # 先按 GIF 原有的 50% 分界处理半透明边缘，避免量化时把低透明度像素变成实色。
+            logo.run([*args, "-loop", "0", "-channel", "A", "-threshold", "50%", "+channel", "-colors", "255", str(raw)])
+            out.write_bytes(_transparent_gif(raw.read_bytes()))
     return end, loops, len(times)
 
 

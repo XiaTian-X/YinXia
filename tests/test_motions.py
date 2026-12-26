@@ -85,6 +85,42 @@ class SmilSubsetTest(unittest.TestCase):
                     subprocess.run(["magick", str(still), "-alpha", "extract", "-threshold", "50%", str(still)], check=True)
                     self.assertTrue(motions.same_picture(tmp / f"gif-{i}.png", still), f"第 {i} 帧与单独渲染的不一致")
 
+    @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+    def test_transparent_gif_clears_full_canvas_frames(self):
+        # 满幅帧可能使用色表的全部两个颜色。预留透明索引时，任何一个实色像素都不能被挖掉。
+        for bg, offsets in (("none", (0, 20, 40, 60, 80)), ("transparent", (80, 40, 0, 40, 80))):
+            values = ";".join(f"{x} 0" for x in offsets)
+            text = svg(f'<g><animateTransform attributeName="transform" type="translate" values="{values}" '
+                       f'dur="0.4s" fill="freeze"/><path fill="{PRIMARY}" d="M0 0H100V100H0Z"/>'
+                       '<path fill="#111111" d="M0 0H50V100H0Z"/></g>')
+            cfg = dict(motions.motion_config(), fps=10, gif_size=100, gif_background=bg, hold=1.5)
+            with self.subTest(bg), tempfile.TemporaryDirectory() as td:
+                gif = Path(td) / "full.gif"
+                self.assertEqual(motions.build_gif(text, gif, cfg), (0.4, False, 5))
+                # ImageMagick 自己回读会忽略缺少透明标记的问题。逐帧核对控制扩展中的清屏方式与透明标记。
+                self.assertEqual(gif.read_bytes().count(b"\x21\xf9\x04\x09"), 5)
+                frames = subprocess.check_output(["magick", str(gif), "-coalesce", "-depth", "8", "RGBA:-"])
+                self.assertEqual(len(frames), 5 * 100 * 100 * 4)
+                for i, x in enumerate(offsets):
+                    rgba = frames[i * 40000:(i + 1) * 40000]
+                    self.assertEqual(rgba[3::4], (bytes(x) + b"\xff" * (100 - x)) * 100, i)
+                    row = (bytes.fromhex("111111ff") * 50 + bytes.fromhex(PRIMARY[1:] + "ff") * 50)[:(100 - x) * 4]
+                    for y in range(100):
+                        self.assertEqual(rgba[y * 400 + x * 4:(y + 1) * 400], row, (i, y))
+
+    @unittest.skipUnless(HAS_RENDER, "需要 resvg 与 magick")
+    def test_transparent_gif_keeps_alpha_threshold_when_quantizing(self):
+        # 超过 GIF 的色表容量，同时让部分像素的透明度跨过 50% 分界。
+        tiles = "".join(f'<path fill="#{i * 40751:06x}" d="M{i % 20} {i // 20}h1v1h-1Z"/>' for i in range(400))
+        text = svg('<g transform="scale(5)"><animate attributeName="opacity" values="0;0.25;1;0.75;0" '
+                   f'dur="0.4s" fill="freeze"/>{tiles}</g>')
+        cfg = dict(motions.motion_config(), fps=10, gif_size=100, gif_background="transparent")
+        with tempfile.TemporaryDirectory() as td:
+            gif = Path(td) / "multi.gif"
+            motions.build_gif(text, gif, cfg)
+            frames = subprocess.check_output(["magick", str(gif), "-coalesce", "-depth", "8", "RGBA:-"])
+            self.assertEqual(frames[3::4], bytes(20000) + b"\xff" * 20000 + bytes(10000))
+
     def test_easing_discrete_transform_and_morph(self):
         spline = FADE.replace('dur="1s"', 'dur="1s" calcMode="spline" keySplines="0.42 0 1 1"')
         self.assertLess(float(frame(spline, 0.5)[0].get("opacity")), 0.4)  # 缓入：一半时间走不到一半

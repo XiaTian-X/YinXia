@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -36,6 +37,22 @@ class SystemNameTest(unittest.TestCase):
                     self.assertIn(word, help_text)
 
 
+class FontCandidatesTest(unittest.TestCase):
+    def test_registration_limits_and_han_coverage(self):
+        source = REPO / ".agents/skills/logo-workflow/references/font-candidates.toml"
+        candidates = tomllib.loads(source.read_text(encoding="utf-8"))["candidate"]
+        self.assertTrue(candidates)
+        for item in candidates:
+            with self.subTest(font=item["name"]):
+                url = item["download_url"]
+                if not url or url.lower().endswith(".7z") or "cdn.jsdelivr.net/npm/" in url:
+                    self.assertIs(item.get("reference_only"), True)
+                    self.assertTrue(item["caution"].strip())
+                if item["category"].startswith("西文"):
+                    self.assertEqual(item.get("han_check"), "不适用")
+                    self.assertNotIn("missing", item)
+
+
 class SnippetSizeTest(unittest.TestCase):
     def test_only_primary_minimum_in_current_guide_applies(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -60,6 +77,11 @@ class SnippetSizeTest(unittest.TestCase):
             doc.write_text(field + "主标志宽度不小于 180px\n- **最小尺寸**：主标志宽度不小于 200px")
             self.assertEqual(logo.snippet_height(folder, True), (120, None))
             content = field + "\n  主标志宽度不小于 180px"
+            for newline in ("\n", "\r\n", "\r"):
+                doc.write_bytes(content.replace("\n", newline).encode())
+                read_raw = lambda f: f.read_bytes().decode("utf-8")
+                self.assertEqual(logo.snippet_height(folder, True, 96, read_raw), (180, 180))
+                self.assertEqual(logo.snippet_height(folder, True), (180, 180))
             doc.write_text(content + "\n## 补充与勘误\n仅更正品牌拼音。")
             self.assertEqual(logo.snippet_height(folder, True), (180, 180))
             for extra in ("（原标准）。现改为主标志宽度不小于 240px。",
@@ -354,6 +376,16 @@ class PlaceholderTest(unittest.TestCase):
         for hint in (old, current):
             self.assertEqual(logo.unfilled_placeholders(path, hint), [hint])
         self.assertEqual(logo.unfilled_placeholders(path, "历史读音标注为 Yìn Xià。"), [])
+
+    def test_unfilled_guide_size_detected_with_both_templates(self):
+        path = "demo/releases/r1/guide.md"
+        old = "- **最小尺寸**："
+        new = next(s for s in logo.template_text("release-guide.md").splitlines() if s.startswith(old))
+        self.assertIn("主标志宽度不小于", new)
+        for line in (old, new):
+            self.assertIn(line, logo.unfilled_placeholders(path, line))
+            self.assertTrue(logo.document_issues(path, "指南\n" + line))
+        self.assertFalse(logo.document_issues(path, "指南\n" + old + "\n  另见各版要求"))
 
     def test_wording_changes_still_detect_unfinished_older_documents(self):
         for path, old, current in (

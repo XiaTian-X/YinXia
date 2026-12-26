@@ -290,10 +290,16 @@ class SeriesTest(SeriesBase):
         self.series("pets", "endorsed")
         ws.logo("series", "add", "pets", "brand", "--role", "master")
         ws.logo("new", "a-food", "--series", "pets", "--role", "sub")
+        with (ws.projects / "repository.toml").open("a", encoding="utf-8") as f:
+            f.write('\n[readme]\ntitle = "Pets"\n')
         ws.logo("index")
         board = (ws.projects / "PROJECTS.md").read_text(encoding="utf-8")
         self.assertIn("## 独立项目", board)
         self.assertIn("## 系列：Pets（pets，背书型）", board)
+        home = ws.read("projects/README.md")
+        self.assertNotIn("背书型", home)
+        self.assertIn("子品牌各有自己的标志", home)
+        self.assertIn('href="_series/pets/series.md"', home)
         section = board.split("## 系列：Pets")[1]
         self.assertIn("按系列约定用名称、文字或图形表明与母品牌的关系", section)
         self.assertIn("方向数 | 已选方向 | 已选设计稿 | 当前发布", section)

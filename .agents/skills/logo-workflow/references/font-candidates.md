@@ -3,16 +3,16 @@
 > 新增字体前先看这份清单，选定后按“登记一款字体”操作。怎么选字体见 [chinese-typography.md](chinese-typography.md)。
 > 这里的字体**都还没有登记**，不能直接用于转曲。已登记的字体以 `assets/fonts/fonts.toml` 为准。
 
-核对日期：2026-12-24。固定版本的下载链接、许可原文链接和登记字段在同目录的 [font-candidates.toml](font-candidates.toml)。系统不读取这两个文件。
+核对日期：2026-12-24。已找到的下载地址、许可原文链接和登记字段在同目录的 [font-candidates.toml](font-candidates.toml)。系统不读取这两个文件。
 
 ## 登记一款字体
 
-1. 从清单里选定字体，下载前先征得用户同意。
-2. 打开来源页，确认版本和许可没有变。
-3. 把 font-candidates.toml 里该字体的“登记字段”抄进 `assets/fonts/fonts.toml`，补上 `retrieved_on`（登记日期），并把许可原文存到 `license_file` 写的位置（相对 `assets/fonts/`）。
-4. `sha256` 为空的，下载后先算出字体文件的校验值填上，否则下载命令会拒绝。压缩包要算里面的字体文件，不是压缩包本身。
-5. 运行 `./logo fonts fetch <id>` 校验，再用 `./logo outline` 试转一次实际要用的文字。
-6. 登记完成后，把这一款从清单和 font-candidates.toml 里删掉，避免和登记表重复。
+1. 从清单中选定字体，打开来源页，核对字体版本、字重和许可。下载前先征得用户同意。
+2. 核实官方提供的固定下载地址。标有 `reference_only = true` 的条目目前只供选型。全像素 8px 暂无固定直链，月星楷只有 7z 包，猫啃珠圆体和素材集市社会体只记录了第三方 npm 地址。找到可直接使用的官方字体文件或 ZIP 包并核实来源后，再办理登记。
+3. 核对实际字体文件的 SHA-256。清单里的 `sha256` 为空时，先从核实过的来源取得文件并计算摘要。ZIP 包要取出 `archive_member` 指定的字体文件来计算。
+4. 在 `assets/fonts/fonts.toml` 新起一个 `[[font]]` 条目，按实际情况填写候选记录中“登记字段”一段的内容，补上 `retrieved_on`（登记日期）。检查 ID 和文件路径是否重复，按 `license_file` 的相对路径把许可原文存到 `assets/fonts/` 下。
+5. 运行 `./logo fonts fetch <id>` 下载校验，再用 `./logo outline --project <项目短名>` 试转实际用字。核对字形、拼音声调和最终字重。
+6. 确认登记完成后，把这一款从清单和 `font-candidates.toml` 中移除，避免重复。
 
 ## 挑选时留意
 
@@ -58,7 +58,7 @@
 | [龙藏体](https://github.com/googlefonts/longcang) | 2.001 | 硬笔行楷 | 没有 | — |
 | [玄冬楷书](https://github.com/Skr-ZERO/Xuandong-Kaishu) | 0.12 | 由马善政楷书扩充，字形几乎一样 | 没有 | 仓库没有许可文件，只在说明文件里写明 OFL，登记时要补许可原文 |
 | [原侠正楷](https://github.com/tonyhuan/GuanKiapTsingKhai) | 1.20 | 端正楷体，传统字形。发布页有多种变体 | 齐全 | 仓库没有许可文件，只在说明文件里写明 OFL，登记时要补许可原文 |
-| [月星楷](https://github.com/GuiWonder/MoonStarsKai) | 1.105 | 和文楷同源，偏传统字形 | 齐全 | 只有 7z 包，登记工具只能解 zip，登记前要先解决 |
+| [月星楷](https://github.com/GuiWonder/MoonStarsKai) | 1.105 | 和文楷同源，偏传统字形 | 齐全 | 仅供选型。目前只有 7z 包，工具只支持 ZIP 包或单个字体文件 |
 | [ToneOZ 拼音文楷](https://github.com/jeffreyxuan/toneoz-font-pinyin-wenkai) | 0.241128 | 自动带拼音。多音字默认读音可能不对（“来”显示 lài），要用上游的选音工具校正 | 齐全 | 上游标为预发布 |
 | [小赖字体](https://github.com/lxgw/kose-font) | 3.126 | 随性手写 | 齐全 | — |
 | [刘建毛草](https://github.com/googlefonts/liujianmaocao) | 1.003 | 毛笔草书 | 没有 | 上游已归档，不再更新 |
@@ -89,12 +89,12 @@
 | [站酷快乐体](https://github.com/googlefonts/zcool-kuaile) | 2.001 | 活泼童趣 | 没有 | — |
 | [铁蒺藜体](https://github.com/Buernia/Tiejili) | 1.100 | 棱角粗犷 | 齐全 | — |
 | [标小智龙珠体](https://github.com/maoken-fonts/LongZhuTi) | 1.000 | 漫画标题感 | 齐全 | — |
-| [猫啃珠圆体](https://www.maoken.com/freefonts/17948.html) | 1.000 | 龙珠体的圆润版 | 齐全 | 发布页没有固定直链，这里记的是第三方 npm 包 |
+| [猫啃珠圆体](https://www.maoken.com/freefonts/17948.html) | 1.000 | 龙珠体的圆润版 | 齐全 | 仅供选型。发布页没有固定直链，记录的第三方 npm 地址不能直接用于登记 |
 | [猫啃网糖圆体](https://github.com/NightFurySL2001/TangYuan-font) | 0.12beta | 圆体。上游停在 2021 年的测试版 | 齐全 | — |
 | [游趣体](https://github.com/Des-Magmeta/ChildFunSans) | 1.310 | 俏皮 | 齐全 | 上游标为预发布 |
-| [素材集市社会体](http://www.sucaijishi.com/font-37-1646-1.html) | 3.20 | 粗重，带磨损质感，由思源黑体改造 | 没有 | 发布页没有固定直链，这里记的是第三方 npm 包 |
+| [素材集市社会体](http://www.sucaijishi.com/font-37-1646-1.html) | 3.20 | 粗重，带磨损质感，由思源黑体改造 | 没有 | 仅供选型。发布页没有固定直链，记录的第三方 npm 地址不能直接用于登记 |
 | [目哉像素体](https://github.com/DWNfonts/MuzaiPixel) | 2.0.20260705 | 像素风 | 齐全 | — |
-| [全像素 8px](https://diaowinner.itch.io/galmuri-extended) | 1.920 | 像素风，8 像素 | 齐全 | 没有固定下载链接，要在 itch.io 页面手动下载 QuanPixel.zip |
+| [全像素 8px](https://diaowinner.itch.io/galmuri-extended) | 1.920 | 像素风，8 像素 | 齐全 | 仅供选型。itch.io 提供手动下载的 QuanPixel.zip，暂无可供工具使用的固定直链 |
 
 ## 西文字体（已看过字样，28 款）
 
@@ -140,7 +140,7 @@
 
 ## 其他开源字体（还没看字样，74 款）
 
-许可都核对过，除权衡度量体是 MIT，其余都是 OFL。标“未核对”的 15 款，字体在压缩包里，缺字和拼音都没有核对；其余的都不缺字。
+许可都核对过，除权衡度量体是 MIT，其余都是 OFL。标“未核对”的 15 款，字体在压缩包里，缺字和拼音都没有核对；其余字体均包含本次核对的 134 个汉字。
 
 ### 宋体、仿宋与刻本
 
@@ -264,14 +264,14 @@
 - **缺简体字**：[莫大毛笔字体](https://github.com/max32002/bakudaifont)、[正风毛笔字体](https://github.com/max32002/masafont)、[辰宇落雁体](https://github.com/Chenyu-otf/chenyuluoyan_thin)、[Charlie 手写体](https://github.com/charlie-moomoo/CharlieHandwriting)、[简语生活体](https://github.com/justfont/AbbrFesFont)、[芫荽](https://github.com/ButTaiwan/iansui)、[粉圆](https://github.com/justfont/Huninn)、[宇文天穹](https://github.com/MoonlitOwen/ThenKhung)、随峰体、装甲明朝体、The Write Right Font。
 - **香港繁体字型，没有核对简体**：[芫茜雅楷](https://github.com/ItMarki/jyunsaikaai)。
 - **IPA 开源字体许可，条件和 OFL 不同**：[霞鹜新晰黑](https://github.com/lxgw/LxgwNeoXiHei)、[霞鹜新致宋](https://github.com/lxgw/LxgwNeoZhiSong)、[霞鹜铭心宋](https://github.com/lxgw/LxgwHeartSerif)、[霞鹜致宋](https://github.com/lxgw/LxgwZhiSong)、[霞鹜尚智黑](https://github.com/lxgw/LxgwXiHei)、[华英明朝](https://github.com/GuiWonder/HuayingMincho)、[一点明体](https://github.com/ichitenfont/I.Ming)。
-- **和已登记的字体重复**：[昭源黑体](https://github.com/chiron-fonts/chiron-hei-hk)、[LXGW Bright](https://github.com/lxgw/LxgwBright)、[霞鹜文楷 TC](https://github.com/lxgw/LxgwWenkaiTC)。
+- **与已登记字体相近、共用汉字字形或属于其他地区版本**：[昭源黑体](https://github.com/chiron-fonts/chiron-hei-hk)、[LXGW Bright](https://github.com/lxgw/LxgwBright)、[霞鹜文楷 TC](https://github.com/lxgw/LxgwWenkaiTC)。
 - **没有查到开源许可**：优设标题黑、汇文明朝体、江西拙楷、京华老宋体。
 - **西文拼音声调不全**：Newsreader、Crimson Pro、Spectral、Libre Caslon Text、Bodoni Moda、DM Serif Display、Young Serif、IBM Plex Serif、Manrope、DM Sans、Work Sans、Sora、Red Hat Display、Raleway、Jost、Fira Code、Gloock、Figtree、Instrument Sans、Schibsted Grotesk、Geist Mono、Martian Mono、Lora、Mulish、Public Sans、Lexend、Hanken Grotesk。这是按谷歌网页版测的，上游版可能更全，JetBrains Mono 就是这样。
 
 ## 核对方法和局限
 
 - **许可**：逐款读了仓库里的许可文件、说明文件或发布页。公开字体清单上的标注可能有误，以官方仓库为准。
-- **缺字**：用 134 个汉字（见 font-candidates.toml 的 `check_text`）和 24 个带声调的拼音字母核对。候选字体放在压缩包里的，按同名网页版核对，登记后要用实际文件再核一次。
+- **缺字**：中文字体用 `check_text` 中的 134 个汉字核对。西文字体不据此判断汉字覆盖情况。拼音另用 24 个带声调的字母核对。压缩包里的候选有的用同名单文件核对，有的用网页版，逐款见 `checked_from`。登记后用实际字体文件再核一次。
 - **AI 生成**：只看了上游的说明文件，没有写明的不代表一定没用。
 - **没有查的**：日文字体，以及谷歌字体库里其余的西文。
 - **会过时**：版本和链接以核对日期为准。下载链接都固定到具体版本，上游删除文件时会失效。

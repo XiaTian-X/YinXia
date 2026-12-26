@@ -54,6 +54,9 @@ class TaglineLinesTest(unittest.TestCase):
         text = '<svg>\n  <rect/>\n  <g id="guides"><g><text>x</text></g></g>\n</svg>\n'
         self.assertEqual(cards.strip_guides(text), "<svg>\n  <rect/>\n</svg>\n")
         self.assertEqual(cards.strip_guides("<svg><rect/></svg>"), "<svg><rect/></svg>")
+        for layer in ("<g id='guides'><image href='assets/001.png'/></g>", '<g id = "guides"/>'):
+            kept = '<g data-id="guides"><path/></g>'
+            self.assertEqual(cards.strip_guides(f"<svg>{kept}{layer}</svg>"), f"<svg>{kept}</svg>")
 
     def test_deprecated_card_config(self):
         cards.reject_config({"title": "x"})
@@ -669,7 +672,7 @@ class ReadmeCoverTest(unittest.TestCase):
         readme = (self.ws.projects / "README.md").read_text(encoding="utf-8")
         self.assertIn('<img src="demo/latest/demo-card-latest.svg" alt="Demo 宣传图" width="100%">', readme)
         self.assertIn('srcset="demo/latest/demo-card-narrow-dark-latest.svg"', readme)
-        self.assertIn("上方是宣传图，不能当作标志使用。", readme)
+        self.assertIn("点击表内标志打开主版 SVG 原件。表格上方的展示卡仅供宣传，不能用作标志或标志组合。", readme)
         self.assertNotIn('height="200"', readme)  # 展示卡取代头图
         self.assertNotIn("demo-tagline-latest.svg", readme)  # 也取代头图下的标语图
         # 手改 latest/ 中的卡片：与封面对不上，提交被拦截
@@ -680,7 +683,7 @@ class ReadmeCoverTest(unittest.TestCase):
     def test_table_logo_respects_minimum_width_in_the_guide(self):
         # 信息表里的主版默认高 96，指南规定的最小宽度更大时放大。提交检查以暂存区中的指南为准。
         ws, readme, guide = self.ws, self.ws.projects / "README.md", self.p / "releases/r1/guide.md"
-        row = 'alt="Demo" height="{}"></a><br><sub>点击图片打开标志原件'
+        row = 'alt="Demo" height="{}"></a><br><sub>点击表内标志打开主版'
         check = ("check", "--scope", "projects", "--staged")
         self.assertIn(row.format(150), readme.read_text(encoding="utf-8"))
         with guide.open("a", encoding="utf-8") as f:
@@ -688,8 +691,22 @@ class ReadmeCoverTest(unittest.TestCase):
         ws.logo(*check)
         ws.git("projects", "add", "demo/releases/r1/guide.md")
         self.assertIn("README.md 不是最新", ws.logo(*check, ok=False).stdout)
-        ws.logo("index")
+        for args in (("index", "--preview"), ("index",), ("check",)):
+            self.assertIn("无法确定主标志最小宽度", ws.logo(*args).stdout)
         self.assertIn(row.format(96), readme.read_text(encoding="utf-8"))  # 读不到明确的规定，用默认高度
+
+    def test_card_minimum_in_crlf_guide_matches_staged_readme(self):
+        ws = self.ws
+        guide = self.p / "releases/r1/guide.md"
+        data = guide.read_text().replace("**最小尺寸**：主标志", "**最小尺寸**：\n  主标志")
+        guide.write_bytes(data.replace("\n", "\r\n").encode())
+        self.assertNotIn("无法确定主标志最小宽度", ws.logo("index", "--preview").stdout)
+        ws.git("projects", "add", "demo/releases/r1/guide.md")
+        # 已提交的演示指南只允许追加。这里直接对照两种读取方式，不改写其提交历史。
+        code = "print(next(s for s in logo.build_readme().splitlines() if '点击表内标志' in s))"
+        working = ws.py(code)
+        self.assertIn('height="150"', working)
+        self.assertEqual(ws.py("logo.STAGED_CHECK = True;" + code), working)
 
     def test_invalid_card_canvas_stops_index_and_latest_before_writing(self):
         ws = self.ws
@@ -709,6 +726,13 @@ class ReadmeCoverTest(unittest.TestCase):
             ("readme-narrow", "0 0 720 608", "0 0 720 600", "viewBox 须为 0 0 720 608"),
             ("readme.dark", "<svg ", '<svg width="1280" ', "width/height"),
             ("readme-narrow.dark", '<g id="content">', '<g id="content"><svg viewBox="0 0 1 -1"/>', "viewBox"),
+            ("readme", '<g id="content">', '<g id="content"><animate attributeName="opacity" dur="1s"/>', "静态封面"),
+            ("readme-narrow", '<g id="content">', '<g id="content"><g style="transition:fill 1s"/>', "静态封面"),
+            ("readme.dark", '<g id="content">', '<g id="content"><use xmlns:xlink="http://www.w3.org/1999/xlink" '
+             'href="#a" xlink:href="#b"/>', "href 冲突"),
+            ("readme-narrow.dark", '<g id="content">', '<g id="content"><image href="assets/001.png"/>', "只能用矢量"),
+            ("readme", '<g id="content">', '<g id="content"><rect fill="#123456" width="5" height="5"/>', "#123456"),
+            ("readme", '<g id="content">', '<g id="content"><g id="guides"/>', "无法完整移除参考线"),
         ):
             path = self.c / f"{name}.svg"
             original = self.design(name)

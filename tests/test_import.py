@@ -66,6 +66,7 @@ class ImportTest(unittest.TestCase):
             self.assertIn(part, out)
         self.assertIn("需要用户决定（颜色不在色板中）：#FF6600、#112233", out)
         self.assertIn("图中只有原图预览", out)
+        self.assertNotIn("去掉 --analyze", out)
         self.assertTrue((self.ws.root / ".cache" / "import" / "badge-preview.png").exists())
         # 未预演 / 预演后改了参数 → 拒绝
         self.assertIn("来源方声明（仅供参考，须向用户确认）：类型 final", out)
@@ -74,6 +75,10 @@ class ImportTest(unittest.TestCase):
         resolved = self.imp("badge.svg", "--direction", "A", *RESOLVE, "--analyze").stdout
         self.assertIn("换成色板里的颜色：#112233→ink（#111111）", resolved)
         self.assertIn("左边是原图预览，右边是导入效果", resolved)
+        for option in ("去掉 --analyze", "--terms", "--kind", "--note", "用户的原话或要点"):
+            self.assertIn(option, resolved)
+        self.assertNotIn("--series-rule", resolved)
+        self.assertNotIn("请直接发布", resolved)
         self.assertIn("请先用同样的文件", self.imp("badge.svg", "--direction", "A", "--resolve", "#FF6600=palette:accent",
                                               "--resolve", "#112233=map:primary", "--terms", "x", "--note", "x", ok=False).stderr)
         missing = self.imp("badge.svg", "--direction", "A", *RESOLVE, ok=False).stderr
@@ -125,9 +130,22 @@ class ImportTest(unittest.TestCase):
         self.put("clean.svg", CLEAN)
         out = self.imp("clean.svg", "--direction", "A", "--analyze").stdout
         self.assertIn("没有冲突，可原样导入", out)
+        self.assertNotIn("--note", out)
         self.imp("clean.svg", "--direction", "A", "--terms", "自有版权", "--kind", "final")
         self.assertEqual((self.p / "directions" / "A-mark" / "v001" / "logo.svg").read_text(encoding="utf-8"), CLEAN)
         self.assertFalse(list((self.p / "decisions").glob("*import*")))  # 没有冲突就没有决策
+
+    def test_preview_distinguishes_options_that_need_another_preview(self):
+        self.put("orange.svg", CLEAN.replace(PRIMARY, "#FF6600"), side='terms = "自有版权"\nkind = "final"\n')
+        base = ("orange.svg", "--resolve", "#FF6600=map:primary")
+        out = self.imp(*base, "--analyze").stdout
+        for part in ("--direction", "--new-direction", "重新预演", "--source", "--terms", "--kind", "--note"):
+            self.assertIn(part, out)
+        self.assertNotIn("去掉 --analyze", out)
+        out = self.imp(*base, "--direction", "A", "--analyze").stdout
+        self.assertIn("去掉 --analyze", out)
+        self.assertIn("--note", out)
+        self.assertNotIn("--series-rule", out)
 
     def test_hard_rules_only_as_concept(self):
         text = CLEAN.replace("</svg>", '<text x="10" y="50">ACME</text></svg>')
@@ -179,6 +197,8 @@ class ImportTest(unittest.TestCase):
         out = self.imp("photo.jpg", "--analyze").stdout
         self.assertIn("位图：只能登记为概念图", out)
         self.assertIn("图中只有原图预览", out)
+        self.assertNotIn("--note", out)
+        self.assertNotIn("--direction", out)
         self.imp("photo.jpg", "--terms", "可商用", "--kind", "candidate")
         saved = self.p / "concepts" / "001-photo.png"
         self.assertTrue(saved.exists())
@@ -195,6 +215,8 @@ class ImportTest(unittest.TestCase):
         out = ws.logo("import", "orange.svg", *args, "--analyze").stdout
         self.assertIn("色板（取自图中颜色）：orange #FF6600、color_1 #2A9D8F、color_2 #112233", out)
         self.assertNotIn("需要用户决定", out)  # 初始化没有冲突，只是补全信息
+        self.assertNotIn("--note", out)
+        self.assertIn("--source", out)
         ws.logo("import", "orange.svg", *args, "--source", "OtherAgent", "--terms", "可商用", "--kind", "final")
         cfg = tomllib.loads((ws.projects / "fresh" / "project.toml").read_text(encoding="utf-8"))
         self.assertEqual(cfg["palette"], {"orange": "#FF6600", "color_1": "#2A9D8F", "color_2": "#112233"})
@@ -497,15 +519,34 @@ class SeriesImportTest(SeriesBase):
         inbox = ws.root / "inbox" / "food"
         inbox.mkdir(parents=True)
         (inbox / "x.svg").write_text(CLEAN.replace(PRIMARY, "#FF6600"), encoding="utf-8")
-        base = ("import", "food/x.svg", "--direction", "A", "--resolve", "#FF6600=palette:accent", "--source", "Other",
-                "--terms", "可商用", "--kind", "candidate", "--note", "用户：子品牌要橙色")
-        ws.logo(*base, "--analyze")
+        args = ("import", "food/x.svg", "--direction", "A", "--resolve", "#FF6600=palette:accent")
+        base = (*args, "--source", "Other", "--terms", "可商用", "--kind", "candidate", "--note", "用户：子品牌要橙色")
+        out = ws.logo(*args, "--analyze").stdout
+        for part in ("--series-rule exception", "--series-rule update", "重新预演", "--note", "--source"):
+            self.assertIn(part, out)
+        self.assertNotIn("去掉 --analyze", out)
         self.assertIn("--series-rule exception", ws.logo(*base, ok=False).stderr)
-        ws.logo(*base, "--series-rule", "exception", "--analyze")
+        self.assertIn("请先用同样的文件", ws.logo(*base, "--series-rule", "exception", ok=False).stderr)
+        out = ws.logo(*args, "--series-rule", "exception", "--analyze").stdout
+        self.assertIn("去掉 --analyze", out)
+        self.assertIn("--note", out)
+        self.assertIn("--series-rule exception", out)
+        self.assertNotIn("--series-rule update", out)
         ws.logo(*base, "--series-rule", "exception")
         md = (ws.projects / "_series" / "pets" / "series.md").read_text(encoding="utf-8")
         self.assertIn("子品牌例外：food 导入 x 新增颜色\n- **颜色**：accent #FF6600\n- **用户意见**：用户：子品牌要橙色", md)
         self.assertIn("accent", tomllib.loads((food / "project.toml").read_text(encoding="utf-8"))["palette"])
+
+    def test_unified_sub_only_needs_series_rule_for_palette_additions(self):
+        self.family("unified")
+        f = self.ws.write(".cache/orange.svg", CLEAN.replace(PRIMARY, "#FF6600"))
+        args = ("import", str(f), "--project", "food", "--direction", "A", "--analyze", "--resolve")
+        mapped = self.ws.logo(*args, "#FF6600=map:primary").stdout
+        self.assertIn("--note", mapped)
+        self.assertNotIn("--series-rule", mapped)
+        added = self.ws.logo(*args, "#FF6600=palette:orange").stdout
+        self.assertIn("--series-rule exception", added)
+        self.assertIn("--series-rule update", added)
 
     def test_inheriting_sub_cannot_init(self):
         ws = self.ws
@@ -548,6 +589,40 @@ class CoverImportTest(unittest.TestCase):
 
     def ci(self, *args: str, ok: bool = True):
         return self.ws.logo("cover", "import", "demo", *args, ok=ok)
+
+    def test_animated_background_needs_a_user_selected_still(self):
+        import base64
+        src = self.inbox / "moving.webp"
+        subprocess.run(["magick", "-size", "90x30", "-delay", "10", "xc:blue", "xc:red", str(src)], check=True)
+        original = src.read_bytes()
+        base = ("demo/moving.webp", "--platforms", "x", "--contains-logo", "no", "--contains-text", "no")
+        for args in (("--analyze",), ("--source", "x", "--terms", "x", "--kind", "candidate")):
+            err = self.ci(*base, *args, ok=False).stderr
+            self.assertIn("静态封面不能使用动画", err)
+            self.assertIn("单帧", err)
+            self.assertEqual(src.read_bytes(), original)
+            self.assertFalse(list((self.p / "covers").glob("001-*")))
+        # SVG 即使会被栅格化，也要在转换前检查动效和内嵌的位图。
+        art = self.inbox / "art.svg"
+        embedded = base64.b64encode(original).decode()
+        for part in ('<animate attributeName="opacity" dur="1s" values="0;1"/>',
+                     '<g style="transition: fill 2s"/>', f'<image href="data:image/webp;base64,{embedded}"/>'):
+            art.write_text(CLEAN.replace("</svg>", part + "</svg>"), encoding="utf-8")
+            err = self.ci("demo/art.svg", *base[1:], "--analyze", ok=False).stderr
+            self.assertIn("单帧", err)
+
+    def test_cmyk_background_warns_before_import(self):
+        src = self.inbox / "yellow.jpg"
+        subprocess.run(["magick", "-size", "90x30", "xc:yellow", "-colorspace", "CMYK", str(src)], check=True)
+        base = ("demo/yellow.jpg", "--platforms", "x", "--contains-logo", "no", "--contains-text", "no")
+        out = self.ci(*base, "--analyze").stdout
+        self.assertIn("CMYK", out)
+        self.assertIn("RGB", out)
+        self.assertIn("--source", out)
+        self.assertNotIn("--note", out)
+        self.ci(*base, "--source", "x", "--terms", "x", "--kind", "candidate")
+        md = (self.p / "covers/001-yellow/assets/001-yellow.md").read_text(encoding="utf-8")
+        self.assertIn("CMYK", md)
 
     def test_new_cover_with_ratio_decisions(self):
         ws = self.ws

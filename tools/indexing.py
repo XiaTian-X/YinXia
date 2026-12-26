@@ -129,6 +129,7 @@ class Plan:
     receipt: dict
     inputs: dict[str, str | None]
     token: str
+    warnings: list[str]
 
 
 def _plan(board_only: bool) -> Plan:
@@ -137,8 +138,9 @@ def _plan(board_only: bool) -> Plan:
     before = {p: _read(p) for p in paths}
     inputs = _inputs(board_only)
     after = {board: logo.build_index().encode()}
+    warnings: list[str] = []
     if not board_only:
-        text = logo.build_readme()
+        text = logo.build_readme(warnings)
         after[readme] = text.encode() if text is not None else None
     head, committed, tracked = _history(paths)
     # CACHE 由 repositories.bind 按设计仓库隔离。保留最近一次生成及已核实
@@ -178,10 +180,12 @@ def _plan(board_only: bool) -> Plan:
     files = {p.name: [_digest(before[p]), _digest(after[p])] for p in paths}
     key = [identity, head, sorted(tracked), files, inputs, cache]
     token = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
-    return Plan(before, after, conflicts, receipt, inputs, token)
+    return Plan(before, after, conflicts, receipt, inputs, token, warnings)
 
 
 def _describe(plan: Plan, preview: bool) -> None:
+    for warning in plan.warnings:
+        print(f"⚠ {warning}")
     for path, new in plan.after.items():
         old = plan.before[path]
         if new is None:
