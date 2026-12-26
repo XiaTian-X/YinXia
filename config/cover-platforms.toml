@@ -167,6 +167,17 @@ verified_on = "2026-10-13"
 verify_note = "B 站空间头图未找到官方或可靠的通用尺寸，按通用宽幅横幅 6:1 导出，上传时以平台裁切预览为准"
 
 [[platform]]
+id = "bilibili-video"
+name = "B 站视频封面"
+ratio = "16x9"
+width = 1920
+height = 1080
+safe = [240, 0, 1440, 930]  # 裁成 4:3 仍保留的部分，并避开底部的播放量和时长
+basis = "generic"
+verified_on = "2026-12-26"
+verify_note = "B 站视频封面未找到官方规格页，第三方说法有 16:9、16:10 和 4:3，按通用 16:9 导出，上传时以平台裁切预览为准"
+
+[[platform]]
 id = "zhihu"
 name = "知乎主页背景图"
 ratio = "3x1"

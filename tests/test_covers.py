@@ -46,7 +46,7 @@ class PlatformConfigTest(unittest.TestCase):
         covers.check_platforms(errors, warnings)
         self.assertEqual((errors, warnings), ([], []))
         cfg = covers.load_config()
-        self.assertEqual(len(cfg["platform"]), 17)
+        self.assertEqual(len(cfg["platform"]), 18)
         self.assertEqual({k: p["id"] for k, p in covers.readme_platforms().items()},
                          {"wide": "readme", "narrow": "readme-narrow"})  # 首页头图（展示卡）
         self.assertNotIn("generic", {k for p in cfg["platform"] for k in p})  # 通用比例只在 [ratios]
@@ -89,6 +89,61 @@ class PlatformConfigTest(unittest.TestCase):
         self.assertAlmostEqual(wechat, 0.106, places=2)  # 2.35:1 从 2.63:1 画布左右共裁约 11%
 
 
+class FinishedSvgTest(unittest.TestCase):
+    """成品 SVG 里的图片：类型按内容判断（扩展名写错的图片，有的软件会显示不出来），只带画面数据。"""
+    PLATFORM = {"id": "x", "ratio": "3x1", "width": 1500, "height": 500}
+    JPEG = b"\xff\xd8\xff\xe0jpeg"
+
+    def embed(self, attrs: str, **files: bytes) -> str:
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "assets").mkdir()
+            for name, data in files.items():
+                (Path(td) / "assets" / f"001-{name}.png").write_bytes(data)
+            root = ET.fromstring(f'<svg xmlns="{logo.SVG_NS}" xmlns:xlink="{logo.XLINK_NS}" '
+                                 f'viewBox="0 0 1500 500"><image {attrs}/></svg>')
+            before = ET.tostring(root)
+            text, used = covers.finished_svg(Path(td), root, self.PLATFORM)
+            self.assertEqual(ET.tostring(root), before)  # 同一画幅的平台共用这份设计稿，不能改动它
+            self.assertEqual(used, {"001-a.png"})
+            return text
+
+    def test_type_follows_content(self):
+        import base64
+        data = base64.b64encode(self.JPEG).decode()
+        self.assertIn(f'xlink:href="data:image/jpeg;base64,{data}"', self.embed('href="assets/001-a.png"', a=self.JPEG))
+
+    def test_href_wins_and_is_written_once(self):
+        text = self.embed('xlink:href="assets/001-b.png" href="assets/001-a.png"', a=self.JPEG, b=b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(text.count("href="), 1)
+        self.assertIn("data:image/jpeg", text)
+
+    def test_only_picture_data_is_kept(self):
+        """拍摄方向、位置、色彩配置和文件末尾残留的内容都不带出去，画面数据逐字节不变。"""
+        seg = lambda mark, body: bytes([0xFF, mark]) + (len(body) + 2).to_bytes(2, "big") + body  # noqa: E731
+        jfif, adobe, table = seg(0xE0, b"JFIF\0"), seg(0xEE, b"Adobe"), seg(0xDB, b"\1" * 64)
+        scan = seg(0xDA, b"\0" * 6) + b"\x12\xff\x00\x34\xff\xd0\x56"  # 画面数据里也会出现 FF
+        self.assertEqual(covers.bare_image(
+            b"\xff\xd8" + jfif + seg(0xE1, b"Exif\0\0GPS") + seg(0xE2, b"ICC_PROFILE\0") + adobe + seg(0xFE, b"note")
+            + b"\xff" + table + scan + seg(0xC4, b"\2" * 20) + scan + b"\xff\xd9" + b"video with GPS", "jpg"),
+            b"\xff\xd8" + jfif + adobe + b"\xff" + table + scan + seg(0xC4, b"\2" * 20) + scan + b"\xff\xd9")
+        chunk = lambda name, body: len(body).to_bytes(4, "big") + name + body + b"crc."  # noqa: E731
+        head, clear, body, end = chunk(b"IHDR", b"\0" * 13), chunk(b"tRNS", b"\0"), chunk(b"IDAT", b"abc"), chunk(b"IEND", b"")
+        self.assertEqual(covers.bare_image(
+            b"\x89PNG\r\n\x1a\n" + head + chunk(b"iCCP", b"p3") + chunk(b"eXIf", b"GPS") + clear + body
+            + chunk(b"tEXt", b"note") + end + chunk(b"IDAT", b"uncropped"), "png"),
+            b"\x89PNG\r\n\x1a\n" + head + clear + body + end)
+        part = lambda name, body: name + len(body).to_bytes(4, "little") + body + b"\0" * (len(body) % 2)  # noqa: E731
+        riff = lambda *parts: b"RIFF" + (4 + sum(map(len, parts))).to_bytes(4, "little") + b"WEBP" + b"".join(parts)  # noqa: E731
+        self.assertEqual(covers.bare_image(
+            riff(part(b"VP8X", b"\x3c" + b"\0" * 9), part(b"ICCP", b"p3."), part(b"ALPH", b"a"), part(b"VP8 ", b"abc"),
+                 part(b"EXIF", b"GPS"), part(b"XMP ", b"note"), part(b"NOTE", b"note")) + part(b"VP8 ", b"uncropped"), "webp"),
+            riff(part(b"VP8X", b"\x10" + b"\0" * 9), part(b"ALPH", b"a"), part(b"VP8 ", b"abc")))  # 透明标记保留
+
+    def test_unknown_image_is_refused(self):
+        with self.assertRaisesRegex(logo.LogoError, "认不出图片格式"):
+            self.embed('href="assets/001-a.png"', a=b"not an image")
+
+
 class CoverCliTest(unittest.TestCase):
     def setUp(self):
         self.ws = Workspace()
@@ -96,7 +151,7 @@ class CoverCliTest(unittest.TestCase):
 
     def test_list(self):
         out = self.ws.logo("cover", "platforms").stdout
-        self.assertEqual(sum(1 for ln in out.splitlines() if "2026-" in ln), 17)
+        self.assertEqual(sum(1 for ln in out.splitlines() if "2026-" in ln), 18)
         self.assertIn("wechat-mp", out)
         only = self.ws.logo("cover", "platforms", "--ratio", "3x1").stdout
         self.assertEqual({ln.split()[0] for ln in only.splitlines() if "2026-" in ln}, {"x", "weibo", "zhihu"})
@@ -174,6 +229,14 @@ class GeometryTest(unittest.TestCase):
         self.assertIsNone(covers.common_safe([{"width": 100, "height": 100, "safe": [0, 0, 10, 10]},
                                               {"width": 100, "height": 100, "safe": [90, 90, 10, 10]}],
                                              {"width": 100, "height": 100}))
+
+    def test_platform_names_are_drawn_last(self):
+        """平台名较长时会伸进安全框，画在所有框线之后才不会被盖住。"""
+        guides = covers.guides_xml([
+            {"id": "a", "width": 1500, "height": 500, "safe": [100, 50, 1300, 400]},
+            {"id": "b", "width": 980, "height": 300, "occlusions": [[0, 0, 100, 100]]}], self.CANVAS)
+        tags = [el.tag for el in ET.fromstring(guides)]
+        self.assertEqual(tags, ["rect"] * 5 + ["text"] * 2)  # 两个裁切窗口、安全区、遮挡区、共同安全区，再到平台名
 
 
 @unittest.skipUnless(logo.shutil.which("resvg"), "需要 resvg")
@@ -461,7 +524,7 @@ class CoverOutputTest(unittest.TestCase):
 
     def test_files_and_sizes(self):
         expected = {"x-1500x500.png", "weibo-980x300.png", "xiaohongshu-1080x1440.png"}
-        self.assertEqual(set(self.manifest()["files"]), expected)
+        self.assertEqual(set(self.manifest()["files"]), expected | {"x.svg", "weibo.svg", "xiaohongshu.svg"})
         for name in expected:
             png = self.dist / name
             w, h = (int(v) for v in self.size(png).split("x"))
@@ -477,6 +540,42 @@ class CoverOutputTest(unittest.TestCase):
         self.assertEqual(self.px(x, 750, 21), PRIMARY[1:])   # 共同安全区参考线所在位置：只剩底色
         self.assertEqual(self.px(x, 1495, 15), PRIMARY[1:])  # 平台标注文字所在位置：只剩底色
         self.assertEqual(self.px(x, 1050, 250), PHOTO[1:])   # 已登记的照片被渲染进成品
+
+    def test_finished_svg_stands_alone(self):
+        """成品 SVG 拿到别处也能用：没有参考线和外部图片，画面与 PNG 逐像素一致。"""
+        import base64
+        photo = base64.b64encode(covers.bare_image((self.c / "assets" / "001-photo.png").read_bytes(), "png")).decode()
+        canvas = {"x": "0 0 1500 500", "weibo": "0 0 980 300", "xiaohongshu": "0 0 1200 1600"}
+        for png in ("x-1500x500.png", "weibo-980x300.png", "xiaohongshu-1080x1440.png"):
+            name = png.split("-")[0]
+            with self.subTest(name):
+                text = (self.dist / f"{name}.svg").read_text(encoding="utf-8")
+                root = ET.fromstring(text)
+                self.assertEqual(root.attrib, {"viewBox": canvas[name]})
+                self.assertNotIn('"guides"', text)
+                self.assertNotIn("assets/", text)
+                self.assertEqual(text.count(photo), 0 if name == "xiaohongshu" else 1)  # 照片只在 3:1 设计稿里
+                w, h = (int(v) for v in self.size(self.dist / png).split("x"))
+                with tempfile.TemporaryDirectory() as td:  # 换个目录打开，旁边没有 assets/
+                    shown = logo.render_text(text, Path(td) / "shown.png", width=w, height=h)
+                    self.assertEqual(shown.read_bytes(), (self.dist / png).read_bytes())
+        layers = {el.get("id") for el in ET.parse(self.dist / "x.svg").getroot()}
+        self.assertTrue({"background", "logo", "content"} <= layers, layers)  # 不裁切时图层都在最外层
+        self.assertIn("SVG 里带有整张图片 001-photo.png，发给别人前请核对素材说明里的授权", self.out.stdout)
+
+    def test_single_format(self):
+        png, svg = self.dist / "x-1500x500.png", self.dist / "x.svg"
+        before = {f.name: f.read_bytes() for f in (png, svg)}
+        for fmt, made, other in (("svg", svg, png), ("png", png, svg)):
+            png.unlink(missing_ok=True)
+            svg.unlink(missing_ok=True)
+            self.ws.logo("cover", "export", "demo", "001", "x", "--format", fmt)
+            self.assertEqual(made.read_bytes(), before[made.name])
+            self.assertFalse(other.exists())
+            self.assertNotIn(other.name, self.manifest()["files"])
+            self.assertIn("weibo.svg", self.manifest()["files"])
+        self.ws.logo("cover", "export", "demo", "001", "x")
+        self.assertEqual({f.name: f.read_bytes() for f in (png, svg)}, before)
 
     def test_manifest_and_determinism(self):
         import hashlib
@@ -517,6 +616,7 @@ class CoverOutputTest(unittest.TestCase):
             self.assertEqual(m["weibo-980x300.png"], old_weibo)  # 没重新导出的图保留原记录，不冒用新稿
             self.assertNotEqual(m["x-1500x500.png"]["design_sha256"], old_weibo["design_sha256"])
             self.assertIn("weibo-980x300.png：由旧版设计稿 3x1.svg 导出", out)
+            self.assertIn("weibo.svg：由旧版设计稿 3x1.svg 导出", out)
             self.assertNotIn("x-1500x500.png：由旧版", out)
             self.assertIn("weibo-980x300.png：由旧版", self.ws.logo("cover", "preview", "demo", "001", "x").stdout)
             (self.dist / "xiaohongshu-1080x1440.png").unlink()  # 已删除的文件不再登记
