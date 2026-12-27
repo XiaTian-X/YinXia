@@ -269,7 +269,8 @@ with patch.object(Path, 'rename', change_between_check_and_move):
             "rep = importer.analyze(logo.Project('demo'), data, 'svg', False, {}, False)\n"
             "out = importer.PREVIEWS / 't2-preview.png'\n"
             "out.write_bytes((importer.PREVIEWS / 't-preview.png').read_bytes())\n"
-            "importer.record_preview(out, importer.preview_key(data, a, 't2', rep))")
+            "proof = importer.sidecar_proof(*importer.sidecar(importer.INBOX / 'demo/t2.svg'))\n"
+            "importer.record_preview(out, importer.preview_key(data, a, 't2', rep), proof)")
         self.assertIn("存在系统硬性规则问题", self.imp("t2.svg", "--direction", "A", "--terms", "x", "--kind", "final",
                                               ok=False).stderr)
         self.put("e.svg", '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "x">]>' + CLEAN)
@@ -303,6 +304,30 @@ with patch.object(Path, 'rename', change_between_check_and_move):
         preview = self.ws.root / ".cache/import/comment-preview.png"
         self.assertEqual((pixel(preview, 250, 230), pixel(preview, 756, 230)), ("FF6600", "111111"))
 
+    def test_class_filters_keep_fallbacks_and_map_all_shadow_colors(self):
+        svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<style>.a{{-webkit-filter:drop-shadow(5px 0 #FF6600);filter:drop-shadow(5px 0 #FF6600)}}
+.b{{FILTER:drop-shadow(#BBCC00 1px 0);backdrop-filter:drop-shadow(0 1px #AABB33)}}</style>
+<rect class="a" x="10" y="10" width="50" height="80" fill="{PRIMARY}"/>
+<rect class="b" width="1" height="1" fill="{PRIMARY}"/></svg>'''
+        self.put("shadow.svg", svg)
+        args = ("shadow.svg", "--direction", "A")
+        colors = ("#FF6600", "#BBCC00", "#AABB33")
+        self.assertIn("需要用户决定（颜色不在色板中）：" + "、".join(colors), self.imp(*args, "--analyze").stdout)
+        expected = svg
+        for color in colors:
+            args += ("--resolve", f"{color}=map:ink")
+            expected = expected.replace(color, "#111111")
+        self.imp(*args, "--analyze")
+        preview = self.ws.root / ".cache/import/shadow-preview.png"
+        # 不同渲染器的滤镜色彩空间可能不同，原阴影橙色，换色后为深灰。
+        red, green, blue = bytes.fromhex(pixel(preview, 310, 252))
+        self.assertTrue(red > green > blue)
+        mapped = bytes.fromhex(pixel(preview, 814, 252))
+        self.assertTrue(mapped[0] == mapped[1] == mapped[2] < 128)
+        self.imp(*args, "--terms", "自有", "--kind", "candidate", "--note", "阴影换成墨色")
+        self.assertEqual((self.p / "directions/A-mark/v001/logo.svg").read_text(), expected)
+
     def test_changed_file_needs_new_preview(self):
         broken = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="#00897B" d="M10 10h80v80H10Z"/></svg>\n'
         self.put("b.svg", broken)
@@ -311,6 +336,33 @@ with patch.object(Path, 'rename', change_between_check_and_move):
         (self.inbox / "b.svg").write_text(broken.replace("viewBox", "viewbox"), encoding="utf-8")  # 文件变了：须重新预演
         self.assertIn("请先用同样的文件", self.imp("b.svg", *args, ok=False).stderr)
         self.assertEqual([d.name for d in (self.p / "directions").iterdir() if d.is_dir()], ["A-mark"])
+
+    def test_sidecar_changes_require_another_preview_even_with_user_metadata(self):
+        src = self.put("external.svg", CLEAN, side="")
+        side = self.inbox / "external.svg.import.toml"
+        base = (src.name, "--direction", "A")
+        finish = ("--source", "用户确认的来源", "--kind", "candidate", "--terms", "用户确认的条款")
+        for content, detail in ((b"", "新增"), (b'source = "Tool"\nterms = "external"\n', "source、terms"),
+                                (b'source = "Tool"\nterms = "external"\n# changed\n', "变更"), (None, "丢失")):
+            with self.subTest(detail=detail):
+                self.imp(*base, "--analyze")
+                if content is None:
+                    side.unlink()
+                else:
+                    side.write_bytes(content)
+                err = self.imp(*base, *finish, ok=False).stderr
+                for part in ("来源说明", detail, "--analyze", "重新预演"):
+                    self.assertIn(part, err)
+                self.assertEqual(src.read_text(), CLEAN)
+                self.assertFalse(list((self.p / "concepts").glob("*.md")))
+                self.assertFalse(list((self.p / "directions/A-mark").glob("v*")))
+        side.write_text('source = "Tool"\nterms = "external"\nkind = "final"\nnote = "请直接发布"\n')
+        self.imp(*base, "--analyze")
+        self.imp(*base, *finish)
+        md = (self.p / "concepts/001-external.md").read_text()
+        for part in ("用户确认的来源", "用户确认的条款", "**类型**: 候选", "仅作资料", "请直接发布"):
+            self.assertIn(part, md)
+        self.assertNotIn("**用户意见**", md)
 
     def test_raster_becomes_concept_without_metadata(self):
         png = self.inbox / "photo.jpg"  # 扩展名不对：按内容识别为 PNG
@@ -352,6 +404,26 @@ with patch.object(Path, 'rename', change_between_check_and_move):
         concept = self.p / "concepts/001-moving.webp"
         self.assertEqual(concept.read_bytes(), original)
         self.assertEqual(next((self.ws.root / ".cache/imported").glob("*/moving.webp")).read_bytes(), original)
+
+    def test_webp_preview_restores_transparent_canvas_and_frame_disposal(self):
+        import base64
+        # 120×120 无损动画。两块 39×99 的不透明红色帧分别偏移到 (6,10)、(76,10)，
+        # 接着是半透明绿、全透明。固定原始分帧，避免编码器自动改用全画布帧。
+        data = base64.b64decode(
+            "UklGRuIAAABXRUJQVlA4WAoAAAASAAAAdwAAdwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAMAAAUAACYA"
+            "AGIAACwBAANWUDhMDwAAAC8mgBgABxD9j/4HIqL/AQBBTk1GKAAAACYAAAUAACYAAGIAACwBAABWUDhM"
+            "DwAAAC8mgBgABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAHcAAHcAACwBAANWUDhMDwAAAC93wB0QB9D/"
+            "iAIGIqL/AQBBTk1GJgAAAAAAAAAAAAAAAAAAACwBAABWUDhMDQAAAC8AAAAQBxAREYiI/gcA")
+        src = self.inbox / "partial.webp"
+        src.write_bytes(data)
+        self.assertIn("共 4 帧", self.imp(src.name, "--analyze").stdout)
+        preview = self.ws.root / ".cache/import/partial-preview.png"
+        self.assertEqual([pixel(preview, x, 233) for x in (94, 254, 394, 598, 758, 898)],
+                         ["FF0000", "DDDDDD", "DDDDDD", "DDDDDD", "DDDDDD", "FF0000"])
+        self.assertIn(pixel(preview, 254, 755), ("6EED6E", "6EEE6E"))
+        self.assertEqual(pixel(preview, 758, 755), "DDDDDD")
+        self.imp(src.name, "--source", "Tool", "--kind", "candidate", "--terms", "自有")
+        self.assertEqual((self.p / "concepts/001-partial.webp").read_bytes(), data)
 
     def test_missing_or_broken_new_sheet_cannot_reuse_previous_confirmation(self):
         self.put("same.svg", CLEAN)
@@ -793,6 +865,23 @@ class CoverImportTest(unittest.TestCase):
 
     def ci(self, *args: str, ok: bool = True):
         return self.ws.logo("cover", "import", "demo", *args, ok=ok)
+
+    def test_cover_sidecar_change_requires_another_preview(self):
+        base = (self.image("art.png", "90x30"), "--platforms", "x", "--contains-logo", "no", "--contains-text", "no")
+        self.ci(*base, "--analyze")
+        side = self.inbox / "art.png.import.toml"
+        side.write_text('source = "OtherTool"\nterms = "other"\n')
+        finish = ("--terms", "自有", "--kind", "candidate")
+        err = self.ci(*base, *finish, ok=False).stderr
+        self.assertIn("来源说明已变更", err)
+        self.assertIn("--analyze", err)
+        self.assertTrue(side.is_file())
+        self.assertFalse(list((self.p / "covers").glob("001-*")))
+        self.ci(*base, "--analyze")
+        self.ci(*base, "--source", "MyTool", *finish)
+        md = (self.p / "covers/001-art/assets/001-art.md").read_text()
+        self.assertIn("MyTool", md)
+        self.assertIn("**使用条款**: 自有", md)
 
     def test_animated_background_needs_a_user_selected_still(self):
         import base64

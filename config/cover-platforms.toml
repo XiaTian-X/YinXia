@@ -207,4 +207,4 @@ height = 608
 readme = "narrow"
 basis = "generic"
 verified_on = "2026-12-17"
-verify_note = "印夏生成的设计仓库首页（GitHub README）头图，屏宽 640 px 以下时显示"
+verify_note = "印夏生成的设计仓库首页头图。视口宽度不超过 1080px 时显示窄版，标志尺寸按 GitHub 页面中图片实际占用的宽度核对"

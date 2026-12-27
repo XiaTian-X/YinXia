@@ -33,7 +33,7 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from svgstyles import (COLOR_ATTRS, HEX_IN_TEXT_RE, animated_style, external_css, mask_css, paint_color,
+from svgstyles import (COLOR_ATTRS, HEX_IN_TEXT_RE, animated_style, attribute_colors, external_css, mask_css, paint_color,
                        recolor_text, strip_external_css, style_color_spans, style_colors, svg_colors, svg_reference_errors)
 
 # ./logo 以脚本方式运行本文件（__main__）；登记为 logo，使 covers.py 的 import logo 拿到同一份模块
@@ -1314,6 +1314,28 @@ def md_inline(text: str, limit: int = 300) -> str:
     return f"{fence}{pad}{s}{pad}{fence}"
 
 
+def image_pair_errors(files: list[Path], staged: bool) -> list[str]:
+    """以同一目录的完整文件清单核对双向配对。编号也用于引用，不能指向两组文件。"""
+    groups: dict[str, list[Path]] = {}
+    numbers: dict[str, str] = {}
+    errors = []
+    for path in sorted(files):
+        if not re.match(r"^\d{3}-", path.name) or path.suffix.lower() not in CONCEPT_SUFFIXES | {".md"}:
+            continue
+        groups.setdefault(path.stem, []).append(path)
+    hint = "，请将图片和说明一起暂存" if staged else "，请先核对并恢复原文件"
+    for stem, paths in groups.items():
+        other = numbers.setdefault(stem[:3], stem)
+        if other != stem:
+            errors.append(f"{rel(paths[0])}: 编号 {stem[:3]} 与 {other} 重复")
+        images = [f for f in paths if f.suffix.lower() in CONCEPT_SUFFIXES]
+        if len(images) == 1 and images[0].with_suffix(".md") in paths:
+            continue
+        reason = "缺少同名图片" if not images else (f"缺少 {stem}.md" if len(images) == 1 else "同名图片不止一份")
+        errors.append(f"{rel(paths[0])}: 图片和登记说明没有一一对应，{reason}{hint}")
+    return errors
+
+
 def next_image_number(directory: Path) -> int:
     """只读核对图片、说明和已登记的文件。导入新方向时先确认仍可编号。"""
     files = directory.iterdir() if directory.exists() else ()
@@ -1326,10 +1348,8 @@ def next_image_number(directory: Path) -> int:
                          if re.match(r"^\d{3}-", Path(path).name) and not (PROJECTS / path).is_file())
         if missing:
             raise LogoError(f"{rel(directory)} 缺少已登记的 {missing[0]}，请先核对并恢复原文件")
-    images = [Path(f).stem for f in present if Path(f).suffix.lower() in CONCEPT_SUFFIXES]
-    records = {Path(f).stem for f in present if f.endswith(".md")}
-    if set(images) != records or len(images) != len(records):
-        raise LogoError(f"{rel(directory)} 的图片和登记说明没有一一对应，请先核对并恢复原文件")
+    if issues := image_pair_errors([directory / name for name in present], False):
+        raise LogoError(issues[0])
     number = max((int(f[:3]) for f in present), default=0) + 1
     if number > 999:
         raise LogoError(f"{rel(directory)} 的三位编号已用完，请先核对登记记录")
@@ -2033,13 +2053,16 @@ def _delivery_files(folder: Path):
             raise LogoError(f"无法核对交付文件 {rel(path)}")
 
 
-def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist: Path, build: Path,
-                      built: list[str], sources: dict[str, dict]) -> dict:
-    """在暂存目录备齐指南和清单。新目标从暂存目录取摘要，保留目标只核对原件，不解析当前选定稿。"""
-    import icons  # 延迟导入：icons.py 依赖本模块
-    guide_src = rdir / "guide.md"
-    guide = read_utf8(guide_src)
-    sources_note = f"{rel(guide_src)} 与 project.toml"
+GUIDE_APPENDIX = "\n\n---\n\n## 附录：色板（自动生成）\n\n"
+
+
+def _guide_source(path: Path) -> tuple[str, str]:
+    """校验与导出共用一次读取。排版统一换行，来源摘要保留原始字节。"""
+    data = path.read_bytes()
+    return decode_utf8(data, path).replace("\r\n", "\n").replace("\r", "\n"), hashlib.sha256(data).hexdigest()
+
+
+def _guide_body(p: Project, guide: str) -> str:
     # 只补全旧模板的首行。已定稿的全名、自定义标题、原文引用和追加勘误保持原样。
     title, sep, body = guide.partition("\n")
     project = p.cfg.get("project")
@@ -2049,8 +2072,57 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
             f"# {name} - 品牌视觉规范指南", f"# {markdown_text(display_line(name))} - 品牌视觉规范指南"):
         full_name = guide_name(p, name)
         if full_name != display_line(name):
-            guide = f"# {markdown_text(full_name)} - 品牌视觉规范指南" + sep + body
-            sources_note += "（标题按 repository.toml 中的品牌补充名生成）"
+            return f"# {markdown_text(full_name)} - 品牌视觉规范指南" + sep + body
+    return guide
+
+
+def dist_guide_issue(p: Project, rid: str) -> str | None:
+    """核对已有交付目录里的指南和来源。旧清单没有来源摘要，只比较去掉生成说明与附录的正文。"""
+    base = f"dist/{rid}"
+    folder = p.dir / base
+    if not folder.exists():
+        return None
+    manifest, guide = folder / "manifest.json", folder / "guide.md"
+    for path in (manifest, guide):
+        if not path.is_file():
+            return f"{base} 缺少 {path.name}，无法核对导出指南"
+    try:
+        record = json.loads(read_utf8(manifest))
+        if (not isinstance(record, dict) or record.get("project") != p.slug or record.get("release") != rid
+                or not isinstance(record.get("files"), dict)):
+            return f"{base}/manifest.json 的项目、发布号或文件记录有误，无法核对导出指南"
+        data = guide.read_bytes()
+        if record["files"].get("guide.md") != hashlib.sha256(data).hexdigest():
+            return f"{base}/guide.md 与 manifest.json 中的文件摘要不一致"
+        source, digest = _guide_source(p.dir / "releases" / rid / "guide.md")
+        if "guide_source_sha256" in record:
+            recorded = record["guide_source_sha256"]
+            if not isinstance(recorded, str) or not re.fullmatch(r"[0-9a-f]{64}", recorded):
+                return f"{base}/manifest.json 的指南来源摘要格式有误，无法核对导出指南"
+            matches = recorded == digest
+        else:
+            text = decode_utf8(data, guide).replace("\r\n", "\n").replace("\r", "\n")
+            header, _, content = text.partition("\n\n")
+            body, sep, _ = content.rpartition(GUIDE_APPENDIX)
+            if not header.startswith("<!-- 由 ./logo export 生成") or not sep:
+                return f"{base}/guide.md 无法识别旧版导出指南的正文"
+            matches = body == source or body == _guide_body(p, source)
+    except (OSError, ValueError, LogoError) as e:
+        return f"{base} 无法核对导出指南与清单 manifest.json（{e}）"
+    if not matches:
+        return f"{base}/guide.md 已过期，与 releases/{rid}/guide.md 不一致"
+    return None
+
+
+def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist: Path, build: Path,
+                      built: list[str], sources: dict[str, dict], guide_source: tuple[str, str]) -> dict:
+    """在暂存目录备齐指南和清单。新目标从暂存目录取摘要，保留目标只核对原件，不解析当前选定稿。"""
+    import icons  # 延迟导入：icons.py 依赖本模块
+    original, digest = guide_source
+    guide = _guide_body(p, original)
+    sources_note = f"{rel(rdir / 'guide.md')} 与 project.toml"
+    if guide != original:
+        sources_note += "（标题按 repository.toml 中的品牌补充名生成）"
     pal_rows = "\n".join(f"| {k} | `{v}` | {', '.join(str(int(v[i:i + 2], 16)) for i in (1, 3, 5))} |"
                          for k, v in p.palette.items())
     font_ids = layout_font_ids(rdir / "layouts")
@@ -2063,7 +2135,7 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
     (build / "guide.md").write_text(
         f"<!-- 由 ./logo export 生成；内容来源：{sources_note} -->\n\n"
         + guide
-        + f"\n\n---\n\n## 附录：色板（自动生成）\n\n| 色名 | HEX | RGB |\n|---|---|---|\n{pal_rows}\n"
+        + GUIDE_APPENDIX + f"| 色名 | HEX | RGB |\n|---|---|---|\n{pal_rows}\n"
         + "\n印刷用的 CMYK、专色色值需按实际印刷工艺与色彩配置确定，不能由 RGB 直接换算。\n" + font_part, encoding="utf-8")
 
     try:
@@ -2106,6 +2178,7 @@ def write_dist_extras(p: Project, rid: str, rdir: Path, root_version: str, dist:
         "release": rid,
         "based_on": load_release_meta(rdir).get("based_on", ""),
         "design_version": root_version,
+        "guide_source_sha256": digest,
         "targets": targets,
         "files": dict(sorted(hashes.items())),
     }
@@ -2169,7 +2242,8 @@ def cmd_export(a) -> None:
     rdir = ldir.parent
     if not (rdir / "guide.md").exists():
         raise LogoError(f"{rid} 缺少 guide.md（交付物的一部分）")
-    holes = document_issues(f"{p.slug}/releases/{rid}/guide.md", read_utf8(rdir / "guide.md"))
+    guide_source = _guide_source(rdir / "guide.md")
+    holes = document_issues(f"{p.slug}/releases/{rid}/guide.md", guide_source[0])
     if holes:
         path = (rdir / "guide.md").resolve().relative_to(PROJECTS.resolve()).as_posix()
         committed = git("cat-file", "-e", f"HEAD:{path}", check=False, repo="projects").returncode == 0
@@ -2194,13 +2268,13 @@ def cmd_export(a) -> None:
         motions.validate_selected(p, targets)
         sources = icons.export_sources(p, ldir, targets)
         committed = projects_paths("ls-tree", "-r", "--name-only", "-z", "HEAD")
-        warnings = target_warnings(p, ldir, targets) + release_doc_warnings(p, rid, committed)
+        warnings = target_warnings(p, ldir, targets) + release_doc_warnings(p, rid, committed, guide_source[0])
         dist.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dist.parent, prefix=f".build-{rid}-", ignore_cleanup_errors=True) as td:
             build = Path(td) / "new"
             for t in targets:
                 build_target(p, ldir, t, build / t)
-            manifest = write_dist_extras(p, rid, rdir, root_version, dist, build, targets, sources)
+            manifest = write_dist_extras(p, rid, rdir, root_version, dist, build, targets, sources, guide_source)
             _install_export(dist, build, targets)
     print(f"已生成 {', '.join(targets)} → {rel(dist)}（{rid} ← {root_version}；目录内共 {len(manifest['files'])} 个文件，不提交）")
     for use, origin in sources.items():
@@ -3045,11 +3119,9 @@ def check_svg(path: Path, palette: set[str], errors: list[str], warnings: list[s
                 errors.append(f"{r}: <{tag} {name}> 禁止引用外部资源")
             elif name == "href" and not val.startswith("#"):
                 errors.append(f"{r}: 禁止外部引用 {val}")
-            elif name in COLOR_ATTRS and not (tag in ANIMATION_TAGS and name == "fill"):  # 动画的 fill 是 freeze/remove
-                check_color_value(val, palette, f"{r} <{tag} {name}>", errors)
-            elif name == "style":
-                for prop, v in style_colors(val):
-                    check_color_value(v, palette, f"{r} <{tag} style {prop}>", errors)
+            elif not (tag in ANIMATION_TAGS and name == "fill"):  # 动画的 fill 是 freeze/remove
+                for prop, v in attribute_colors(name, val):
+                    check_color_value(v, palette, f"{r} <{tag} {prop}>", errors)
         if tag == "style" and el.text:
             if external_css(el.text):
                 errors.append(f"{r}: <style> 禁止 @import 或引用外部资源")
@@ -3087,7 +3159,7 @@ def legacy_config(cfg: dict) -> list[str]:
     return out
 
 
-def release_doc_warnings(p: Project, rid: str, committed: set[str]) -> list[str]:
+def release_doc_warnings(p: Project, rid: str, committed: set[str], guide_text: str | None = None) -> list[str]:
     """已提交的发布文档（只追加，不能改写）是否可交付、可追溯。尚未提交的由 check_new_docs 检查，这里跳过。
 
     - guide.md 留有模板占位：export 会拒绝，追加也补不上，只能新建发布；
@@ -3098,8 +3170,9 @@ def release_doc_warnings(p: Project, rid: str, committed: set[str]) -> list[str]
     base = f"{p.slug}/releases/{rid}"
     guide = rdir / "guide.md"
     if f"{base}/guide.md" in committed and present(guide, STAGED_CHECK):
-        text = decode_utf8(staged_bytes(guide) or b"", guide) if STAGED_CHECK else read_utf8(guide)
-        holes = document_issues(f"{base}/guide.md", text)
+        if guide_text is None:
+            guide_text = decode_utf8(staged_bytes(guide) or b"", guide) if STAGED_CHECK else read_utf8(guide)
+        holes = document_issues(f"{base}/guide.md", guide_text)
         if holes:
             out.append(f"{rel(guide)}: 发布 {rid} 无法导出，guide.md 已提交但还有 {len(holes)} 处未填写（{holes[0]}）。"
                        f"请 {cli_prefix()} release {p.slug} --from {rid} 新建发布，并在提交前填完 guide.md")
@@ -3118,6 +3191,36 @@ def release_doc_warnings(p: Project, rid: str, committed: set[str]) -> list[str]
                 if problems := document_issues(f"{p.slug}/decisions/{ref}", text):
                     out.append(f"{rel(decision)}: 发布 {rid} 的决策记录未填完（{problems[0]}）")
     return out
+
+
+def check_concepts(p: Project, staged: bool, errors: list[str]) -> None:
+    """不依赖方向是否引用过概念图。分开暂存时只读取 Git 中的说明和图片。"""
+    folder = p.dir / "concepts"
+    if staged:
+        prefix = f"{p.slug}/concepts/"
+        files = [PROJECTS / f for f in staged_project_paths() if f.startswith(prefix)]
+    else:
+        files = [f for f in folder.glob("*") if f.is_file()]
+    errors.extend(image_pair_errors(files, staged))
+    paths = set(files)
+    for image in sorted(paths):
+        record = image.with_suffix(".md")
+        if image.suffix.lower() not in CONCEPT_SUFFIXES or record not in paths:
+            continue
+        data = staged_bytes(record) if staged else record.read_bytes()
+        # 只认最初登记的字段，提示词和后续评审记录中也可能出现同名字段。
+        header = re.split(r"(?m)^##\s", decode_utf8(data or b"", record), maxsplit=1)[0]
+        names = re.findall(r"(?m)^- \*\*图片\*\*[:：](.*)$", header)
+        digests = re.findall(r"(?mi)^- \*\*SHA256\*\*[:：](.*)$", header)
+        if len(names) != 1 or names[0].strip() not in {image.name, f"`{image.name}`"}:
+            errors.append(f"{rel(record)}: 登记的图片文件名与 {image.name} 不符")
+        if staged:
+            raw = staged_bytes(image)
+            actual = hashlib.sha256(raw).hexdigest() if raw is not None else None
+        else:
+            actual = sha256_file(image)
+        if len(digests) != 1 or digests[0].strip().lower() != actual:
+            errors.append(f"{rel(image)}: 概念图内容与登记的 SHA256 不符，请核对原件和说明")
 
 
 def check_project(p: Project, errors: list[str], warnings: list[str], staged: bool = False) -> None:
@@ -3140,6 +3243,7 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
 
     if not present(p.dir / "brief.md"):
         errors.append(f"{rel(p.dir / 'brief.md')}: 项目简报不存在" + ("或未暂存" if staged else ""))
+    check_concepts(p, staged, errors)
     for sect in ("project", "state", "palette"):
         if sect not in cfg:
             errors.append(f"{r}: 缺少 [{sect}]")
@@ -3216,6 +3320,8 @@ def check_project(p: Project, errors: list[str], warnings: list[str], staged: bo
                 f"{p.slug}/releases/{rid}: 新发布号须为小写 r 加无前导零的正整数，例如 r1")
     for rid in sorted(ids, key=lambda r: (int(r[1:]), r)):
         rd = p.dir / "releases" / rid
+        if not staged and not STAGED_SYSTEM and (issue := dist_guide_issue(p, rid)):
+            warnings.append(f"{p.slug}/{issue}。交付前请核对并按需重新导出，例如 {cli_prefix()} export {p.slug} svg --release {rid}")
         for name in ("release.md", "guide.md"):
             if not present(rd / name):
                 base = f"{p.slug}/releases/{rid}"
@@ -4469,7 +4575,8 @@ def build_readme(warnings: list[str] | None = None) -> str | None:
     legacy_anchors = readme_legacy_anchors(cfg, names)
     if projects:
         lines += ["## 品牌", ""]
-    if len(projects) > 1:  # 品牌导航：每行三个，只跳到固定锚点。主版不适合小尺寸时可只显示名称。
+    if len(projects) > 1:  # 纯文字导航每行两个，给窄屏上的中英双语名称留出空间。
+        columns = 2 if cfg.get("navigation") == "text" else 3
         cells = []
         for p in projects:
             rid = p.cfg.get("state", {}).get("current_release")
@@ -4479,8 +4586,11 @@ def build_readme(warnings: list[str] | None = None) -> str | None:
                 src = layout_src(p, ldir, "primary", exists) or (ldir / "primary.svg").relative_to(PROJECTS).as_posix()
                 img = (f'<a href="#{brand_anchor(p.slug)}"><img src="{src}" alt="{html.escape(names[p.slug])}" '
                        f'height="56"></a><br>')
-            cells.append(f'<td align="center" width="33%">{img}{brand_link(p.slug)}</td>')
-        lines += ["<table>", *("<tr>" + "".join(cells[i:i + 3]) + "</tr>" for i in range(0, len(cells), 3)),
+            size = f'width="{100 // columns}%"'
+            if columns == 2 and p is projects[-1] and len(projects) % 2:
+                size = 'colspan="2"'
+            cells.append(f'<td align="center" {size}>{img}{brand_link(p.slug)}</td>')
+        lines += ["<table>", *("<tr>" + "".join(cells[i:i + columns]) + "</tr>" for i in range(0, len(cells), columns)),
                   "</table>", ""]
     for p in projects:
         st = p.cfg.get("state", {})
@@ -4533,8 +4643,9 @@ def build_readme(warnings: list[str] | None = None) -> str | None:
             if minimum is None and warnings is not None:
                 warnings.append(f"{rdir}/guide.md：无法确定主标志最小宽度。首页信息表暂按 {height}px 高显示，"
                                 "请对照指南核实实际显示尺寸。")
-            rows.append(f'<tr><td colspan="2" align="center"><a href="{primary}"><img src="{primary}" '
-                        f'alt="{html.escape(names[p.slug])}" height="{height}"></a><br><sub>点击表内标志打开主版 SVG 原件。'
+            # GitHub 表格的上下内边距很小，在标志与表格边线、说明之间各留一行。
+            rows.append(f'<tr><td colspan="2" align="center"><br><a href="{primary}"><img src="{primary}" '
+                        f'alt="{html.escape(names[p.slug])}" height="{height}"></a><br><br><sub>点击表内标志打开主版 SVG 原件。'
                         '表格上方的展示卡仅供宣传，不能用作标志或标志组合。</sub></td></tr>')
         rows.append(info_row("品牌关系", role))
         if "用途" in extra:

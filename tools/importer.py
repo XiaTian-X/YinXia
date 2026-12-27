@@ -55,6 +55,8 @@ MAX_SIDE = 10000                 # 位图单边像素上限（只读文件头判
 MAX_PIXELS = 60_000_000          # 位图总像素上限，防止“解压炸弹”拖垮机器
 MAGICK_LIMITS = ["-limit", "memory", "1GiB", "-limit", "disk", "2GiB"]
 PREVIEW_DAYS = 1                 # 预演超过 1 天作废，须重新预演给用户看
+PREVIEW_REQUIRED = ("请先用同样的文件与参数加上 --analyze 预演，把对比图发给用户确认，再正式导入"
+                    "（预演 1 天内有效，随附的来源说明有变化也须重新预演）")
 NAMED = {"black": "#000000", "white": "#FFFFFF", "red": "#FF0000", "green": "#008000", "blue": "#0000FF",
          "yellow": "#FFFF00", "orange": "#FFA500", "purple": "#800080", "gray": "#808080", "grey": "#808080",
          "silver": "#C0C0C0", "navy": "#000080", "teal": "#008080", "maroon": "#800000", "lime": "#00FF00",
@@ -141,6 +143,14 @@ def sidecar(path: Path) -> tuple[dict[str, str], bytes | None]:
     return {k: str(v) for k, v in data.items() if k in SIDECAR_FIELDS}, raw
 
 
+def sidecar_proof(meta: dict[str, str], raw: bytes | None) -> dict | None:
+    """只记录随附说明的摘要。逐字段摘要用来提示变化，不在预演缓存中另存提示词等原文。"""
+    if raw is None:
+        return None
+    return {"sha256": hashlib.sha256(raw).hexdigest(),
+            "fields": {k: hashlib.sha256(v.encode()).hexdigest() for k, v in meta.items()}}
+
+
 def inbox_items() -> list[dict]:
     """收件箱中的待导入文件：inbox/ 根目录（去向待定）与 inbox/<项目>/（加入该项目）。"""
     items = []
@@ -186,10 +196,11 @@ def norm_color(value: str) -> str | None:
     return NAMED.get(v.lower())
 
 
-def norm_style(text: str, changes: list[str]) -> str:
+def norm_style(text: str, changes: list[str], *, name: str = "style") -> str:
     """样式文本中的颜色写法统一（无法识别的保持原样，由检查报告）。"""
+    from svgstyles import attribute_color_spans
     parts, cursor = [], 0
-    for _, start, end in logo.style_color_spans(text):
+    for _, start, end in attribute_color_spans(name, text):
         value = text[start:end]
         new = norm_color(value)
         if new and new != value:
@@ -199,14 +210,24 @@ def norm_style(text: str, changes: list[str]) -> str:
     return "".join([*parts, text[cursor:]])
 
 
+# 仅展开与 SVG 呈现属性同名的简单声明。滤镜及其厂商前缀、大小写变体等留在 CSS 中，
+# 避免生成非法 XML 属性，或丢掉回退声明及其中的颜色。
+CLASS_ATTRS = logo.COLOR_ATTRS | {"opacity", "fill-opacity", "fill-rule", "stroke-opacity", "stroke-width",
+                                "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+                                "stroke-dashoffset", "stop-opacity", "flood-opacity"}
+
+
 def expand_classes(root: ET.Element, changes: list[str]) -> None:
-    """只含类选择器的 <style> 展开为元素属性并移除；含其他选择器时保留 <style>（颜色写法照样统一）。"""
-    for style in [el for el in root.iter() if el.tag == f"{{{logo.SVG_NS}}}style"]:
+    """多个样式表可能共用类名，只有单个简单类样式表才可展开并移除 class。"""
+    styles = [el for el in root.iter() if el.tag == f"{{{logo.SVG_NS}}}style"]
+    for style in styles:
         css = style.text or ""
         rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
         selectors = [s.strip() for sel, _ in rules for s in sel.split(",")]
-        if (not rules or len(style) or re.search(r"""["'!]|/\*""", css)
+        if (len(styles) != 1 or not rules or len(style) or re.search(r"""["'!]|/\*""", css)
                 or not all(re.fullmatch(r"\.[A-Za-z_][\w-]*", s) for s in selectors)
+                or any(d.partition(":")[0].strip() not in CLASS_ATTRS
+                       for _, body in rules for d in body.split(";") if d.strip())
                 or re.sub(r"[^{}]+\{[^{}]*\}", "", css).strip()):
             style.text = norm_style(style.text or "", changes)
             continue
@@ -267,8 +288,8 @@ def normalize(text: str) -> tuple[str, list[str]]:
                 if new and new != val:
                     el.set(attr, new)
                     changes.append(f"颜色 {val} 写作 {new}")
-            elif name == "style":
-                el.set(attr, norm_style(val, changes))
+            elif name in ("style", "filter"):
+                el.set(attr, norm_style(val, changes, name=name))
     if not changes:
         return text, []  # 无需整理：逐字保留原件
     return ET.tostring(root, encoding="unicode") + "\n", list(dict.fromkeys(changes))
@@ -442,14 +463,25 @@ def preview_context(owner, skeleton: Path | None = None) -> str:
     return hashlib.sha256(json.dumps(records, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def preview_ok(out: Path, key: str) -> bool:
-    """以同名预演图的最后一次成功预演为准。旧版只存日期的凭据不能证明用户看到了哪张图。"""
+def preview_ok(out: Path, key: str, proof: dict | None = None) -> bool:
+    """仅接受能核实随附来源说明和预演图的凭据。用户自行补充的参数不计入说明摘要。"""
     try:
         record = previewed()[out.name]
+        before = record["sidecar"]
+        if before != proof:
+            if before is None:
+                change = "新增了来源说明"
+            elif proof is None:
+                change = "原有的来源说明已丢失"
+            else:
+                fields = [k for k in SIDECAR_FIELDS if before["fields"].get(k) != proof["fields"].get(k)]
+                change = "来源说明已变更" + (f"（涉及 {'、'.join(fields)}）" if fields else "（文件内容有变化）")
+            record_preview(out)
+            raise logo.LogoError(f"预演后{change}。请核对 {SIDECAR}，用 --analyze 重新预演并请用户确认")
         when = dt.date.fromisoformat(record["date"])
         return (record["key"] == key and 0 <= (dt.date.today() - when).days <= PREVIEW_DAYS
                 and out.is_file() and record["sha256"] == logo.sha256_file(out))
-    except (KeyError, TypeError, ValueError, OSError):
+    except (KeyError, TypeError, ValueError, OSError, AttributeError):
         return False
 
 
@@ -457,11 +489,11 @@ def previewed() -> dict:
     return logo.load_cache(PREVIEWS / "previewed.json")
 
 
-def record_preview(out: Path, key: str | None = None) -> None:
+def record_preview(out: Path, key: str | None = None, proof: dict | None = None) -> None:
     """重新预演前和正式导入后注销旧凭据。只有当前图片生成并解码成功才能登记。"""
     store = previewed()
     if key is not None:
-        store[out.name] = {"key": key, "date": logo.today(), "sha256": logo.sha256_file(out)}
+        store[out.name] = {"key": key, "date": logo.today(), "sha256": logo.sha256_file(out), "sidecar": proof}
     elif out.name in store:
         del store[out.name]
     else:
@@ -482,6 +514,36 @@ def preview_sheet(out: Path, cells: list[str], columns: int, size: int = 480, ma
         sheet.replace(out)
 
 
+def webp_coalesce(data: bytes) -> list[str]:
+    """按 WebP 画布与首帧矩形合成，保留后续帧的偏移、混合与清空设置。"""
+    import covers
+    canvas = None
+    for mark, start, end in covers.image_chunks(data, "webp"):
+        payload = data[start + 8:min(end, start + 24)]
+        if mark == b"VP8X" and len(payload) == 10:
+            canvas = (int.from_bytes(payload[4:7], "little") + 1, int.from_bytes(payload[7:10], "little") + 1)
+            alpha = bool(payload[0] & 0x10)
+        elif mark in (b"VP8 ", b"VP8L"):
+            return []  # 静态 WebP
+        elif mark == b"ANMF":
+            if not canvas or len(payload) < 16:
+                break
+            # ANMF 中的坐标以 2 像素为单位，宽高存的是实际值减一。
+            x, y, w, h = (int.from_bytes(payload[i:i + 3], "little") for i in range(0, 12, 3))
+            x, y, w, h = x * 2, y * 2, w + 1, h + 1
+            if x + w > canvas[0] or y + h > canvas[1]:
+                break
+            ops = ["-alpha", "set", "-background", "none"]
+            if (w, h) != canvas:
+                # ImageMagick 可能已用不透明黑色补齐首帧。只替换这一帧，保留原虚拟画布和坐标。
+                ops += ["(", "-clone", "0", "-crop", f"{w}x{h}+{x}+{y}", ")", "-swap", "0,-1", "+delete"]
+            ops.append("-coalesce")
+            if not alpha:
+                ops += ["-background", "black", "-alpha", "remove", "-alpha", "off"]
+            return ops
+    raise logo.LogoError("无法还原 WebP 动画画布或首帧范围，请核对原件后重新预演")
+
+
 def write_preview(out: Path, original: bytes, kind: str, rep: dict, frames: int) -> None:
     """SVG 并排显示原图与导入结果，位图按播放顺序展示所有完整画面。"""
     with tempfile.TemporaryDirectory() as td:
@@ -500,8 +562,7 @@ def write_preview(out: Path, original: bytes, kind: str, rep: dict, frames: int)
         size = min(480, math.isqrt(MAX_PIXELS) // columns - 48)  # 留出每格的边距和帧号
         if size < 64:
             raise logo.LogoError("动画帧数过多，无法在一张预演图中清楚展示，请提供较短的动画或选定的单帧图片")
-        # 增量帧须先合成完整画面。首帧不透明时也要保留后续帧清空的透明区域。
-        coalesce = ["-alpha", "set", "-background", "none", "-coalesce"] if frames > 1 else []
+        coalesce = webp_coalesce(original) if kind == "webp" else []
         logo.run(["magick", *MAGICK_LIMITS, "-regard-warnings", str(src), *coalesce, "+repage",
                   "-thumbnail", f"{size}x{size}>", str(t / "frame-%d.png")])
         paths = [t / f"frame-{i}.png" for i in range(frames)]
@@ -708,6 +769,7 @@ def cmd_import(a) -> None:
     identity = inbox_identity(src)
     data, kind = read_source(src)
     meta, side_data = sidecar(src)
+    proof = sidecar_proof(meta, side_data)
     if src.resolve().parent.parent == INBOX.resolve():
         meta["project"] = src.resolve().parent.name  # inbox/<项目>/ 下的文件属于该项目，来源说明不能改变去向
     described = [f"{label}：{meta.pop(k)}" for k, label in (("layout", "版式"), ("text", "需要的文字"), ("ratio", "画幅"))
@@ -760,7 +822,7 @@ def cmd_import(a) -> None:
             print("来源方声明（仅供参考，须向用户确认）：" + "；".join(
                 f"{'使用条款' if k == 'terms' else '类型'} {v}" for k, v in claims.items()))
         if not rep["unresolved"] and (rep["final"] or rep["as_concept"]) and not (rep["hard"] and not rep["as_concept"]):
-            record_preview(out, key)
+            record_preview(out, key, proof)
             if missing_rule:
                 print(rule_hint)
             elif series_change:
@@ -772,8 +834,8 @@ def cmd_import(a) -> None:
             if changes_spec:
                 print("正式导入时用 --note 写明用户的原话或要点，作为调色决定的依据。")
         return
-    if not preview_ok(out, key):
-        raise logo.LogoError("请先用同样的文件与参数加上 --analyze 预演，把对比图发给用户确认，再正式导入（预演 1 天内有效）")
+    if not preview_ok(out, key, proof):
+        raise logo.LogoError(PREVIEW_REQUIRED)
     if missing:
         raise logo.LogoError(f"须写明 {', '.join('--' + k for k in missing)}（向用户问清：来自哪个工具 / Agent、"
                              "使用条款或版权、候选还是成品；来源说明里的条款与类型只作参考，须由用户确认）")
@@ -1071,6 +1133,7 @@ def cmd_cover_import(a) -> None:
     identity = inbox_identity(src)
     data, kind = read_source(src)
     meta, side_data = sidecar(src)
+    proof = sidecar_proof(meta, side_data)
     claims = {k: meta.pop(k) for k in ("terms", "kind") if meta.get(k)}
     a.ratio = a.ratio or (meta.get("ratio") if a.cover else None)
     described = [f"{label}：{meta.pop(k)}" for k, label in (("ratio", "画幅"), ("text", "需要的文字")) if meta.get(k)]
@@ -1127,11 +1190,11 @@ def cmd_cover_import(a) -> None:
                     f"{'使用条款' if k == 'terms' else '类型'} {v}" for k, v in claims.items()))
             print(f"对比图：{logo.rel(out)}（原图与各画幅的铺放效果）——请发给用户确认后再正式导入")
             if not unresolved:
-                record_preview(out, key)
+                record_preview(out, key, proof)
                 import_hint(missing)
             return
-        if not preview_ok(out, key):
-            raise logo.LogoError("请先用同样的文件与参数加上 --analyze 预演，把对比图发给用户确认，再正式导入（预演 1 天内有效）")
+        if not preview_ok(out, key, proof):
+            raise logo.LogoError(PREVIEW_REQUIRED)
         if missing:
             raise logo.LogoError(f"须写明 {', '.join('--' + k for k in missing)}（向用户问清来源、使用条款或版权、候选还是成品）")
         if meta["kind"] not in KINDS:

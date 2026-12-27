@@ -17,6 +17,9 @@ CSS_IMPORTANT = re.compile(r"\s*!\s*important\s*$", re.I)
 CSS_URL = re.compile(r"""\burl\(\s*(["']?)(#[^\s"'()]+)\1\s*\)""", re.I)
 CSS_RESOURCE = re.compile(r"url\([^)]*(?:\)|$)|@import[^;}]*;?", re.I)
 CSS_ANIMATION = re.compile(r"(?:-(?:webkit|moz|ms|o)-)?(?:animation|transition)(?:-[a-z-]+)?", re.I)
+CSS_FILTER = {"filter", "-webkit-filter", "backdrop-filter", "-webkit-backdrop-filter"}
+FILTER_TOKEN = re.compile(r"(?:\\(?:[0-9a-fA-F]{1,6}\s?|.)|[^\s()#\\])+\(?|#[\w-]*|[()\\]")
+SHADOW_LENGTH = re.compile(r"[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?[a-z]*", re.I)
 
 
 def mask_css(css: str) -> str:
@@ -33,6 +36,53 @@ def animated_style(css: str) -> bool:
                 or any(CSS_ANIMATION.fullmatch(m[1]) for m in CSS_DECL.finditer(text)))
 
 
+def _filter_tokens(masked: str) -> Iterator[tuple[int, int]]:
+    """仅在顶层分词，把 url(#id)、rgb(…) 等整个函数作为一个值。"""
+    depth = 0
+    for m in FILTER_TOKEN.finditer(masked):
+        if not depth:
+            start = m.start()
+        if m[0].endswith("("):
+            depth += 1
+        elif depth and m[0] == ")":
+            depth -= 1
+        if not depth:
+            yield start, m.end()
+    if depth:
+        yield start, len(masked)
+
+
+def _filter_colors(masked: str) -> Iterator[tuple[int, int]]:
+    """阴影色可在偏移量之前或之后。无法判定时把整个表达式交给颜色检查，避免局部换色。"""
+    for i, j in _filter_tokens(masked):
+        token = masked[i:j]
+        fn, _, body = token.partition("(")
+        name = _unescape(fn).lower()
+        if name == "var":
+            yield i, j
+        if name != "drop-shadow":
+            continue
+        args = body[:-1]
+        lengths, colors = 0, []
+        for a, b in _filter_tokens(args):
+            if SHADOW_LENGTH.fullmatch(args[a:b]):
+                lengths += 1
+            else:
+                colors.append((a, b))
+            if len(colors) > 1 or lengths > 3:
+                break
+        if not token.endswith(")") or lengths not in (2, 3) or len(colors) > 1:
+            yield i, j
+        elif colors:
+            a, b = colors[0]
+            value = args[a:b]
+            if value.lower() == "none" or not re.fullmatch(r"#[\da-f]+|[a-z]+|rgb\(.*\)", value, re.I | re.S):
+                yield i, j
+            else:
+                offset = i + len(fn) + 1
+                yield offset + a, offset + b
+
+
 def style_color_spans(css: str) -> Iterator[tuple[str, int, int]]:
     """内联样式和样式表共用，起止位置不含两侧空白、注释与 !important。"""
     for m in CSS_DECL.finditer(mask_css(css)):
@@ -41,10 +91,28 @@ def style_color_spans(css: str) -> Iterator[tuple[str, int, int]]:
             value = CSS_IMPORTANT.sub("", m[2]).rstrip()
             if value:
                 yield name, m.start(2), m.start(2) + len(value)
+        elif name in CSS_FILTER:
+            for i, j in _filter_colors(CSS_IMPORTANT.sub("", m[2])):
+                yield name, m.start(2) + i, m.start(2) + j
 
 
 def style_colors(css: str) -> list[tuple[str, str]]:
     return [(name, css[i:j]) for name, i, j in style_color_spans(css)]
+
+
+def attribute_color_spans(name: str, value: str) -> Iterator[tuple[str, int, int]]:
+    if name in COLOR_ATTRS:
+        yield name, 0, len(value)
+    elif name == "style":
+        for prop, i, j in style_color_spans(value):
+            yield f"style {prop}", i, j
+    elif name == "filter":
+        for i, j in _filter_colors(mask_css(value)):
+            yield name, i, j
+
+
+def attribute_colors(name: str, value: str) -> list[tuple[str, str]]:
+    return [(prop, value[i:j]) for prop, i, j in attribute_color_spans(name, value)]
 
 
 def external_spans(css: str) -> Iterator[tuple[int, int, str]]:
@@ -117,10 +185,9 @@ def _xml_value(raw: str, offset: int):
 
 def _paint_spans(text: str):
     """只认 SVG 颜色属性和样式中的颜色值。url(#id) 后可另有备用色。"""
-    def paints(raw: str, offset: int, *, style=False):
+    def paints(raw: str, offset: int, name: str):
         value, ranges = _xml_value(raw, offset)
-        spans = style_color_spans(value) if style else [("", 0, len(value))]
-        for _, i, j in spans:
+        for _, i, j in attribute_color_spans(name, value):
             color = paint_color(value[i:j])
             if HEX_IN_TEXT_RE.fullmatch(color):
                 pos = value.rindex(color, i, j)
@@ -131,17 +198,15 @@ def _paint_spans(text: str):
         if not tag[1]:
             continue
         if style_start is not None:
-            yield from paints(text[style_start:tag.start()], style_start, style=True)
+            yield from paints(text[style_start:tag.start()], style_start, "style")
             style_start = None
         if tag[1].startswith("/"):
             continue
         if tag[1].split(":")[-1] == "style" and not tag[0].endswith("/>"):
             style_start = tag.end()
         for attr in XML_ATTR.finditer(text, tag.start(), tag.end()):
-            if attr[1] in COLOR_ATTRS:
-                yield from paints(attr[3], attr.start(3))
-            elif attr[1] == "style":
-                yield from paints(attr[3], attr.start(3), style=True)
+            if attr[1] in COLOR_ATTRS or attr[1] in ("style", "filter"):
+                yield from paints(attr[3], attr.start(3), attr[1])
 
 
 def svg_colors(text: str) -> list[str]:

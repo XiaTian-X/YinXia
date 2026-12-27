@@ -94,6 +94,18 @@ class FinishedSvgTest(unittest.TestCase):
     """成品 SVG 里的图片：类型按内容判断（扩展名写错的图片，有的软件会显示不出来），只带画面数据。"""
     PLATFORM = {"id": "x", "ratio": "3x1", "width": 1500, "height": 500}
 
+    @unittest.skipUnless(logo.shutil.which("resvg") and logo.shutil.which("magick"), "需要 resvg 与 magick")
+    def test_visibility_ignores_rounding_but_keeps_alpha_and_small_marks(self):
+        platform = dict(self.PLATFORM, width=30, height=10)
+        for background, color, visible in ((PRIMARY, "#008A7B", False), (PRIMARY, "#008B7B", True),
+                                           ("none", "#000000", True)):
+            with self.subTest(background=background, color=color):
+                root = ET.fromstring(f'<svg xmlns="{logo.SVG_NS}" viewBox="0 0 30 10">'
+                                     f'<rect width="30" height="10" fill="{background}"/>'
+                                     f'<g id="logo"><rect width="1" height="1" fill="{color}"/></g></svg>')
+                errors = covers.visibility_errors(root, "demo", platform, ["logo"], {}, read_only=True)
+                self.assertEqual(not errors, visible, errors)
+
     @classmethod
     def setUpClass(cls):
         if logo.shutil.which("magick"):
@@ -445,6 +457,71 @@ class CoverWorkflowTest(unittest.TestCase):
         self.blocked("已冻结的文件被修改")  # 登记后不可替换
         self.ws.git("projects", "reset", "-q", "--hard", "HEAD~1")  # 撤销本用例的提交，不影响其他用例
 
+    def test_unreferenced_asset_needs_both_files_in_the_checked_tree(self):
+        ws = self.ws
+        src = ws.tmp / "photo.png"
+        subprocess.run(["resvg", "-w", "8", str(self.svg()), str(src)], check=True)
+        ws.logo("cover", "asset", "demo", "001", str(src), "--name", "photo", "--source", "测试", "--license", "自有")
+        img = self.c / "assets/001-photo.png"
+        md = img.with_suffix(".md")
+        fill_doc(md)
+        check = ("check", "--scope", "projects", "--staged")
+        for only, missing in ((md, img), (img, md)):
+            with self.subTest(only=only.name):
+                ws.git("projects", "reset", "-q")
+                ws.git("projects", "add", str(only))
+                self.assertIn(only.name, ws.logo(*check, ok=False).stdout)
+                blocked = ws.commit("projects", "incomplete", add=False)
+                self.assertNotEqual(blocked.returncode, 0)
+                self.assertIn(only.name, "\n".join(ws.blocked(blocked)))
+                data = missing.read_bytes()
+                missing.unlink()
+                self.assertIn(only.name, ws.logo("check", ok=False).stdout)
+                missing.write_bytes(data)
+        ws.git("projects", "add", str(md), str(img))
+        original = md.read_text()
+        md.write_text(original.replace(img.name, "001-other.png"))
+        ws.logo(*check)  # 工作区改动不影响拟提交的完整登记
+        self.assertIn("文件名", ws.logo("check", ok=False).stdout)
+        md.write_text(original.replace("**文件**：", "**文件** ：").replace(img.name, "001-other.png"))
+        ws.git("projects", "add", str(md))
+        self.assertIn("文件名", ws.logo(*check, ok=False).stdout)
+        md.write_text(original + "\n- **文件**：旧稿说明\n")
+        ws.git("projects", "add", str(md))
+        ws.logo(*check)
+
+    def test_selected_dark_card_must_keep_a_visible_logo(self):
+        ws = self.ws
+        repo = ws.projects / "repository.toml"
+        existing = repo.read_text() if repo.exists() else '[repository]\nkind = "workspace"\n'
+        repo.write_text(existing + '\n[readme]\ntitle = "演示仓库"\n')
+        ws.logo("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow",
+                "--background", "secondary", "--dark-background", "ink")
+        ws.logo("cover", "status", "demo", "002", "live")
+        ws.logo("cover", "select", "demo", "002", "--readme", "--decision", "001")
+        ws.logo("latest", "demo")
+        cache = ws.root / ".cache/structure-cache.json"
+        cache.unlink(missing_ok=True)
+        ws.logo("index", "--preview")
+        self.assertFalse(cache.exists())  # 冷缓存也要只读
+        before = {f.name: f.read_bytes() for f in (self.p / "latest").iterdir()}
+        dark = self.p / "covers/002-home/readme-narrow.dark.svg"
+        orig = dark.read_text()
+        i, j = covers.group_span(orig, "logo")
+        for text, expected in (
+                (orig[:i] + "<symbol>" + orig[i:j] + "</symbol>" + orig[j:], "<symbol>"),
+                (orig.replace("#111111", PRIMARY), "没有可见像素"),  # 同色三角形的抗锯齿边沿有一级色差
+                (orig[:j] + '<rect width="720" height="608" fill="#111111"/>' + orig[j:], "没有可见像素")):
+            dark.write_text(text)
+            for args in (("latest", "demo"), ("index", "--preview")):
+                with self.subTest(args=args, expected=expected):
+                    result = ws.logo(*args, ok=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(dark.name, result.stderr)
+                    self.assertIn(expected, result.stderr)
+                    self.assertEqual(before, {f.name: f.read_bytes() for f in (self.p / "latest").iterdir()})
+                    self.assertFalse(cache.exists())
+
     @unittest.skipUnless(logo.shutil.which("magick"), "需要 magick")
     def test_asset_registration_keeps_both_halves(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -584,6 +661,11 @@ class FamilyArtworkTest(SeriesBase):
         svg.write_text(text[:i] + '<g id="guides">' + text[i:j] + '</g>' + text[j:])
         result = self.ws.logo("cover", "export", "series:pets", "001", ok=False)
         self.assertIn('成员 food 的 Logo 分组 <g id="logo-food"> 应有 1 个，实有 0 个', result.stderr)
+        svg.write_text(re.sub(r'(<g id="logo-food"[^>]*transform=")[^"]*', r'\1translate(-9000 0)', text))
+        result = self.ws.logo("cover", "export", "series:pets", "001", ok=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('id="logo-food"> 在 x 成品中没有可见像素', result.stderr)
+        self.assertNotIn('id="logo-brand"', result.stderr)
 
 
 @unittest.skipUnless(logo.shutil.which("resvg") and logo.shutil.which("magick"), "需要 resvg 与 magick")
@@ -646,6 +728,34 @@ class CoverOutputTest(unittest.TestCase):
         self.assertEqual(self.px(x, 750, 21), PRIMARY[1:])   # 共同安全区参考线所在位置：只剩底色
         self.assertEqual(self.px(x, 1495, 15), PRIMARY[1:])  # 平台标注文字所在位置：只剩底色
         self.assertEqual(self.px(x, 1050, 250), PHOTO[1:])   # 已登记的照片被渲染进成品
+
+    def test_required_mark_contributes_to_each_finished_platform(self):
+        src = self.c / "3x1.svg"
+        text = src.read_text()
+        self.addCleanup(src.write_text, text)
+        i, j = covers.group_span(text, "logo")
+        saved = {f.name: f.read_bytes() for f in self.dist.iterdir()}
+        for wrapper in ("defs", "symbol"):
+            src.write_text(text[:i] + f"<{wrapper}>" + text[i:j] + f"</{wrapper}>" + text[j:])
+            result = self.ws.logo("cover", "export", "demo", "001", "x", ok=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f"<{wrapper}>", result.stderr)
+
+        def placed(transform):
+            return re.sub(r'(<g id="logo"[^>]*transform=")[^"]*', rf'\1{transform}', text)
+
+        # 一张图上有照片和底色也不够。标志被照片完全遮住，或落在微博裁切区时，须阻止整批替换。
+        for transform, platform in (("translate(900 100)", "x"), ("translate(500 0) scale(0.15)", "weibo")):
+            src.write_text(placed(transform))
+            for action in ("preview", "export"):
+                result = self.ws.logo("cover", action, "demo", "001", ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"在 {platform} 成品中没有可见像素", result.stderr)
+                if platform == "weibo":
+                    self.assertNotIn("在 x 成品中没有可见像素", result.stderr)
+        self.assertEqual(saved, {f.name: f.read_bytes() for f in self.dist.iterdir()})
+        src.write_text(placed("translate(500 0) scale(0.55)"))  # 局部裁切继续提醒，不能误挡
+        self.assertIn("weibo 上会被裁掉", self.ws.logo("cover", "preview", "demo", "001", "weibo").stdout)
 
     def test_finished_svg_stands_alone(self):
         """成品 SVG 拿到别处也能用：没有参考线和外部图片，画面与 PNG 逐像素一致。"""
@@ -1118,7 +1228,8 @@ class StarterPlacementTest(unittest.TestCase):
         return out, warns
 
     def test_every_ratio_is_clean_with_wide_logo(self):
-        self.use_logo(wide_logo(4, 0.6))
+        # 展示卡默认用 primary 底色和彩色标志，几何样例用另一种色板色，避免同色矩形消失。
+        self.use_logo(wide_logo(4, 0.6).replace(PRIMARY, "#666666"))
         by_ratio: dict[str, list[str]] = {}
         for pl in covers.load_config()["platform"]:
             by_ratio.setdefault(pl["ratio"], []).append(pl["id"])

@@ -1,6 +1,7 @@
 """./logo status：新会话的 Agent 据此知道各项目做到哪、下一步做什么（只读、不渲染、结论与 check 一致）。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import unittest
 
@@ -241,6 +242,82 @@ class DeliveryStatusTest(unittest.TestCase):
         project = json.loads(ws.logo("status", "demo", "--json").stdout)["projects"][0]
         self.assertEqual(project["current_release"], "")
         self.assertNotIn("尚未发布", texts(project["todo"]))
+
+    def test_guide_export_records_the_checked_bytes_and_only_warns_locally(self):
+        ws = self.ws
+        source = self.p / "releases/r1/guide.md"
+        original = source.read_bytes() + "补充。\r\n".encode()
+        source.write_bytes(original)
+        # 在校验读完的一瞬间追加。清单摘要与排版都应采用已校验的原始版本。
+        ws.py(r"""
+from pathlib import Path
+source = logo.PROJECTS / "demo/releases/r1/guide.md"
+read = Path.read_bytes
+def racing_read(path):
+    data = read(path)
+    if path == source:
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("后续勘误。\n")
+    return data
+Path.read_bytes = racing_read
+logo.main(["export", "demo", "svg"])
+""")
+        self.assertEqual(source.read_text().count("后续勘误"), 1)
+        dist = self.p / "dist/r1"
+        manifest = json.loads((dist / "manifest.json").read_bytes())
+        self.assertEqual(manifest["guide_source_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertNotIn("后续勘误", (dist / "guide.md").read_text())
+        paths = [dist / "guide.md", dist / "manifest.json", self.p / "project.toml", source]
+        before = [f.read_bytes() for f in paths]
+        stale = "dist/r1/guide.md 已过期"
+        self.assertIn(stale, texts(todo(ws, "demo")))
+        self.assertIn(stale, ws.logo("check", "demo").stdout)
+        for scope in ("projects", "system"):
+            self.assertNotIn(stale, ws.logo("check", "--scope", scope, "--staged").stdout)
+        self.assertEqual(before, [f.read_bytes() for f in paths])
+        ws.logo("export", "demo", "svg")
+        self.assertIn("后续勘误", (dist / "guide.md").read_text())
+        self.assertNotIn("dist/r1", texts(todo(ws, "demo")))
+
+    def test_legacy_guide_ignores_generated_title_and_appendix_but_detects_historical_errata(self):
+        ws = self.ws
+        ws.write("projects/repository.toml", '[repository]\nkind = "workspace"\n\n[readme.names]\ndemo = "Démo"\n')
+        ws.logo("export", "demo", "svg")
+        record = self.p / "dist/r1/manifest.json"
+        manifest = json.loads(record.read_bytes())
+        del manifest["guide_source_sha256"]
+        record.write_text(json.dumps(manifest))
+        self.assertIn("# Demo Démo", (record.parent / "guide.md").read_text())
+        self.assertNotIn("dist/r1", texts(todo(ws, "demo")))
+        ws.logo("state", "demo", "stage=iterating", "current_release=")
+        with (self.p / "releases/r1/guide.md").open("a", encoding="utf-8") as f:
+            f.write("\n## 勘误\n保留圆印。\n")
+        item = next(t for t in todo(ws, "demo") if "dist/r1/guide.md 已过期" in t["text"])
+        self.assertEqual(item["kind"], "交付")
+        self.assertIn("export demo svg --release r1", item["command"])
+        self.assertIn("dist/r1/guide.md 已过期", ws.logo("check", "demo").stdout)
+        ws.logo("export", "demo", "svg", "--release", "r1")
+        self.assertNotIn("dist/r1", texts(todo(ws, "demo")))
+
+    def test_missing_or_damaged_export_guide_and_manifest_are_reported(self):
+        ws = self.ws
+        ws.logo("export", "demo", "svg")
+        guide = self.p / "dist/r1/guide.md"
+        manifest = guide.with_name("manifest.json")
+        invalid = dict(json.loads(manifest.read_bytes()), guide_source_sha256=None)
+        for file, damaged, expected in (
+                (guide, None, "缺少 guide.md"), (guide, b"modified", "文件摘要不一致"),
+                (manifest, None, "缺少 manifest.json"), (manifest, b"{", "无法核对"),
+                (manifest, b"[]", "文件记录有误"), (manifest, json.dumps(invalid).encode(), "来源摘要格式有误")):
+            with self.subTest(file=file.name, damaged=damaged):
+                saved = file.read_bytes()
+                if damaged is None:
+                    file.unlink()
+                else:
+                    file.write_bytes(damaged)
+                self.assertIn(expected, texts(todo(ws, "demo")))
+                file.write_bytes(saved)
+        self.assertNotIn("dist/r1", texts(todo(ws, "demo")))
 
     def test_guide_status_matches_export_for_indented_empty_and_missing_fields(self):
         ws = self.ws

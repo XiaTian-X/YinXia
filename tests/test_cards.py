@@ -683,7 +683,12 @@ class ReadmeCoverTest(unittest.TestCase):
     def test_table_logo_respects_minimum_width_in_the_guide(self):
         # 信息表里的主版默认高 96，指南规定的最小宽度更大时放大。提交检查以暂存区中的指南为准。
         ws, readme, guide = self.ws, self.ws.projects / "README.md", self.p / "releases/r1/guide.md"
-        row = 'alt="Demo" height="{}"></a><br><sub>点击表内标志打开主版'
+        row = 'alt="Demo" height="{}"></a><br><br><sub>点击表内标志打开主版'
+        text = readme.read_text(encoding="utf-8")
+        self.assertIn('<td colspan="2" align="center"><br><a href="demo/latest/demo-primary-latest.svg">', text)
+        self.assertIn('media="(max-width: 1080px)" srcset="demo/latest/demo-card-narrow-latest.svg"', text)
+        self.assertIn('media="(max-width: 1080px) and (prefers-color-scheme: dark)"', text)
+        self.assertIn('media="(max-width: 1080px)"', self.snippet)
         check = ("check", "--scope", "projects", "--staged")
         self.assertIn(row.format(150), readme.read_text(encoding="utf-8"))
         with guide.open("a", encoding="utf-8") as f:
@@ -945,7 +950,7 @@ class ReadmeCoverTest(unittest.TestCase):
         self.addCleanup(ws.git, "projects", "reset", "-q", "--hard", head)
         ws.logo("decision", "demo", "switch", "--title", "更换头图")
         fill_doc(self.p / "decisions/004-switch.md")
-        ws.logo("cover", "new", "demo", "next", "--platforms", "readme")
+        ws.logo("cover", "new", "demo", "next", "--platforms", "readme", "--background", "secondary")
         second = self.p / "covers/002-next"
         fill_doc(second / "cover.md")
         ws.logo("cover", "status", "demo", "002", "live")
@@ -1097,7 +1102,9 @@ with patch.object(covers, "cover_cfg", probe):
 
     def test_staged_card_cannot_rely_on_unstaged_sources(self):
         ws = self.ws
-        (self.p / "releases/r1/layouts/primary.svg").write_text(TRIANGLE.format(c="#666666"), encoding="utf-8")
+        # 移动三角形顶点，保证两种底色上都能看见标志，单独检验暂存区的来源。
+        primary = self.p / "releases/r1/layouts/primary.svg"
+        primary.write_text(TRIANGLE.format(c=PRIMARY).replace("50 10", "60 10"), encoding="utf-8")
         tagline = self.t / "v001/tagline.svg"
         tagline.write_text(tagline.read_text(encoding="utf-8").replace("#111111", "#00897B"), encoding="utf-8")
         ws.logo("cover", "sync-logo", "demo", "001")

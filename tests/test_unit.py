@@ -675,6 +675,63 @@ class SvgRulesTest(unittest.TestCase):
         self.assertIn("color:#11<!-- keep -->2233; --text:'<![CDATA[;fill:#FF6600;]]>'", result)
         self.assertEqual(logo.svg_colors(result), ["#112233"] * 3)
 
+    def test_filter_color_spans_preserve_ids_and_non_paint_text(self):
+        text = r"""<svg><g id="ff6600"/><!-- filter="drop-shadow(1px 0 #ff6600)" -->
+<style>#ff6600:hover { fi\6c ter: url('#ff6600') DROP-SHADOW(#ff<!--keep-->6600 -1px 0)
+    blur(1px)drop-shadow(.5em 0 3px /* #ff6600 */ <![CDATA[#ABC123]]>) !important;
+    --label: "filter:drop-shadow(1px 0 #ff6600)" }</style>
+<path filter="url(#ff6600) drop-shadow(2px 0 &#35;ff6600)" data-label="#ff6600"
+    style="filter:drop-shadow(#ABC123 0 0) drop-shadow(5px 0px 0px #ff6600)"/></svg>"""
+        self.assertEqual(logo.svg_colors(text), ["#ff6600", "#ABC123", "#ff6600", "#ABC123", "#ff6600"])
+        expected = (text.replace("#ff<!--keep-->6600", "#11<!--keep-->2233").replace("#ABC123", "#00897B")
+                    .replace("&#35;ff6600", "#112233").replace("0px #ff6600)", "0px #112233)"))
+        self.assertEqual(logo.recolor_text(text, {"#FF6600": "#112233", "#ABC123": "#00897B"}), expected)
+
+    def test_filters_are_checked_and_mapped_like_other_colors(self):
+        import xml.etree.ElementTree as ET
+        from types import SimpleNamespace
+        import covers
+        import importer
+        import motions
+        p = SimpleNamespace(palette={"primary": "#00897B"})
+        for body in ('<path filter="drop-shadow(1px 0 #FF6600)"/>',
+                     '<path style="filter:drop-shadow(5px 0px 0px #FF6600)"/>',
+                     '<style>path {filter:drop-shadow(#FF6600 0 0)}</style><path/>'):
+            with self.subTest(body=body):
+                self.assertIn("#FF6600", " ".join(self.errors_for(body)))
+                errors = []
+                svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">{body}</svg>'
+                covers.check_cover_elements(ET.fromstring(svg), "card", errors, assets=set(), colors=self.PALETTE)
+                self.assertIn("#FF6600", " ".join(errors))
+                white = ET.fromstring(svg.replace("#FF6600", "#FFFFFF"))
+                self.assertTrue(motions.mask_color_problems(white, self.PALETTE))
+                report = importer.analyze(p, svg.encode(), "svg", False, {}, False)
+                self.assertEqual(report["unresolved"], ["#FF6600"])
+                resolved = importer.analyze(p, svg.encode(), "svg", False, {"#FF6600": ("map", "primary")}, False)
+                self.assertEqual(resolved["final"], svg.replace("#FF6600", "#00897B"))
+        for color in ("#f60", "rgb(255, 102, 0)"):
+            normalized, _ = importer.normalize(
+                f'<svg xmlns="http://www.w3.org/2000/svg"><path filter="drop-shadow(1px 0 {color})"/></svg>')
+            self.assertEqual(logo.svg_colors(normalized), ["#FF6600"])
+
+    def test_uncertain_shadow_colors_are_rejected_without_partial_replacement(self):
+        self.assertEqual(self.errors_for('<path filter="blur(1px) drop-shadow(1px 0)"/>'), [])
+        for shadow in ("drop-shadow(0 0 var(--ink, #00897B))", "drop-shadow(#00897B 0 0 #FFFFFF)",
+                       "drop-shadow(0 0 rgba(0,0,0,.5))", "drop-shadow(0 0 #00897B"):
+            body = f'<path style="filter:{shadow}"/>'
+            self.assertIn("不合规", " ".join(self.errors_for(body)), shadow)
+            self.assertEqual(logo.recolor_text(body, {"#00897B": "#FF6600"}), body)
+
+    def test_class_normalization_preserves_css_only_properties_and_shared_selectors(self):
+        import importer
+        for prop in ("-webkit-filter", "FILTER", "backdrop-filter", "-webkit-backdrop-filter", r"fi\6c ter"):
+            for extra in ("", "<style>.a{fill:#00897B}</style>"):
+                svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">{extra}'
+                       f'<style>.a{{{prop}:drop-shadow(0 1px #FF6600)}}</style><path class="a"/></svg>')
+                with self.subTest(prop=prop, extra=extra):
+                    self.assertEqual(importer.normalize(svg), (svg, []))
+                    self.assertEqual(logo.recolor_text(svg, {"#FF6600": "#111111"}), svg.replace("#FF6600", "#111111"))
+
     def test_xml_escapes_and_paint_fallbacks(self):
         import xml.etree.ElementTree as ET
         import covers

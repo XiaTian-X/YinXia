@@ -683,8 +683,7 @@ def palette_users(p: "logo.Project") -> dict[str, set[tuple[str, ...]]]:
                 return
             tag = el.tag.split("}")[-1]
             mask = mask or (motion and tag == "mask")
-            values = [v for k, v in el.attrib.items() if k.split("}")[-1] in logo.COLOR_ATTRS]
-            values += [v for _, v in logo.style_colors(el.get("style", ""))]
+            values = [v for k, val in el.attrib.items() for _, v in logo.attribute_colors(k.split("}")[-1], val)]
             if tag == "style":
                 values += [v for _, v in logo.style_colors(el.text or "")]
             for value in values:

@@ -152,6 +152,9 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
         importer.terms_warnings(p, terms)
         for w in terms:
             add("交付", w.split(": ", 1)[-1], "与用户确认版权与商用权")
+    for rd in p.releases():
+        if issue := logo.dist_guide_issue(p, rd.name):
+            add("交付", issue, f"交付前请核对并按需重新导出，例如 {cli} export {p.slug} svg --release {rd.name}")
     # -- 应用图标 --
     for text, command in icons.todos(p):
         add("图标", text, command)

@@ -1614,6 +1614,7 @@ class ReadmeTest(unittest.TestCase):
         ws.logo("index")
         nav, rest = self.readme.read_text().split("</table>", 1)
         self.assertNotIn("<img", nav)
+        self.assertEqual(nav.count('width="50%"'), 2)
         self.assertIn('<a href="#brand-demo">Demo Démo</a>', nav)
         self.assertIn('<a href="#brand-other">A&amp;B</a>', nav)
         self.assertEqual(rest, original.split("</table>", 1)[1])
@@ -1746,6 +1747,48 @@ class LifecycleTest(unittest.TestCase):
         image.with_suffix(".md").write_text("已恢复原说明")
         self.ws.logo(*args)
         self.assertEqual((image.parent / "002-ref.png").read_bytes(), b"second")
+
+    def test_concept_pair_checked_in_index_before_any_version_uses_it(self):
+        ws = self.ws
+        src = ws.tmp / "ref.png"
+        src.write_bytes(b"first")
+        ws.logo("concept", "demo", str(src), "--name", "ref", "--prompt", "reference")
+        image = self.p / "concepts/001-ref.png"
+        md = image.with_suffix(".md")
+        fill_doc(md)
+        original = md.read_text()
+        for name in ("001-wrong.png", ""):
+            md.write_text(original.replace("`001-ref.png`", name) + "\n- **图片**: `001-ref.png`\n")
+            self.assertIn("图片文件名", ws.logo("check", "demo", ok=False).stdout)
+        md.write_text(original.replace("`001-ref.png`", "001-ref.png") + "\n- **图片**: 旧稿\n")
+        for only, reason in [(image, "缺少 001-ref.md"), (md, "缺少同名图片")]:
+            ws.git("projects", "add", str(only))
+            failed = ws.commit("projects", "only one", add=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn(reason, " ".join(ws.blocked(failed)))
+            ws.git("projects", "reset", "-q", "--", str(only))
+        image.write_bytes(b"wrong")
+        ws.git("projects", "add", str(image), str(md))
+        image.write_bytes(src.read_bytes())
+        failed = ws.commit("projects", "wrong image", add=False)
+        self.assertIn("SHA256 不符", " ".join(ws.blocked(failed)))
+        ws.git("projects", "add", str(image))
+        image.write_bytes(b"another change")
+        self.assertIn("SHA256 不符", ws.logo("check", "demo", ok=False).stdout)
+        self.assertEqual(ws.commit("projects", "both files", add=False).returncode, 0)
+
+    def test_concept_ambiguous_number_and_wrong_extension(self):
+        ws = self.ws
+        src = ws.tmp / "ref.png"
+        src.write_bytes(b"ref")
+        ws.logo("concept", "demo", str(src), "--name", "ref", "--prompt", "test")
+        img = self.p / "concepts/001-ref.png"
+        img.rename(img.with_suffix(".jpg"))
+        self.assertIn("图片文件名", ws.logo("check", "demo", ok=False).stdout)
+        img.write_bytes(b"ref")
+        self.assertIn("同名图片不止一份", ws.logo("check", "demo", ok=False).stdout)
+        img.with_suffix(".jpg").rename(img.with_name("001-conflict.jpg"))
+        self.assertIn("编号 001", ws.logo("check", "demo", ok=False).stdout)
 
     def test_concept_and_inspired_version(self):
         ws = self.ws

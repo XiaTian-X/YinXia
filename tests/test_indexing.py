@@ -238,7 +238,8 @@ with patch.object(indexing, "_replace", changed):
         project = ws.new_project()
         ws.new_version()
         ws.logo("release", "demo", "--from", "A-v001")
-        ws.logo("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow", "--dark-background", "ink")
+        ws.logo("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow",
+                "--background", "secondary", "--dark-background", "ink")
         ws.logo("decision", "demo", "home", "--title", "首页头图")
         ws.logo("cover", "status", "demo", "001", "live")
         ws.logo("cover", "select", "demo", "001", "--readme", "--decision", "001")
@@ -262,7 +263,8 @@ with patch.object(indexing, "_replace", changed):
         project = ws.new_project()
         ws.new_version()
         ws.logo("release", "demo", "--from", "A-v001")
-        ws.logo("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow", "--dark-background", "ink")
+        ws.logo("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow",
+                "--background", "secondary", "--dark-background", "ink")
         ws.logo("decision", "demo", "home", "--title", "首页头图")
         ws.logo("cover", "status", "demo", "001", "live")
         ws.logo("cover", "select", "demo", "001", "--readme", "--decision", "001")
@@ -308,7 +310,7 @@ with patch.object(indexing, "_replace", changed):
                 self.assertEqual(copies, {x.name: x.read_bytes() for x in latest.iterdir()})
         finally:
             moved.rename(cover)
-        ws.logo("cover", "new", "demo", "draft", "--platforms", "readme")  # 未选定稿不要求配套深色稿
+        ws.logo("cover", "new", "demo", "draft", "--platforms", "readme", "--background", "secondary")  # 未选定稿不要求配套深色稿
         ws.logo("cover", "status", "demo", "002", "live")
         ws.logo("cover", "select", "demo", "002", "--readme", "--decision", "001")
         ws.logo("latest", "demo")

@@ -321,8 +321,7 @@ def mask_color_problems(root: ET.Element, palette: set[str]) -> list[str]:
         tag = local(el.tag)
         in_mask = in_mask or tag == "mask"
         if not in_mask:
-            values = [v for k, v in el.attrib.items() if k.split("}")[-1] in logo.COLOR_ATTRS]
-            values += [v for _, v in logo.style_colors(el.get("style", ""))]
+            values = [v for k, val in el.attrib.items() for _, v in logo.attribute_colors(k.split("}")[-1], val)]
             if tag == "style":
                 values += [v for _, v in logo.style_colors(el.text or "")]
             for v in values:

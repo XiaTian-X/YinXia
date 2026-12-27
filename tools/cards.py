@@ -18,7 +18,9 @@ from pathlib import Path
 
 import logo
 
-NARROW_MAX = 640  # 首页 <picture> 的窄屏断点（px）
+# GitHub 在平板宽度会增加侧栏，1024px 视口的图片仍可能只有 582px。
+# 预留边距变化的空间。媒体查询判断视口，稿件的最小尺寸仍要按图片实际占宽核对。
+NARROW_MAX = 1080
 # 起稿版式参数：画布宽、标志最大框、上边距、标志到短线、短线尺寸、圆角、首行字号（注音组为汉字字号）、
 # 短线顶到标语上缘、标语下缘以下的留白
 SIZES = {
@@ -188,6 +190,7 @@ def files(p: "logo.Project", read=None) -> dict[str, bytes]:
     missing_dark = []
     has_dark = False
     ratios = covers.load_config().get("ratios", {})
+    platforms = covers.readme_platforms()
     colors = covers.readme_colors(p)
     for size, dark, name in designs(cfg):
         svg = cdir / name
@@ -228,6 +231,8 @@ def files(p: "logo.Project", read=None) -> dict[str, bytes]:
         covers.check_cover_elements(root, where, problems, assets=set(), colors=colors)
         problems.extend(logo.svg_reference_errors(root, where))
         problems.extend(covers.artwork_errors(p, root, where, cfg["cover"], read))
+        if not problems:
+            problems.extend(covers.visibility_errors(root, where, platforms[size], ["logo"], {}, read_only=True))
         if problems:
             raise logo.LogoError("；".join(problems))
         out[card_name(p.slug, size, dark)] = text.encode("utf-8")
