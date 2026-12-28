@@ -3,17 +3,18 @@ set -euo pipefail
 
 logo_root="$(cd "$(dirname "$0")" && pwd)"
 logo_python="$logo_root/.venv/bin/python"
+logo_args=("$@")
+logo_index=0
+while (( logo_index < ${#logo_args[@]} )); do
+    case "${logo_args[$logo_index]}" in
+        --repo|--repo-path) logo_index=$((logo_index + 2)) ;;
+        --repo=*|--repo-path=*) logo_index=$((logo_index + 1)) ;;
+        *) break ;;
+    esac
+done
+logo_command="${logo_args[$logo_index]:-}"
 if [[ ! -x "$logo_python" ]]; then
-    logo_args=("$@")
-    logo_index=0
-    while (( logo_index < ${#logo_args[@]} )); do
-        case "${logo_args[$logo_index]}" in
-            --repo|--repo-path) logo_index=$((logo_index + 2)) ;;
-            --repo=*|--repo-path=*) logo_index=$((logo_index + 1)) ;;
-            *) break ;;
-        esac
-    done
-    if [[ "${logo_args[$logo_index]:-}" != "setup" ]]; then
+    if [[ "$logo_command" != "setup" ]]; then
         echo "✗ Python 环境尚未就绪，请先运行 ./logo setup" >&2
         exit 1
     fi
@@ -22,5 +23,8 @@ if [[ ! -x "$logo_python" ]]; then
         exit 1
     fi
     logo_python="$(command -v python3)"
+fi
+if [[ "$logo_command" == "verify-gif" || "$logo_command" == "notice" ]]; then
+    export PYTHONDONTWRITEBYTECODE=1
 fi
 exec "$logo_python" "$logo_root/tools/logo.py" "$@"

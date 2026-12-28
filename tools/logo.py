@@ -4974,7 +4974,7 @@ def cmd_setup(a) -> None:
 # ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, with_notice: bool = False) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="logo", description=f"{SYSTEM_DISPLAY_NAME} 项目管理工具")
     ap.add_argument("--repo", dest="repository", help="指定本次使用的设计仓库。省略时用本机选定的仓库，初始值为 default。")
     ap.add_argument("--repo-path", help=argparse.SUPPRESS)
@@ -5110,6 +5110,13 @@ def build_parser() -> argparse.ArgumentParser:
     icons.register(sub)
     import motions  # 延迟导入：motions.py 依赖本模块
     motions.register(sub)
+    import gif_check
+    gif_check.register(sub)
+    # 普通品牌工作及单独的 GIF 复验只需在帮助中列出入口，不加载提示规范或个人设置。
+    s = sub.add_parser("notice", help="仅核查面向视频观众的内容提示资产", allow_abbrev=False)
+    if with_notice:
+        import notice
+        notice.register(s)
     import taglines  # 延迟导入：taglines.py 依赖本模块
     taglines.register(sub)
     import series  # 延迟导入：series.py 依赖本模块
@@ -5162,6 +5169,16 @@ def main(argv: list[str] | None = None) -> None:
         group.add_argument("--repo")
         group.add_argument("--repo-path")
         selected, rest = selection.parse_known_args(sys.argv[1:] if argv is None else argv)
+        if rest[:1] == ["notice"]:
+            if selected.repo is not None or selected.repo_path is not None:
+                raise LogoError("notice 不接受设计仓库选择")
+            args = build_parser(with_notice=True).parse_args(rest)
+            return args.fn(args)
+        if rest[:1] == ["verify-gif"]:
+            if selected.repo is not None or selected.repo_path is not None:
+                raise LogoError("verify-gif 只读取指定文件，不接受设计仓库选择")
+            args = build_parser().parse_args(rest)
+            return args.fn(args)
         # 需在按 active 选择仓库和检查缓存之前分流。旧 --scope system 保留设计仓提醒。
         if rest[:1] == ["check"] and "--system-only" in rest:
             args = build_parser().parse_args(rest)
