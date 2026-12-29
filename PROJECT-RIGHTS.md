@@ -29,20 +29,33 @@
 
 | 文件 | 内容 SHA-256 | 范围 |
 |---|---|---|
-| .agents/skills/cover-workflow/SKILL.md | 84af33f06c79678fb2e548825f57a9b29516e81290f807407f35a0bdd1fde068 | 所选协议范围 |
-| .agents/skills/import-workflow/SKILL.md | 358854d9bfc0e93e5de12fd92d0816ce06de3d4489082e41439d27eb7db436b1 | 所选协议范围 |
-| .agents/skills/logo-workflow/SKILL.md | 174570d9c977245a3b18800c597e666c14ef37e0dd4a7db62cf01894fe0ee432 | 所选协议范围 |
+| .agents/skills/asset-workflow/SKILL.md | 6db2f7ba6dabac75bbaccd902ad5ba927a0edc1902629cb4ff7453c48e5f347b | 所选协议范围 |
+| .agents/skills/asset-workflow/references/creation.md | f836c7f61184c30704d8fc323ac3335d46553ecd0194e2c96b7b18aa936941f1 | 所选协议范围 |
+| .agents/skills/asset-workflow/references/related-projects.md | dff26d9829de5a208a1b65a4810ba87e57f7a5da904c065a9ed2e9d5059368ee | 所选协议范围 |
+| .agents/skills/asset-workflow/references/reuse.md | a83f8d4afe8a11a093fe0039fd4b6907d0a6d37ea55ef49fdd9304f4f6bfca53 | 所选协议范围 |
+| .agents/skills/cover-workflow/SKILL.md | f58738b9738cc93a03dc570a22aa5e4abadf81ec306b6af0843a7e3854e758d9 | 所选协议范围 |
+| .agents/skills/cover-workflow/references/background-import.md | 2190faf98a4ea750c2ca3c636ba18ad580de63649947f3b11dd17d5ca71d7230 | 所选协议范围 |
+| .agents/skills/cover-workflow/references/readme-card.md | d08053a1adb0b3ad96fa1640d4f9a047f2118f6dc4a12417330edba582c64735 | 所选协议范围 |
+| .agents/skills/cover-workflow/references/series-cover.md | 5fbb3935ef1663eb7b2dffcfe685edf8db22762214a4de9824cba20c651071c0 | 所选协议范围 |
+| .agents/skills/import-workflow/SKILL.md | cf6139f83827bd6579419c50962bcec29066b49e5c15b45a7105cef8ddbbb123 | 所选协议范围 |
+| .agents/skills/logo-workflow/SKILL.md | 51c334507c302def1bed1530bb2ff74e9630f298bc6cdca724910f9b97be9bc7 | 所选协议范围 |
 | .agents/skills/logo-workflow/references/chinese-typography.md | a270dc044065b4c618bc380ca1058d74d34b9f08a7a8cf34bfddb3ca29951d36 | 所选协议范围 |
 | .agents/skills/logo-workflow/references/design-method.md | 3544d894833b44f75141433bb701b190bc863a490c8d769e20efc4878a64e43f | 所选协议范围 |
 | .agents/skills/logo-workflow/references/font-candidates.md | 9ee441d4542280cd8eea08e30f9cb372f9f1c928f0e66a9aa3962fce96bdd248 | 所选协议范围 |
 | .agents/skills/logo-workflow/references/font-candidates.toml | 4f366950fd911205b657b76d66e85acfcd709be57ea495d3167633b6ceaf129a | 所选协议范围 |
+| .agents/skills/logo-workflow/references/fonts.md | db2a25b152d978c218ea8d7a2777327566821aaebf79c9ca1fe29e20ce3cad5f | 所选协议范围 |
+| .agents/skills/logo-workflow/references/icon.md | e85c5e09c90f8e3e14be4e52e23d4931eb1a376b1bfeaa47bfc175cfd5950584 | 所选协议范围 |
+| .agents/skills/logo-workflow/references/motion.md | 0b09c75fc0be4e0ebf07c6a734168b2d8726066d3897f1f62c4b503b3a1624b3 | 所选协议范围 |
+| .agents/skills/logo-workflow/references/release.md | f991cb7aaa7dacef464e6f9f9d04ec7513c1de8f298771fa13e0fa57c8e017d9 | 所选协议范围 |
+| .agents/skills/logo-workflow/references/series.md | 3dcce78a3a2e5348e840ce485bbf5444ea1231f0fa8298dedfd021f96fcf7e9e | 所选协议范围 |
+| .agents/skills/logo-workflow/references/tagline.md | 9f09230fd0b85f3123f8757b2a7766ed0aa06fad8bc827815da19dc268b8d112 | 所选协议范围 |
 | .claude/settings.json | 6325509a6bc50fa4bb0fb45f63fc007735e9720be8f37f47f1ea035b7ea1f0c9 | 所选协议范围 |
 | .githooks/pre-commit | 42f90014e7f51d382f341e0ed5d966f1bcb61f71d6a009bf322442e985aee1b1 | 所选协议范围 |
 | .githooks/projects/pre-commit | 509adbaf718410d3cff38b995a1ff80d7632fbf39645f2718170bfac055ab05c | 所选协议范围 |
 | .githooks/projects/pre-merge-commit | 5576388e151c19510e49884f41ee6dd36f1da4de4d0dc08eda0ce2b7a1a66448 | 所选协议范围 |
 | .gitignore | bf52f0165fede1458a44e3369797086ddd67039dddffb2d94a7d72a17569fdb2 | 所选协议范围 |
-| AGENTS.md | 0aedcc167487616928806e8a7b3190e6baf5d608fe03f9c218e6cc4175839963 | 所选协议范围 |
-| README.md | 58b60df0029df9ee9406061e959f67d8b4beeed3129830e478b066c10ca71d06 | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
+| AGENTS.md | e63c0bc9b43cc8e7fbca8f05f96bb62ab87bf89950ae7d88666d03fb8d56c145 | 所选协议范围 |
+| README.md | 3d5c282cd304a7770b1d980c31210c98d051a71ec17f3bc4e7ece7b92e9c9e7c | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
 | assets/fonts/fonts.toml | f84af726fbc5ad4f4f83797ec3b436c1678bd4af014d7c64df3fe03f44d47cd9 | 所选协议范围<br>公开说明：本仓原创登记与编排采用宽松许可证。各字体软件、名称和上游权利声明按其原有依据保留。 |
 | assets/fonts/inter/LICENSE.txt | 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a | 保留原许可 |
 | assets/fonts/lxgw-pinyin/LICENSE.txt | 5ff4da1dae5c4497d019b0daeeecd4515cab77c478a4088a24a3161fc8f62e49 | 保留原许可 |
@@ -101,6 +114,7 @@
 | tests/test_unit.py | 984814649106bf9aba6b21857bd5f7bff75bb04715259d1b9f2b73438f81de83 | 所选协议范围 |
 | tests/test_visual_library.py | 2b3969d967d5cf138117ec9d648e842d59e0fdba36d7f076406f5647427f40c2 | 所选协议范围 |
 | tests/test_workflow.py | 24d2e1c84beed9b90efef01fd12cc44be3da320e4d58b27c6f318f8136f6f2dc | 所选协议范围 |
+| tests/test_workflow_docs.py | af35f75c73943190398e42df89fcebd31a9c5888496c117ac9fc85e74dd44a09 | 所选协议范围 |
 | tools/asset_catalog.py | 92960c95c3d9697a0d7bf17fbb10161c955edaec7f4ab8284278e66e8e3deaba | 所选协议范围 |
 | tools/asset_gallery.py | 5e0d31460b405387e55cbbf6b6a7ac5393a3fdc2cc8a2645e6d9799e83fb959d | 所选协议范围 |
 | tools/asset_links.py | 6775170c3c55961233a1a73540cae23789adb6a94116f25057beff1397c32c29 | 所选协议范围 |
