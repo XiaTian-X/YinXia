@@ -29,9 +29,9 @@
 
 | 文件 | 内容 SHA-256 | 范围 |
 |---|---|---|
-| .agents/skills/cover-workflow/SKILL.md | d65bf60afe1db215c83513c36d163ff6cc2195fb26bd5d491adc4c92493d2998 | 所选协议范围 |
+| .agents/skills/cover-workflow/SKILL.md | 84af33f06c79678fb2e548825f57a9b29516e81290f807407f35a0bdd1fde068 | 所选协议范围 |
 | .agents/skills/import-workflow/SKILL.md | 358854d9bfc0e93e5de12fd92d0816ce06de3d4489082e41439d27eb7db436b1 | 所选协议范围 |
-| .agents/skills/logo-workflow/SKILL.md | 35e018d530a5d0d83573462511ebda1ad0893b9d85c2721b6e5d72e76d007412 | 所选协议范围 |
+| .agents/skills/logo-workflow/SKILL.md | 174570d9c977245a3b18800c597e666c14ef37e0dd4a7db62cf01894fe0ee432 | 所选协议范围 |
 | .agents/skills/logo-workflow/references/chinese-typography.md | a270dc044065b4c618bc380ca1058d74d34b9f08a7a8cf34bfddb3ca29951d36 | 所选协议范围 |
 | .agents/skills/logo-workflow/references/design-method.md | 3544d894833b44f75141433bb701b190bc863a490c8d769e20efc4878a64e43f | 所选协议范围 |
 | .agents/skills/logo-workflow/references/font-candidates.md | 9ee441d4542280cd8eea08e30f9cb372f9f1c928f0e66a9aa3962fce96bdd248 | 所选协议范围 |
@@ -40,7 +40,7 @@
 | .githooks/pre-commit | 42f90014e7f51d382f341e0ed5d966f1bcb61f71d6a009bf322442e985aee1b1 | 所选协议范围 |
 | .githooks/projects/pre-commit | 509adbaf718410d3cff38b995a1ff80d7632fbf39645f2718170bfac055ab05c | 所选协议范围 |
 | .gitignore | 37d03d4a2cdcde319b47e3e60332e85e1a267e47a3b645756915629878e6d525 | 所选协议范围 |
-| AGENTS.md | 4f254aeae79c0f8b7afb168edd426b45aef2173a9226dc91e48261fc3ba5782e | 所选协议范围 |
+| AGENTS.md | 4580bc90983eca7a067dc8b38756438414bc86c9089122658499ea551f06477a | 所选协议范围 |
 | README.md | b6052973325cd42ce34eaca05cd5a59f2816ee8f1375c8b1c4f5f90b39cfcbff | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
 | assets/fonts/fonts.toml | f84af726fbc5ad4f4f83797ec3b436c1678bd4af014d7c64df3fe03f44d47cd9 | 所选协议范围<br>公开说明：本仓原创登记与编排采用宽松许可证。各字体软件、名称和上游权利声明按其原有依据保留。 |
 | assets/fonts/inter/LICENSE.txt | 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a | 保留原许可 |

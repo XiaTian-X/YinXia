@@ -12,6 +12,8 @@ description: 印夏 YìnXià 的封面（品牌物料）制作流程，包括立
 > 平台与画幅登记见 `./logo cover platforms`（配置 `config/cover-platforms.toml`）。
 
 ## 1. 立项
+若封面需要依据某集的实际内容或画面，确认本方项目后先[按需查询关联作品](../../../AGENTS.md#按需查询关联作品)，核对对应分集和版本。普通品牌封面和仅按给定尺寸适配时跳过。查到画面不代表可以直接取用或省略素材登记。
+
 1. 确认项目已有 Logo 发布（封面里的 Logo 只能来自发布）。
    **系列成员**　如果 `./logo series` 显示系列已登记封面骨架，先问用户“这张封面要沿用系列已有的版式吗？比如标志的位置、标题区和图片区。”按回答加 `--from-skeleton` 或 `--no-skeleton`（不选会被拒绝），见“系列封面骨架”。
 2. `./logo cover new <slug> <英文短名> --platforms youtube,x,xiaohongshu --title "中文标题" [--release rN]`
