@@ -695,7 +695,7 @@ def cmd_new(a) -> None:
         "tagline.md", id=tid, title=title, release=rid, date=logo.today()))
     print(f"已创建标语图：{logo.rel(tdir)}（标语登记于 {rid}）")
     gi = logo.PROJECTS / ".gitignore"
-    if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
+    if not logo.known_project_ignore(gi):
         print(f"⚠ {logo.rel(gi)} 还是旧模板，taglines/ 下的文件不会被 Git 记录；"
               f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
     print(f"请与用户填写 tagline.md 的“用途”和“排版说明”，再运行以下命令起稿。\n"
@@ -838,7 +838,7 @@ def cmd_dark(a) -> None:
         raise logo.LogoError("映射没有改变任何颜色：深色版与浅色版相同，不需要生成")
     dark.write_text(text, encoding="utf-8")
     gi = logo.PROJECTS / ".gitignore"
-    if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
+    if not logo.known_project_ignore(gi):
         print(f"⚠ {logo.rel(gi)} 还是旧模板，tagline.dark.svg 不会被 Git 记录；"
               f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
     print(f"已生成深色版：{logo.rel(dark)}；{logo.cli_prefix()} tagline preview {p.slug} {tdir.name[:3]}/{vdir.name} 给用户看，"

@@ -88,7 +88,13 @@ FORBIDDEN_TAGS = {
 }
 
 # 不可变（提交后禁止修改/删除）与只追加文件的路径规则（相对项目仓库根目录）
+VISUAL_KEY = r"_visual/[a-z0-9]+(?:-[a-z0-9]+)*"
+VISUAL_ORIGINAL = re.compile(
+    rf"^{VISUAL_KEY}/v[0-9]{{3,}}/(?:record\.json|source\.(?:svg|png|jpe?g|webp|gif))$"
+)
+VISUAL_RECORD = re.compile(rf"^(?:{VISUAL_KEY}/selections|_visual/links)\.jsonl$")
 FROZEN_PATTERNS = [
+    VISUAL_ORIGINAL,
     re.compile(r"^[^/]+/directions/[^/]+/v\d{3}/logo\.svg$"),
     re.compile(r"^[^/]+/releases/r\d+/layouts/[^/]+\.svg$"),
     re.compile(r"^[^/]+/concepts/\d{3}-[^/]+\.(png|jpe?g|webp)$"),
@@ -100,6 +106,7 @@ FROZEN_PATTERNS = [
 ]
 
 APPEND_ONLY_PATTERNS = [
+    VISUAL_RECORD,
     re.compile(r"^[^/]+/directions/[^/]+/v\d{3}/notes\.md$"),
     re.compile(r"^[^/]+/directions/[^/]+/direction\.md$"),
     re.compile(r"^[^/]+/releases/r\d+/(release|guide)\.md$"),
@@ -143,6 +150,19 @@ SECRET_NAME_RE = re.compile(
 # 仅用于系统仓库：项目仓库的文件名来自用户输入（如 001-secret-garden.md），按关键词判断会误伤
 SECRET_KEYWORD_RE = re.compile(r"credential|secret", re.I)
 PROJECTS_GITIGNORE_TEMPLATE = TEMPLATES / "projects.gitignore"
+
+
+def visual_ignore() -> bytes:
+    return PROJECTS_GITIGNORE_TEMPLATE.read_bytes() + (TEMPLATES / "visual.gitignore").read_bytes()
+
+
+def known_project_ignore(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    data = path.read_bytes()
+    return data == PROJECTS_GITIGNORE_TEMPLATE.read_bytes() or data == visual_ignore()
+
+
 TRANSIENT_DIRS = {".cache", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache",
                   ".ruff_cache", ".tox", ".idea", ".vscode", ".ssh", ".aws", ".gnupg"}
 TRANSIENT_NAME_RE = re.compile(r"(?:~$|\.(?:swp|swo|tmp|temp|bak|orig|log|part)(?:\.|$))", re.I)
@@ -4014,7 +4034,7 @@ def check_hooks(warnings: list[str], *, system_only: bool = False) -> None:
     if not system_only and projects_repo_ready():
         expected["projects"] = (project_hooks_path(), ROOT / ".githooks" / "projects" / "pre-commit")
         gi = PROJECTS / ".gitignore"
-        if not gi.exists() or gi.read_bytes() != PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
+        if not known_project_ignore(gi):
             warnings.append(f"{rel(gi)} 与系统模板不一致，运行 {cli_prefix()} setup 更新后在设计仓库提交")
     for repo, (hooks_path, script) in expected.items():
         r = git("config", "core.hooksPath", check=False, repo=repo)
@@ -4034,6 +4054,8 @@ def path_allowed(path: str, scope: str) -> bool:
         return False  # 收件箱中的外部资料未经正式导入，不能强制提交
     if len(parts) == 1:
         return path in PROJECTS_ROOT_FILES
+    if parts[0] == "_visual":
+        return bool(VISUAL_ORIGINAL.fullmatch(path) or VISUAL_RECORD.fullmatch(path))
     if SLUG_RE.fullmatch(parts[0]):
         return any(pt.fullmatch("/".join(parts[1:])) for pt in PROJECT_FILE_PATTERNS)
     m = SERIES_FILE_RE.fullmatch(path)
@@ -4106,7 +4128,10 @@ def check_stray_files(scope: str, errors: list[str], warnings: list[str]) -> Non
                 path = tail.partition("\t")[2]
                 errors.append(f"{prefix}{path}: 设计资料不能提交符号链接或嵌套 Git 仓库")
     for path in sorted(tracked):
-        if scope == "projects" and STAGED_CHECK and path.endswith((".svg", ".toml")) and not (PROJECTS / path).is_file():
+        # 独立视觉稿（含 SVG）由 visual_library 完整读取并核对暂存原件和每稿记录。
+        # 旧品牌检查仍需要工作区中的 SVG、TOML，沿用原有要求。
+        if (scope == "projects" and STAGED_CHECK and path.endswith((".svg", ".toml"))
+                and not VISUAL_ORIGINAL.fullmatch(path) and not (PROJECTS / path).is_file()):
             errors.append(f"{prefix}{path}: 暂存区文件在工作区缺失，无法完整检查；请先从暂存区恢复该文件")
         if scope == "system" and FONT_BINARY_RE.search(path):
             errors.append(f"{path}: 字体文件不应提交到 Git（由 ./logo fonts fetch 下载）")
@@ -4792,6 +4817,11 @@ def cmd_check(a) -> None:
                 except LogoError:
                     pass  # 配置错误已在上面报告
                 check_stray_files("projects", perr, warnings)
+                if ((PROJECTS / "_visual").exists() or
+                        any(p.startswith("_visual/") for p in staged_project_paths()) or
+                        (not staged and repositories.visual_enabled(PROJECTS))):
+                    import asset_catalog
+                    asset_catalog.check(perr, warnings, staged)
                 check_new_docs(staged, perr, warnings)
                 import series  # 延迟导入：series.py 依赖本模块
                 series.check_series(perr, warnings)
@@ -4812,7 +4842,7 @@ def cmd_check(a) -> None:
         check_fonts(errors, warnings)
         if scope != "projects":
             required = {tpl for _, tpl in DOC_TEMPLATES} | {
-                "project.toml", "blank.svg", "projects.gitignore", "font-license-review.md"}
+                "project.toml", "blank.svg", "projects.gitignore", "visual.gitignore", "font-license-review.md"}
             if a.staged:
                 indexed = set(git("ls-files", "-z", "--cached", "--", "templates").stdout.decode().split("\0"))
             for name in sorted(required):
@@ -4974,7 +5004,7 @@ def cmd_setup(a) -> None:
 # ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
-def build_parser(*, with_notice: bool = False) -> argparse.ArgumentParser:
+def build_parser(*, with_notice: bool = False, with_assets: bool = False) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="logo", description=f"{SYSTEM_DISPLAY_NAME} 项目管理工具")
     ap.add_argument("--repo", dest="repository", help="指定本次使用的设计仓库。省略时用本机选定的仓库，初始值为 default。")
     ap.add_argument("--repo-path", help=argparse.SUPPRESS)
@@ -5117,6 +5147,10 @@ def build_parser(*, with_notice: bool = False) -> argparse.ArgumentParser:
     if with_notice:
         import notice
         notice.register(s)
+    s = sub.add_parser("assets", help="查找已创建设计，生成本地画廊，管理独立视觉资产", allow_abbrev=False)
+    if with_assets:
+        import asset_catalog
+        asset_catalog.register(s)
     import taglines  # 延迟导入：taglines.py 依赖本模块
     taglines.register(sub)
     import series  # 延迟导入：series.py 依赖本模块
@@ -5151,6 +5185,8 @@ def needs_design_repo(args) -> bool:
 
 def writes_project_config(args) -> bool:
     """在首次读取配置、核对评审或导入预演前锁定，直至配置和相应记录全部写完。"""
+    if args.cmd == "assets":
+        return args.assets_cmd not in {"find", "show", "gallery"}
     if args.cmd == "outline":
         return bool(args.project)
     if args.cmd in {"new", "direction", "version", "state", "release", "import"}:
@@ -5203,7 +5239,7 @@ def main(argv: list[str] | None = None) -> None:
                     raise
                 selection_error = str(e)
                 repositories.bind("default", (ROOT / "projects").resolve())
-        args = build_parser().parse_args(rest)
+        args = build_parser(with_assets=rest[:1] == ["assets"]).parse_args(rest)
         args.project_selection_error = selection_error
         args.repo_selected = bool(selected.repo or selected.repo_path)
         if getattr(args, "all_repos", False):

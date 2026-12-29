@@ -17,7 +17,7 @@ import logo
 REGISTRY = logo.ROOT / ".yinxia" / "repositories.toml"
 REPOSITORIES = logo.ROOT / "repositories"
 KINDS = ("workspace", "single")
-CACHE_SYSTEM_DIRS = {"_series", "downloads", "handoff", "import", "imported", "repositories"}  # 系统写入的缓存顶层目录
+CACHE_SYSTEM_DIRS = {"_series", "_assets", "downloads", "handoff", "import", "imported", "repositories"}  # 系统写入的缓存顶层目录
 CACHE_PROJECT_DIRS = {"compare", "covers", "preview"}  # 系统在 .cache/<项目>/ 下写入的目录
 CACHE_LINK_FIX = ("请删除该链接；临时 Python 虚拟环境可放在 .cache/<名称>/ 或 .cache/<项目>/<名称>/，"
                   "名称不要与项目或系统缓存目录相同")
@@ -221,13 +221,16 @@ def bind(name: str, path: Path) -> None:
 
 
 def setup_data_repository(path: Path) -> None:
+    if (path / "_visual").exists() and not visual_enabled(path):
+        raise logo.LogoError("已有 _visual 目录与仓库模式或启用规则不符，未接管。请先核实来源")
     path.mkdir(parents=True, exist_ok=True)
     if not (path / ".git").exists():
         logo.run(["git", "-C", str(path), "init", "-q"])
     if not git_root(path):
         raise logo.LogoError(f"不是独立 Git 仓库：{path}")
-    wanted = logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes()
     ignore = path / ".gitignore"
+    extended = ignore.is_file() and ignore.read_bytes().endswith((logo.TEMPLATES / "visual.gitignore").read_bytes())
+    wanted = logo.visual_ignore() if extended else logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes()
     if not ignore.exists() or ignore.read_bytes() != wanted:
         ignore.write_bytes(wanted)
         print(f"已写入 {logo.rel(ignore)}（白名单模板），请在该设计仓库提交")
@@ -237,6 +240,11 @@ def setup_data_repository(path: Path) -> None:
 
 def brand_files(path: Path) -> list[Path]:
     return [p for p in path.glob("*/project.toml") if p.parent.name != "inbox"]
+
+
+def visual_enabled(path: Path) -> bool:
+    ignore = path / ".gitignore"
+    return kind(path) == "workspace" and ignore.is_file() and ignore.read_bytes() == logo.visual_ignore()
 
 
 def check_layout(path: Path, value: str) -> list[str]:

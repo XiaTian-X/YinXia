@@ -1,0 +1,17 @@
+
+# 可选的视觉设计库。仅对由 ./logo assets init 启用的工作区开放。
+!/_visual/
+/_visual/*
+!/_visual/links.jsonl
+!/_visual/[a-z0-9]*/
+/_visual/*/*
+!/_visual/*/selections.jsonl
+!/_visual/*/v[0-9][0-9][0-9]*/
+/_visual/*/v*/*
+!/_visual/*/v*/record.json
+!/_visual/*/v*/source.svg
+!/_visual/*/v*/source.png
+!/_visual/*/v*/source.jpg
+!/_visual/*/v*/source.jpeg
+!/_visual/*/v*/source.webp
+!/_visual/*/v*/source.gif

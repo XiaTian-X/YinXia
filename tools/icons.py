@@ -474,7 +474,7 @@ def cmd_new(a) -> None:
     idir = create_icon(p, a.name, a.title or a.name, uses, rid)
     print(f"已创建应用图标：{logo.rel(idir)}（用途：{'、'.join(uses)}；依据标志 {rid}）")
     gi = logo.PROJECTS / ".gitignore"
-    if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
+    if not logo.known_project_ignore(gi):
         print(f"⚠ {logo.rel(gi)} 还是旧模板，icons/ 下的文件不会被 Git 记录；"
               f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
     print(f"请填写 icon.md 的“与标志的关系”和“视觉说明”，再运行以下命令起稿。\n"

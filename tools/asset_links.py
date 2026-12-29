@@ -1,0 +1,411 @@
+"""为视觉资产补检索信息和固定引用。原有品牌记录仍决定选定、发布和生效状态。"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+import hashlib
+import json
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import logo
+
+LOG = "_visual/links.jsonl"
+PIN = {"id", "uid", "version", "path", "sha256", "dependencies"}
+TARGET = {"work", "episode", "frame", "cut"}
+DESCRIPTION = {"tags", "summary", "work", "episode", "state"}
+DIGEST = re.compile("[a-f0-9]{64}")
+
+
+def _text(value):
+    return isinstance(value, str) and len(value) <= 500 and value == value.strip() and (not value or value.isprintable())
+
+
+def _unique(pairs):
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise ValueError
+    return row
+
+
+def _verify(row):
+    if not isinstance(row, dict):
+        raise ValueError
+    op = row.get("op")
+    if op not in ("link", "unlink", "describe"):
+        raise ValueError
+    fields = PIN | (DESCRIPTION if op == "describe" else TARGET)
+    if set(row) != fields | {"op"} or not all(_text(row[key]) for key in fields - {"tags", "dependencies"}):
+        raise ValueError
+    path, ident = row["path"], row["id"]
+    if (not path or not ident or not logo.path_allowed(path, "projects") or
+            not path.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")) or
+            not DIGEST.fullmatch(row["sha256"]) or (row["episode"] and not row["work"])):
+        raise ValueError
+    if path.startswith("_visual/"):
+        if not re.fullmatch("[0-9a-f]{32}", row["uid"]) or not logo.VISUAL_ORIGINAL.fullmatch(path):
+            raise ValueError
+    elif row["uid"] or re.match(r"^[a-z0-9-]+/latest/", path):
+        raise ValueError
+    # 从原件路径反推设计身份和稿号，防止把同名前缀或别的画幅当成目标。
+    parts = path.split("/")
+    if parts[0] == "_visual":
+        identity, version = "/".join(parts[:-2]), parts[-2]
+    elif parts[-2] in {"concepts", "assets"}:
+        if op != "describe":
+            raise ValueError
+        identity, version = path.rsplit(".", 1)[0], ""
+    elif len(parts) >= 4 and parts[-3] == "covers":
+        identity, version = "/".join(parts[:-1]), ""
+    elif parts[1] in {"icons", "taglines", "motions"}:
+        identity, version = "/".join(parts[:-2]), parts[-2]
+    elif parts[1] == "directions":
+        identity, version = parts[0] + "/logo", parts[2][0] + "-" + parts[3]
+    elif parts[1] == "releases":
+        identity, version = parts[0] + "/logo", parts[2]
+    else:
+        raise ValueError
+    if (ident, row["version"]) != (identity, version):
+        raise ValueError
+    deps = row["dependencies"]
+    if not isinstance(deps, dict) or not all(_text(k) and _text(v) and DIGEST.fullmatch(v) for k, v in deps.items()):
+        raise ValueError
+    if op == "describe":
+        if (row["state"] not in ("", "active", "archived", "disabled") or not isinstance(row["tags"], list)
+                or any(not _text(t) or not t for t in row["tags"]) or (row["uid"] and row["work"])):
+            raise ValueError
+    elif not row["work"]:
+        raise ValueError
+
+
+STOPPED = {"disabled", "archived"}
+
+
+def _scope_matches(owner, row):
+    """作品专用设计可在本作品复用；已指定分集时还须同集。"""
+    return (not owner.get("work") or (owner["work"] == row["work"] and
+            (not owner.get("episode") or owner["episode"] == row["episode"])))
+
+
+def _permitted_at_link(previous, row):
+    return previous.get("state") not in STOPPED and _scope_matches(previous, row)
+
+
+def _events(blob):
+    if blob and not blob.endswith(b"\n"):
+        raise ValueError("记录末尾不完整")
+    for line in blob.decode("utf-8").splitlines():
+        row = json.loads(line, object_pairs_hook=_unique)
+        _verify(row)
+        yield row
+
+
+def _records(blob, visit=None):
+    links, descriptions = {}, {}
+    for index, row in enumerate(_events(blob)):
+        if visit:
+            visit(index, row, descriptions.get(row["id"], {}))
+        if row["op"] == "describe":
+            descriptions[row["id"]] = row
+        else:
+            key = tuple(row[k] for k in ("id", "work", "episode", "frame", "cut", "path", "sha256"))
+            if row["op"] == "link":
+                if key in links and row != links[key]:
+                    raise ValueError("相同原件的依赖发生变化，请核实并先解除旧引用")
+                links[key] = row
+            elif key in links and dict(row, op="link") == links[key]:
+                del links[key]
+            else:
+                raise ValueError("找不到对应引用")
+    return list(descriptions.values()) + list(links.values())
+
+
+def _read(staged=False):
+    path = logo.PROJECTS / LOG
+    if staged:
+        return logo.staged_bytes(path) or b""
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise logo.LogoError("设计引用须为普通文件")
+    blob = path.read_bytes() if path.exists() else b""
+    head = logo.head_bytes(path) or b""
+    index = logo.staged_bytes(path) or b""
+    if not index.startswith(head) or not blob.startswith(index):
+        raise logo.LogoError("设计引用历史已缺失或有改动，请先恢复原记录")
+    return blob
+
+
+def _same(row, file):
+    return (file is not None and not file.get("missing") and file["version"] == row["version"]
+            and file.get("sha256") == row["sha256"] and file.get("dependencies", {}) == row["dependencies"])
+
+
+def enrich(items, warnings, project):
+    by_id = {i["id"]: i for i in items}
+    rejected = []
+
+    def inspect(index, row, previous):
+        if row["op"] == "link" and not _permitted_at_link(previous, row):
+            rejected.append(row)
+
+    try:
+        rows = _records(_read(), visit=inspect)
+    except (ValueError, OSError, RecursionError, logo.LogoError):
+        warnings.append("设计引用记录无法核实，未采用任何检索注记或引用")
+        for item in items:
+            item["state"] = "issue"
+        return []
+    unresolved = []
+    for row in rows:
+        item = by_id.get(row["id"])
+        if project and not item:
+            continue
+        file = next((f for f in item["files"] if f["path"] == row["path"]), None) if item else None
+        valid = bool(item and not item.get("history_issue") and item.get("uid", "") == row["uid"]
+                     and _same(row, file))
+        if row["op"] == "link" and valid:
+            # 独立稿的归属随原件冻结。品牌注记只限定登记当时的引用，不倒推旧决定。
+            valid = (not row["uid"] or _scope_matches(item, row)) and not any(row is r for r in rejected)
+        if not valid:
+            warnings.append(f"{row['id']} 的原件、归属或引用状态有变化，请复核")
+            unresolved.append(row)
+        if not item:
+            continue
+        if row["op"] == "link":
+            item.setdefault("links", []).append(dict(row, valid=valid))
+            if not valid:
+                item["link_issue"] = True
+        elif not valid:
+            item["state"] = "issue"
+            item["warnings"].append("原检索注记依据已变化，请核实归属和停用状态后重新登记")
+        else:
+            item.setdefault("tags", []).extend(row["tags"])
+            if row["work"]:
+                item.update(work=row["work"], episode=row["episode"])
+            if row["summary"]:
+                item["summary"] = row["summary"]
+            if row["state"] in STOPPED and item.get("state") != "issue":
+                item["state"] = row["state"]
+    for item in items:
+        links = item.get("links", [])
+        counts = Counter(_target(link) for link in links if link["valid"])
+        for link in links:
+            link["candidates"] = counts[_target(link)] if link["valid"] else 0
+    return unresolved
+
+
+def _target(row):
+    return (row["work"], row["episode"], row["frame"], row["cut"])
+
+
+def _descriptions(blob):
+    result = defaultdict(list)
+    for row in _events(blob):
+        if row["op"] == "describe":
+            result[row["id"]].append(row)
+    return result
+
+
+def ensure_selectable(key, records):
+    """选稿绑定当时的注记次序。先选后停用和先停用再选在同一批提交中也可区分。"""
+    try:
+        blob = _read()
+        _records(blob)
+        entries = _descriptions(blob)["_visual/" + key]
+    except (OSError, ValueError, RecursionError):
+        raise logo.LogoError("设计注记无法核对，请先检查原记录")
+    if entries:
+        row = entries[-1]
+        record = records.get(row["version"])
+        if (not record or record["uid"] != row["uid"] or record["sha256"] != row["sha256"]
+                or row["dependencies"] != {"record.json": record["record_sha256"]}):
+            raise logo.LogoError("请先核对原设计和注记")
+        if row["state"] in STOPPED:
+            raise logo.LogoError("已停用或归档，请核准后用 assets describe 恢复再选稿")
+    return len(entries)
+
+
+def selection_issues(staged, additions):
+    """旧选稿不倒推失效。只核新增决定，不能借旧的活动状态跨过已提交的停用。"""
+    if not additions:
+        return {}
+    issues = {}
+    try:
+        baseline = _descriptions(logo.head_bytes(logo.PROJECTS / LOG) or b"")
+        latest = _descriptions(_read(staged))
+        for ident, added in additions.items():
+            entries = latest[ident]
+            # 补标签等普通注记可先于早已做出的选择单独提交。只有已提交的
+            # 停用或归档才使旧状态不再能证明本次选择，恢复后须有更新的依据。
+            minimum = max((n for n, row in enumerate(baseline[ident], 1)
+                           if row["state"] in STOPPED), default=0)
+            for line in added.splitlines():
+                event = json.loads(line, object_pairs_hook=_unique)
+                marker = event.get("description_index", len(entries))
+                if (type(marker) is not int or not minimum <= marker <= len(entries)
+                        or marker and entries[marker - 1]["state"] in STOPPED):
+                    issues[ident] = f"{ident} 新选稿缺少当时可用的清单状态，请先核准恢复再选稿"
+                    break
+                minimum = marker
+    except (OSError, ValueError, RecursionError, AttributeError, logo.LogoError):
+        return {ident: f"{ident} 无法复核选稿时的清单状态，请核对注记与决定记录" for ident in additions}
+    return issues
+
+
+def _matches_original(row, staged):
+    from asset_previews import snapshot
+    try:
+        raw, deps = snapshot(row["path"], staged=staged)
+        if hashlib.sha256(raw).hexdigest() != row["sha256"] or deps != row["dependencies"]:
+            return False
+        if row["uid"]:
+            cfg = logo.PROJECTS / Path(row["path"]).with_name("record.json")
+            record = json.loads(logo.staged_bytes(cfg) if staged else cfg.read_bytes(), object_pairs_hook=_unique)
+            return (record["uid"] == row["uid"] and record["version"] == row["version"]
+                    and (row["op"] != "link" or _scope_matches(record, row)))
+        return True
+    except (OSError, ValueError, KeyError, TypeError, ET.ParseError, logo.LogoError):
+        return False
+
+
+def check(errors, warnings, staged):
+    try:
+        blob = _read(staged)
+        prior = logo.head_bytes(logo.PROJECTS / LOG) or b""
+        if not blob.startswith(prior):
+            raise ValueError
+        first = prior.count(b"\n")
+        additions = []
+
+        def verify_new(index, row, previous):
+            if index < first or row["op"] == "unlink":
+                return
+            additions.append(row)
+            if not _matches_original(row, staged):
+                errors.append(f"{row['path']} 与新增设计引用不符，请核对原件、依赖与作品归属")
+            if row["op"] == "link":
+                if (not _permitted_at_link(previous, row)
+                        or previous and not _matches_original(previous, staged)):
+                    errors.append(f"{row['id']} 新增引用时已停用、归档或归属无法核对")
+            elif previous.get("state") in STOPPED and not row["state"]:
+                errors.append(f"{row['id']} 恢复时须明确指定清单状态")
+
+        # 先逐行核实新增历史，再只对仍然生效的旧记录报告变更。
+        rows = _records(blob, visit=verify_new)
+        for row in rows:
+            if row not in additions and not _matches_original(row, staged):
+                warnings.append(f"{row['path']} 与原有设计引用不符，请核对")
+    except (OSError, ValueError, RecursionError, logo.LogoError):
+        errors.append(f"{LOG} 记录不完整或格式有误，请核对原件")
+
+
+def _append(old, row):
+    new = old + (json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n").encode()
+    try:
+        _records(new)
+    except (ValueError, RecursionError):
+        raise logo.LogoError("请核对名称、标签及引用。使用单行短文本，分集须同时指定作品。")
+    path = logo.PROJECTS / LOG
+    def verify():
+        if row["op"] != "unlink":
+            from asset_previews import snapshot
+            try:
+                raw, deps = snapshot(row["path"])
+                if hashlib.sha256(raw).hexdigest() != row["sha256"] or deps != row["dependencies"]:
+                    raise ValueError
+            except (OSError, ValueError, ET.ParseError, logo.LogoError):
+                raise logo.LogoError("写入前原件或素材有变化，请重新核对")
+    path.parent.mkdir(exist_ok=True)
+    logo.replace_documents({path: (old or None, new)}, verify_inputs=verify)
+
+
+def change(a):
+    from asset_catalog import collect, one, require_workspace
+
+    require_workspace()
+    old = _read()
+    try:
+        rows = _records(old)
+    except (ValueError, RecursionError):
+        raise logo.LogoError(f"无法核实 {LOG}，请先检查现有记录")
+    target = {key: getattr(a, key, "") for key in TARGET}
+    if a.assets_cmd == "unlink":
+        hits = [r for r in rows if r["op"] == "link" and r["id"] == a.id and
+                all(r[k] == v for k, v in target.items()) and r["path"] == a.file and r["sha256"] == a.sha256]
+        if len(hits) != 1:
+            raise logo.LogoError("请核对原引用的完整设计键、文件、摘要和目标")
+        _append(old, dict(hits[0], op="unlink"))
+        print("已解除指定的设计引用，未删除设计")
+        return
+    item = one(collect(), a.id)
+    if item.get("history_issue"):
+        raise logo.LogoError("原件或选稿历史有变化，请先核对和恢复")
+    if a.assets_cmd == "link":
+        if not (a.version or a.file):
+            raise logo.LogoError("请明确指定原件或稿号")
+        if item["kind"] == "reference" or item.get("state") in ("archived", "disabled", "issue"):
+            raise logo.LogoError("参考素材、已停用、归档或待核对的设计不能直接引用")
+        if not _scope_matches(item, target):
+            raise logo.LogoError("此项有指定作品或分集，请核对范围。跨作品复用应选择共享设计")
+        hits = [f for f in item["files"] if (not a.version or f["version"] == a.version)
+                and (not a.file or f["path"] == a.file)]
+        if len(hits) != 1:
+            raise logo.LogoError("没有唯一原件，请用 assets show 核对后以 --file 指定具体画幅或版式")
+        file = hits[0]
+        if a.sha256 is not None and a.sha256 != file.get("sha256"):
+            raise logo.LogoError("原件摘要已改变，请重新核对")
+        fields = target
+    else:
+        if item.get("uid") and (a.work is not None or a.episode is not None):
+            raise logo.LogoError("独立设计的归属在入库时确定，不能通过检索注记更改")
+        last = next((r for r in rows if r["id"] == item["id"] and r["op"] == "describe"), {})
+        if last and not any(_same(last, f) and last["path"] == f["path"] and last["uid"] == item.get("uid", "")
+                            for f in item["files"]):
+            if a.state is None or (last["work"] and a.work is None) or (last["episode"] and a.episode is None):
+                raise logo.LogoError("原件已变化，请重核并明确指定 --state 及原有作品、分集范围")
+            last = {}
+        fields = {k: getattr(a, k) if getattr(a, k) is not None else last.get(k, [] if k == "tags" else "")
+                  for k in DESCRIPTION}
+        if a.tags is not None:
+            fields["tags"] = list(dict.fromkeys(t.strip() for t in re.split("[,，]", a.tags) if t.strip()))
+        if not any(getattr(a, k) is not None for k in DESCRIPTION):
+            raise logo.LogoError("请指定要更新的标签、用途、归属或清单状态")
+        file = next(iter(item["files"]), {})
+    if not file.get("sha256") or file.get("missing"):
+        raise logo.LogoError("没有可核对的原件")
+    row = dict(op=a.assets_cmd, id=item["id"], uid=item.get("uid", ""), version=file["version"],
+               path=file["path"], sha256=file["sha256"], dependencies=file.get("dependencies", {}), **fields)
+    multiple = row["op"] == "link" and any(
+        link["valid"] and _target(link) == _target(row) and link["path"] != row["path"]
+        for link in item["links"])
+    if multiple:
+        print("同一目标有多稿候选，请核对具体原件，未认定采用稿。")
+    if row in rows:
+        print("已存在相同记录，没有重复写入")
+        return
+    if row["op"] == "link" and any(r["op"] == "link" and all(
+            r[k] == row[k] for k in TARGET | {"id", "path", "sha256"}) for r in rows):
+        raise logo.LogoError("这份原件的依赖或身份已变化，请核实并先解除旧引用")
+    _append(old, row)
+    print(f"已记录 {item['id']} 的{'固定引用（不代表实际采用）' if a.assets_cmd == 'link' else '检索注记'}")
+
+
+def register(sub):
+    p = sub.add_parser("describe", help="补充检索标签、用途、原有品牌资产所属作品或清单状态")
+    p.add_argument("id")
+    for name in ("tags", "summary", "work", "episode"):
+        p.add_argument("--" + name)
+    p.add_argument("--state", choices=("active", "archived", "disabled"))
+    p.set_defaults(fn=change)
+    for name, helptext in (("link", "固定某部作品引用的具体设计原件"), ("unlink", "按原记录解除引用")):
+        p = sub.add_parser(name, help=helptext)
+        p.add_argument("id", help="设计键")
+        for field in sorted(TARGET):
+            p.add_argument("--" + field, required=field == "work", default="")
+        if name == "link":
+            g = p.add_mutually_exclusive_group(required=True)
+            g.add_argument("--version")
+            g.add_argument("--file", help="原件的仓内相对路径")
+        else:
+            p.add_argument("--file", required=True)
+        p.add_argument("--sha256", required=name == "unlink")
+        p.set_defaults(fn=change)

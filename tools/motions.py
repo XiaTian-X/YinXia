@@ -1061,7 +1061,7 @@ def cmd_new(a) -> None:
     for line in series_note(p):
         print(line)
     gi = logo.PROJECTS / ".gitignore"
-    if not gi.exists() or gi.read_bytes() != logo.PROJECTS_GITIGNORE_TEMPLATE.read_bytes():
+    if not logo.known_project_ignore(gi):
         print(f"⚠ {logo.rel(gi)} 还是旧模板，motions/ 下的文件不会被 Git 记录；"
               f"先运行 {logo.cli_prefix()} setup，并在设计仓库提交 .gitignore")
     print(f"请与用户填写 motion.md 的“用途与时长”“动效含义”和“动画说明”，再运行以下命令起稿。\n"
