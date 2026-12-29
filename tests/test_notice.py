@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -186,6 +187,71 @@ class NoticeTest(unittest.TestCase):
             self.check("not-authorized", *job, "--file", str(gif))
             verify.assert_not_called()
 
+    def test_revocation_during_each_settings_read_stops_the_check(self):
+        gif = self.home / "intro.gif"
+        gif.write_bytes(GIF)
+        file_id = notice._file_id
+        for when in (1, 2, 3):
+            with self.subTest(when=when):
+                task = f"task-{when}"
+                job = ["--task", task, *self.job[2:], "--sha256", hashlib.sha256(GIF).hexdigest(),
+                       "--width", "3", "--height", "2"]
+                self.call("updated", "grant", *job)
+                reads = 0
+
+                def interrupt(stream):
+                    nonlocal reads
+                    reads += 1
+                    if reads == when:
+                        with patch.object(notice, "_file_id", file_id):
+                            self.call("updated", "revoke", "--task", task)
+                    return file_id(stream)
+
+                with patch.object(notice, "_file_id", interrupt), patch.object(
+                        notice.gif_check, "_snapshot", wraps=notice.gif_check._snapshot) as snapshot:
+                    result = self.check("not-authorized", *job, "--file", str(gif))
+                self.assertEqual(result, {"status": "not-authorized"})
+                self.assertEqual([c.args[0] for c in snapshot.call_args_list], [self.rules, gif][:when - 1])
+                self.check("not-authorized", *job, "--file", str(gif))
+
+    def test_changed_settings_do_not_become_an_empty_grant_list(self):
+        file_id = notice._file_id
+        for change in ("delete", "rewrite"):
+            with self.subTest(change=change):
+                self.call("updated", "default", "on")
+
+                def interrupt(stream):
+                    if change == "delete":
+                        self.state.unlink()
+                    else:
+                        self.state.write_bytes(self.state.read_bytes() + b" ")
+                    return file_id(stream)
+
+                with patch.object(notice, "_file_id", interrupt):
+                    self.call("stale", "grant", *self.job)
+                self.assertEqual(self.state.exists(), change != "delete")
+                self.check("not-authorized", *self.job)
+
+    def test_special_settings_file_never_blocks_or_gets_replaced(self):
+        self.state.parent.mkdir()
+        os.mkfifo(self.state)
+        for args in (("status",), ("revoke", "--task", "t2")):
+            proc = subprocess.run([str(logo.ROOT / "logo"), "notice", *args], capture_output=True,
+                                  timeout=10, text=True)
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["status"], "unverified")
+            self.assertTrue(self.state.is_fifo())
+
+    def test_independent_restore_needs_original_reference(self):
+        self.call("updated", "default", "on")
+        self.call("updated", "start", *self.own)
+        self.call("updated", "revoke", "--task", "t2")
+        self.call("unknown", "grant", *self.own)
+        self.call("wrong-source", "grant", *self.own, "--basis",
+                  json.dumps(dict(notice.REFERENCE, manifest_sha256=self.pin)))
+        self.restore(*self.own, "--basis", json.dumps(notice.REFERENCE))
+        self.check("evidence", *self.own)
+
     def test_other_home_retains_preference_only(self):
         self.call("updated", "default", "on")
         self.call("updated", "grant", *self.job)
@@ -282,7 +348,7 @@ class NoticeTest(unittest.TestCase):
         ws.write("tools/notice.py", 'raise AssertionError("普通设计不应调用专项")\n')
         ws.write("tools/sitecustomize.py", """import sys
 def audit(event, args):
-    if event == "open" and str(args[0]).endswith("/.yinxia/notice.json"):
+    if event == "open" and str(args[0]).rsplit("/", 1)[-1] == "notice.json":
         raise AssertionError("普通工作不应读写专项设置")
 sys.addaudithook(audit)
 """)

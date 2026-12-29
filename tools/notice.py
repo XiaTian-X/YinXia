@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from pathlib import Path
 
@@ -46,15 +47,44 @@ def _file_id(stream):
     return _digest([info.st_dev, info.st_ino, getattr(info, "st_birthtime", None)])
 
 
+class _SettingsChanged(ValueError):
+    """读取期间设置已变，不能沿用旧决定或当作初次使用。"""
+
+
 def _read(path):
-    if path.parent.is_symlink() or path.is_symlink():
-        raise ValueError("不使用链接配置")
+    # 只在首次打开时允许设置不存在。读取期间不占写锁，撤销可立即替换原件。
     try:
-        with path.open("rb") as stream:
-            file_id = _file_id(stream)
-            data = json.loads(stream.read(), object_pairs_hook=_unique)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
         return {"default": None, "grants": {}}
+    try:
+        directory = os.fstat(parent)
+        try:
+            fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+        except FileNotFoundError:
+            return {"default": None, "grants": {}}
+    finally:
+        os.close(parent)
+
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("本机设置须为普通文件")
+        data = _parse_settings(stream)
+        try:
+            same_dir = os.path.samestat(directory, path.parent.lstat())
+            after = path.lstat()
+        except FileNotFoundError as error:
+            raise _SettingsChanged from error
+        if (not same_dir or not os.path.samestat(before, after) or before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns or before.st_ctime_ns != after.st_ctime_ns):
+            raise _SettingsChanged
+        return data
+
+
+def _parse_settings(stream):
+    file_id = _file_id(stream)
+    data = json.loads(stream.read(), object_pairs_hook=_unique)
     if (not isinstance(data, dict) or set(data) - {"default", "grants", "default_stamp", "file_id"}
             or not {"default", "grants"} <= data.keys()
             or ("file_id" in data and not HEX.fullmatch(str(data["file_id"])))
@@ -66,7 +96,7 @@ def _read(path):
                 (not isinstance(grant, str) or not re.fullmatch(
                     r"(?:off:[0-9a-f]{32}|[0-9a-f]{64}:[0-9a-f]{32}(?::[0-9a-f]{64})?)", grant))):
             raise ValueError("无法识别本机授权")
-    # 同一用户目录内恢复旧副本也不能带回权限。保留偏好、旧任务指纹及撤销标记。
+    # 副本的文件标识改变时只保留偏好、旧任务指纹及撤销标记。无法识别原件整体回滚。
     if data.get("file_id") != file_id:
         data.pop("default_stamp", None)
         for key, grant in data["grants"].items():
@@ -189,6 +219,13 @@ def _review(args, subject, still_authorized):
 
 
 def run(args):
+    try:
+        return _run(args)
+    except _SettingsChanged:
+        return {"status": "not-authorized" if args.action == "check" else "stale"}
+
+
+def _run(args):
     path = Path.home() / ".yinxia" / "notice.json"
     action = args.action
     if action == "status":
@@ -220,8 +257,8 @@ def run(args):
         return _update(path, action, key, fingerprint, getattr(args, "expect", None))
     if not args.rules or bool(args.file) != bool(args.width):
         return {"status": "incomplete"}
-    grant = _read(path)["grants"].get(key)
     local = _local(path)
+    grant = _read(path)["grants"].get(key)
     if not grant or not grant.endswith(":" + local) or grant.split(":")[0] != fingerprint:
         return {"status": "not-authorized"}
 
@@ -267,7 +304,7 @@ def register(cmd):
         group.add_argument("--work", type=_identifier, help="受托作品引用")
         group.add_argument("--independent", action="store_true", help="独立提示设计")
         parser.add_argument("--episode", type=_identifier, help="受托分集引用")
-        parser.add_argument("--basis", help="本集已核准的规范引用 JSON，不能授予权限")
+        parser.add_argument("--basis", help="受托用本集核准的规范引用 JSON。独立任务使用 grant 时须提供原核准引用")
         parser.add_argument("--disabled", action="store_true", help="本次明确停用，不核查或保存")
         parser.add_argument("--asset", type=_identifier, required=True, help="设计对象编号")
         parser.add_argument("--revision", type=_identifier, help="设计稿号")

@@ -36,8 +36,17 @@ def _decode(stream: io.BytesIO, colors: int, pixels: int) -> None:
     width = minimum + 1
     previous = b""
     bits = count = 0
-    payload = (byte for block in _blocks(stream) for byte in block)
-    for byte in payload:
+    blocks = _blocks(stream)
+    block = b""
+    pos = 0
+    while True:
+        if pos == len(block):
+            block = next(blocks, b"")
+            if not block:
+                raise ValueError("GIF 帧缺少 LZW 结束码")
+            pos = 0
+        byte = block[pos]
+        pos += 1
         bits |= byte << count
         count += 8
         while count >= width:
@@ -49,13 +58,10 @@ def _decode(stream: io.BytesIO, colors: int, pixels: int) -> None:
                 width, previous = minimum + 1, b""
                 continue
             if code == clear + 1:
-                # FFmpeg 9.0.2 在结束码恰好对齐时可能补一个零字节。
-                # _blocks 整块读入，流位置不变才说明这个零仍在同一子块内。
-                block_end = stream.tell()
-                extra = next(payload, None)
-                if count == 0 and extra == 0 and stream.tell() == block_end:
-                    extra = next(payload, None)
-                if pixels or extra is not None:
+                # FFmpeg 9.0.2 只在字节对齐时补一个零。当前块已满时，它会单独占下一块。
+                tail = next(blocks, b"") if pos == 255 else block[pos:]
+                bad_padding = bool(tail) and (count != 0 or tail != b"\0")
+                if pixels or bad_padding or next(blocks, None) is not None:
                     raise ValueError("GIF 帧的像素不足或结束码后仍有数据")
                 return
             if code < clear and code >= colors:
@@ -74,7 +80,6 @@ def _decode(stream: io.BytesIO, colors: int, pixels: int) -> None:
                 if len(table) == 1 << width and width < 12:
                     width += 1
             previous = entry
-    raise ValueError("GIF 帧缺少 LZW 结束码")
 
 
 def _inspect(data: bytes) -> dict:

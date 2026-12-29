@@ -55,6 +55,19 @@ class GifCheckTest(unittest.TestCase):
         # 原帧的结束码未对齐，即使多出的字节为零也拒绝。
         self.check(HEADER + FRAME[:10] + bytes.fromhex("02 03 440100 00") + b";", "mismatch")
 
+    def test_ffmpeg_zero_in_a_separate_block_only_after_a_full_block(self):
+        # 清表码、像素和结束码均为 8 位。填满 255 字节后，FFmpeg 将补零写进下一块。
+        frame = HEADER + FRAME[:9] + b"\x86" + bytes(3 * 128) + b"\x07"
+        full = b"\xff" + b"\x80" * 253 + b"\x00\x81"
+        short = b"\xfe" + full[2:]
+        for blocks in (full + b"\0", full + b"\x01\0\0", short + b"\0"):
+            result = self.check(frame + blocks + FRAME + b";", "pass")
+            self.assertEqual(result["actual"]["decoded_frames"], 2)
+        for blocks in (short + b"\x01\0\0", full + b"\x01\x01\0", full + b"\x02\0\0\0",
+                       full + b"\x01\0\x01\0\0", full + b"\x01\0", full[:-2] + b"\x80\x81\x01\0\0"):
+            with self.subTest(tail=blocks[-8:]):
+                self.check(frame + blocks + b";", "mismatch")
+
     def test_wrong_format_or_broken_stream_cannot_pass(self):
         for data in (b"", b"\x89PNG\r\n\x1a\n", HEADER + b";", GIF[:-1], GIF + GIF,
                      HEADER[:10] + bytes(3) + FRAME + b";",  # 无全局色表，也无局部色表

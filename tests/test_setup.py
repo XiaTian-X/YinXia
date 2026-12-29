@@ -64,6 +64,11 @@ class BootstrapTest(unittest.TestCase):
         result = self.ws.logo("status", ok=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("请先运行 ./logo setup", result.stderr)
+        for args in (("notice", "status"), ("verify-gif", "--help")):
+            result = self.ws.logo(*args, ok=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("python3 -m venv .venv", result.stderr)
+            self.assertNotIn("./logo setup", result.stderr)
         self.assertFalse((self.ws.root / ".venv").exists())
         self.assertFalse(self.ws.projects.exists())
 
