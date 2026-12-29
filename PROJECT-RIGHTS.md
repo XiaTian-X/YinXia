@@ -39,9 +39,10 @@
 | .claude/settings.json | 6325509a6bc50fa4bb0fb45f63fc007735e9720be8f37f47f1ea035b7ea1f0c9 | 所选协议范围 |
 | .githooks/pre-commit | 42f90014e7f51d382f341e0ed5d966f1bcb61f71d6a009bf322442e985aee1b1 | 所选协议范围 |
 | .githooks/projects/pre-commit | 509adbaf718410d3cff38b995a1ff80d7632fbf39645f2718170bfac055ab05c | 所选协议范围 |
-| .gitignore | 37d03d4a2cdcde319b47e3e60332e85e1a267e47a3b645756915629878e6d525 | 所选协议范围 |
+| .githooks/projects/pre-merge-commit | 5576388e151c19510e49884f41ee6dd36f1da4de4d0dc08eda0ce2b7a1a66448 | 所选协议范围 |
+| .gitignore | bf52f0165fede1458a44e3369797086ddd67039dddffb2d94a7d72a17569fdb2 | 所选协议范围 |
 | AGENTS.md | 0aedcc167487616928806e8a7b3190e6baf5d608fe03f9c218e6cc4175839963 | 所选协议范围 |
-| README.md | 6a4adde19a950bc4ae4b124d1b7958ef4a2e1cb50f539e7b6ce5969b769b72a5 | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
+| README.md | 58b60df0029df9ee9406061e959f67d8b4beeed3129830e478b066c10ca71d06 | 所选协议范围<br>公开说明：本文件的原创介绍和编排适用宽松许可。页首印夏 r1 图样及其官方项目身份用途单独适用《允夏品牌标识展示许可证》，基准版和本次选用版均为 2026.12.12，公开署名为 夏 Xià。原图、视觉规范、选版授权和历史声明见 README 的“许可与标识”。 |
 | assets/fonts/fonts.toml | f84af726fbc5ad4f4f83797ec3b436c1678bd4af014d7c64df3fe03f44d47cd9 | 所选协议范围<br>公开说明：本仓原创登记与编排采用宽松许可证。各字体软件、名称和上游权利声明按其原有依据保留。 |
 | assets/fonts/inter/LICENSE.txt | 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a | 保留原许可 |
 | assets/fonts/lxgw-pinyin/LICENSE.txt | 5ff4da1dae5c4497d019b0daeeecd4515cab77c478a4088a24a3161fc8f62e49 | 保留原许可 |
@@ -75,10 +76,10 @@
 | templates/visual.gitignore | 59cb4d4e928f31daab86477bf7ed8308354cac7537b64a0c3dac5ce59a1f634f | 所选协议范围 |
 | tests/helpers.py | 358139a8f247e6ab7d84e7a2736d8d552d1eb698b9a6000b54e85e0e32742b89 | 所选协议范围 |
 | tests/parallel.py | e5b1bbbbfcf42970ea3842f5227509c01e453f58c9d9fa9ed44d83ae432c3f57 | 所选协议范围 |
-| tests/test_asset_catalog.py | ec402fff5bde4962ccf79f0b3f585f6bc523a9c1ddf2c0c8ee5f115197e9f7f7 | 所选协议范围 |
-| tests/test_asset_cover_pin.py | 8074a9c746e2578ef4a54953891b6e999a1452fb9495184bb1f406dc9200bdf6 | 所选协议范围 |
-| tests/test_asset_gallery.py | 7738bbb945ad829659f0cc01306f6f43245ae7cdfdac6ff56124a087627a458f | 所选协议范围 |
-| tests/test_asset_sources.py | 2021e7c2065b24c69cf31091d54bb86de00617fc25fdbf91fd93bd772c903376 | 所选协议范围 |
+| tests/test_asset_catalog.py | d72ee7941ce7c8ce4d48b06bf3f883dd380ff149493ec2e9af4ea29df95bdc8c | 所选协议范围 |
+| tests/test_asset_cover_pin.py | f97ae65396e7390e614436b6b04da2bd4740bf90b50c040e1ca29be3c9021ecf | 所选协议范围 |
+| tests/test_asset_gallery.py | 26036446637ea4f7cc9624a753dec0e4bbe7b8f229cdd42dafa80c73eea4fd65 | 所选协议范围 |
+| tests/test_asset_sources.py | 4f8ea34b8df77fd3a3529c279c8e3c9a65799e944c7c19c6f12ce6abca45efd7 | 所选协议范围 |
 | tests/test_cards.py | ff436ad322e1d40972ce88c5692a4ecaf1045fae881c1c674490d2bb758a93a5 | 所选协议范围 |
 | tests/test_covers.py | 8b4085e15ee2d78a687e1d06727c31bb67680214d8a3be02a958a2a44b1f9d46 | 所选协议范围 |
 | tests/test_fonts.py | 1af0c18d0660eb2455bac79a39ce5a72c51d2fc4d2bb080014656bb23d455ec4 | 所选协议范围 |
@@ -98,13 +99,13 @@
 | tests/test_setup.py | bb51f1ba62c306725597de06987e617dd6848e7589cb45a33210b2e6cea25a36 | 所选协议范围 |
 | tests/test_status.py | 256818388ca5a1db92c6c85cedf94f0d318b3466d8a0f62bbfb25545ed6627d3 | 所选协议范围 |
 | tests/test_unit.py | 984814649106bf9aba6b21857bd5f7bff75bb04715259d1b9f2b73438f81de83 | 所选协议范围 |
-| tests/test_visual_library.py | c0598d161aff53300d91ff53e81ed915ad594c79eb753d724e7fc1e2b1d1315a | 所选协议范围 |
+| tests/test_visual_library.py | 2b3969d967d5cf138117ec9d648e842d59e0fdba36d7f076406f5647427f40c2 | 所选协议范围 |
 | tests/test_workflow.py | 24d2e1c84beed9b90efef01fd12cc44be3da320e4d58b27c6f318f8136f6f2dc | 所选协议范围 |
-| tools/asset_catalog.py | a84b4f29fddc7c8b6979b88fb2b8f0782454b56415af305a279f2b4c22f98f18 | 所选协议范围 |
-| tools/asset_gallery.py | 372cef86dd14c42a09e39aa2d27e93bdbf99ddc237a1412002857dfaef9cee9b | 所选协议范围 |
-| tools/asset_links.py | af94fb217611bf7bda4b9fa33e4f8b322787191241a52fb05e40317ae379081f | 所选协议范围 |
-| tools/asset_previews.py | 35fb2b45df40532db58eadbf441e4b017fad1d241c490cf9377f4a7fd254b230 | 所选协议范围 |
-| tools/asset_sources.py | df96f393373f00a8228740d968ee14c3257875fd9f82b0c80efd266d17b6530c | 所选协议范围 |
+| tools/asset_catalog.py | 92960c95c3d9697a0d7bf17fbb10161c955edaec7f4ab8284278e66e8e3deaba | 所选协议范围 |
+| tools/asset_gallery.py | 5e0d31460b405387e55cbbf6b6a7ac5393a3fdc2cc8a2645e6d9799e83fb959d | 所选协议范围 |
+| tools/asset_links.py | 6775170c3c55961233a1a73540cae23789adb6a94116f25057beff1397c32c29 | 所选协议范围 |
+| tools/asset_previews.py | 6b5a2fd311d9c729cb37a5d196d1ba60434229673c110e9968a05f1422a0f453 | 所选协议范围 |
+| tools/asset_sources.py | 5c2fee586d8b0a7411ed90b79e68cc0b7d415f554fb3cf687de02c3dab43c88a | 所选协议范围 |
 | tools/cards.py | 50944a01d6946d03dbeafdfe9665eedd0391ab21e5f6999658e12b870b59f231 | 所选协议范围 |
 | tools/covers.py | 9279e2be1f032180dfe27eb72b183ae22a0f688e7bbad7d58e0518b73424a7ef | 所选协议范围 |
 | tools/gif_check.py | 61f25303efd523e035b39a1c7b184e6db9cb35a8d8afa2a9f09bf6375b00aedd | 所选协议范围 |
@@ -112,7 +113,7 @@
 | tools/icons.py | 0641e2f2f7e7df723cf12a7f796b7299870d49b44f249d53a7eca1a3f7c509fc | 所选协议范围 |
 | tools/importer.py | 8a1e5f9853e9f52f0ff51c78b8f17c11e421a6abec9da9df0ea010ab6e59ed53 | 所选协议范围 |
 | tools/indexing.py | c258cca898e9aae8628a78bcefe65f8e0e3df9b20f90a6f0d6fd9d7c2a0b0774 | 所选协议范围 |
-| tools/logo.py | dd1470b0b377c339a4de22f1c3e83d63813653969b295af9bc949bac2ab3eac9 | 所选协议范围 |
+| tools/logo.py | 78c8953e85d3f153f311a456d99e0e9c2dc815d0d00ea7a986be91e010177287 | 所选协议范围 |
 | tools/motions.py | aeaa117bdb62ce3bb45ef96af59eadd5680265a2b95e0629f9e611e596267f4a | 所选协议范围 |
 | tools/notice.py | a7d0a3d77f542587c322e17193aeb6c8017f40ddf889d23bfe3714f5961438cb | 所选协议范围 |
 | tools/repositories.py | 5256cedb7b8143f2ad9e59d6ab27af4a88dea7cad675984d21778ab67080e79d | 所选协议范围 |
@@ -121,7 +122,7 @@
 | tools/status.py | 41856f7d77e23332a65a42697a84675d2d5e844b0d720209eb89a3918ed6c0ec | 所选协议范围 |
 | tools/svgstyles.py | 444249fc8294dc063a9cefdb14d56c2012e3e7ee598681b4c480d1a3415dafb1 | 所选协议范围 |
 | tools/taglines.py | 022992792288faa0ba997dedb0a55a1c04a519de3aed9c08d5244eacf1f8e745 | 所选协议范围 |
-| tools/visual_library.py | baf97e022876ecce173036279bdc47391979ab3a568fd0311105b7a0151ccc7d | 所选协议范围 |
+| tools/visual_library.py | 9bb9f841a583e27481479e0c7146e20ba4a167ef98b60c8fc78e7a1465697e64 | 所选协议范围 |
 
 范围按列出的内容快照确定。文件名和管理记录不是额外的下游许可条件。
 排除项只表示未由本声明授权，不证明其不在交付物中或无需履行其他条件。

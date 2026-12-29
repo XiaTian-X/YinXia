@@ -29,6 +29,15 @@ class VisualLibraryTest(unittest.TestCase):
     def first(self):
         self.add("bell", "--shared", "--kind", "icon", "--title", "铃声", "--tags", "提示,消息", "--aliases", "铃铛")
 
+    def test_only_untracked_versions_are_labelled_local(self):
+        self.first()
+        self.assertTrue(self.items()[0][0]["files"][0]["untracked"])
+        self.ws.git("projects", "add", ".gitignore", "_visual")
+        self.src.write_text(TRIANGLE.format(c="#ACCDEF"))
+        self.add()
+        rows = self.items()[0][0]["files"]
+        self.assertEqual([f["version"] for f in rows if f.get("untracked")], ["v002"])
+
     def test_shared_versions_selections_and_provenance(self):
         self.first()
         self.select("v001")
@@ -249,6 +258,7 @@ with patch('pathlib.Path.rename', side_effect=OSError('模拟中断')):
         path = self.root / "bell/selections.jsonl"
         event = json.loads(path.read_bytes())
         self.assertEqual(event.pop("description_index", None), 0)
+        event.pop("description_basis")
         for marker in (False, -1, "0"):
             path.write_text(json.dumps(dict(event, description_index=marker)) + "\n")
             self.assertTrue(self.items()[1])

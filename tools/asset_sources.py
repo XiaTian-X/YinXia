@@ -36,7 +36,7 @@ def _item(path: Path, kind: str, title: str, *tags: str) -> dict:
 
 
 def _add(item: dict, path: Path, version: str, label: str, selected=False, source="", tags=(),
-         historical_sha=None) -> None:
+         historical_sha=None, *, frame="") -> None:
     try:
         if path.is_symlink() or not path.is_file():
             item["warnings"].append(f"{_path(path)} 缺少原稿")
@@ -60,26 +60,88 @@ def _add(item: dict, path: Path, version: str, label: str, selected=False, sourc
             "motion": item["kind"] == "motion", "source": source, "tags": list(tags)}
     if historical_sha:
         file.update(historical=True, sha256=historical_sha)
+    if frame:
+        file["frame"] = frame
     item["files"].append(file)
 
 
-def _release_tree(p: logo.Project) -> dict[Path, str]:
-    """只清点本项目的一次 HEAD，不把暂存的新发布、追加版式当成历史稿。"""
-    if not logo.projects_repo_ready():
-        return {}
-    tree = logo.git("ls-tree", "-rz", "HEAD", "--", f"{p.slug}/releases/", f"{p.slug}/decisions/",
-                    check=False, repo="projects")
-    if tree.returncode:
-        if not logo.git("rev-parse", "--verify", "HEAD", check=False, repo="projects").returncode:
-            raise logo.LogoError("无法核对发布历史")
-        return {}
-    blobs = {}
-    for entry in filter(None, tree.stdout.decode().split("\0")):
-        meta, name = entry.split("\t", 1)
-        mode, _, oid = meta.split()
-        if mode in ("100644", "100755"):
-            blobs[logo.PROJECTS / name] = oid
-    return blobs
+class HistoryConflict(ValueError):
+    """原件或登记与已提交、已暂存内容不一致，不能用当前文件替代。"""
+
+
+def _release_tree(folder: Path) -> tuple[dict, dict]:
+    """按品牌或系列清点两棵树。只用 HEAD 判定历史发布，新增暂存稿也要保护。"""
+    scope = _path(folder) + "/"
+    head = logo.git("ls-tree", "-rz", "HEAD", "--", scope, check=False, repo="projects")
+    if head.returncode and not logo.git("rev-parse", "--verify", "HEAD", check=False, repo="projects").returncode:
+        raise HistoryConflict
+    index = logo.git("ls-files", "--stage", "-z", "--", scope, check=False, repo="projects")
+    if index.returncode:
+        raise HistoryConflict
+    prior, staged = {}, {}
+    for tree, result in ((head, prior), (index, staged)):
+        for entry in filter(None, tree.stdout.decode().split("\0")):
+            meta, name = entry.split("\t", 1)
+            mode, middle, end = meta.split()
+            oid = end if tree is head else middle
+            if mode not in ("100644", "100755") or tree is index and end != "0":
+                oid = ""  # 无法核实的类型或存在合并冲突，不能误当作未跟踪文件。
+            result[logo.PROJECTS / name] = oid
+    return prior, staged
+
+
+def brand_history(path: Path, cache: dict) -> tuple[dict, dict]:
+    """缓存只在一次查找、预览或检查内复用。写入前另取两棵树。"""
+    parts = path.relative_to(logo.PROJECTS).parts
+    if parts[0] == "_visual":
+        return {}, {}
+    folder = logo.PROJECTS.joinpath(*parts[:2 if parts[0] == "_series" else 1])
+    if folder not in cache:
+        if not logo.projects_repo_ready():
+            return {}, {}
+        try:
+            cache[folder] = _release_tree(folder)
+        except (OSError, logo.LogoError, ValueError):
+            cache[folder] = None
+    if cache[folder] is None:
+        raise HistoryConflict
+    return cache[folder]
+
+
+def verify_bytes(path: Path, raw: bytes, history: tuple[dict, dict]) -> None:
+    """逐层核对实际读取的字节。原稿须完全一致，已有登记只允许在末尾追加。"""
+    old, indexed = (tree.get(path) for tree in history)
+    if old is None and indexed is None:
+        return
+    name = _path(path)
+    if any(pt.fullmatch(name) for pt in logo.FROZEN_PATTERNS):
+        if not indexed or (old is not None and old != indexed) or not visual_library._matches_blob(raw, indexed):
+            raise HistoryConflict
+    elif any(pt.fullmatch(name) for pt in logo.APPEND_ONLY_PATTERNS):
+        if not indexed or old == "":
+            raise HistoryConflict
+        for oid in dict.fromkeys((indexed, old)):
+            if oid and not visual_library._matches_blob(raw, oid):
+                previous = visual_library._blob(oid)
+                if not raw.startswith(previous) or (path.name == "release.md" and
+                                                     logo.changed_frozen_slogan(previous, raw)):
+                    raise HistoryConflict
+                raw = previous
+
+
+def registrations(path: Path):
+    """仅核对这份原稿对应的既有登记，不要求新建草稿补齐发布材料。"""
+    parts = path.relative_to(logo.PROJECTS).parts
+    if len(parts) < 3:
+        return
+    if parts[-3] == "covers":
+        yield path.parent / "cover.md"
+    elif parts[1] == "releases":
+        yield path.parent.parent / "release.md"
+        yield path.parent.parent / "guide.md"
+    elif parts[1] in {"directions", "icons", "motions", "taglines"}:
+        yield path.parent.parent / (parts[1][:-1] + ".md")
+        yield path.parent / "notes.md"
 
 
 def _document(path: Path, blobs: dict[Path, str]) -> str:
@@ -117,15 +179,10 @@ def _historical(rd: Path, layouts: list[Path], blobs: dict[Path, str]) -> dict[P
     return history if primary in history else {}
 
 
-def _logo(p: logo.Project, state: dict, name: str) -> dict:
+def _logo(p: logo.Project, state: dict, name: str, blobs: dict) -> dict:
     item = _item(p.dir / "logo", "logo", f"{name} Logo", "品牌标志")
     selected, current = state.get("selected_version"), state.get("current_release")
     releases = p.releases()
-    try:
-        blobs = _release_tree(p) if any(rd.name != current for rd in releases) else {}
-    except (OSError, logo.LogoError, UnicodeError):
-        blobs = {}
-        item.setdefault("notices", []).append(f"{p.slug} 无法读取历史发布记录")
     for rd in reversed(releases):
         try:
             base = logo.load_release_meta(rd).get("based_on", "")
@@ -246,7 +303,8 @@ def _cover(group: Path, family: bool) -> dict:
         ratio, dark = covers.design_ratio(path)
         ids = [t for t in targets if platforms[t]["ratio"] == ratio]
         tags = ids + [platforms[t]["name"] for t in ids]
-        _add(item, path, "", ratio + (" · 深色" if dark else ""), any(t in live for t in ids), source, tags)
+        _add(item, path, "", ratio + (" · 深色" if dark else ""), any(t in live for t in ids), source, tags,
+             frame=ratio)
     item["files"].sort(key=lambda f: (not f["selected"], ".dark.svg" in f["path"]))
     return item
 
@@ -285,9 +343,10 @@ def _owners(project: str | None):
                 yield family, path
 
 
-def collect(project: str | None = None) -> tuple[list[dict], list[str]]:
+def collect(project: str | None = None, *, cache=None) -> tuple[list[dict], list[str]]:
     """由 CLI 选仓并核实目录结构后调用。一个对象的登记损坏不影响其他对象。"""
     items, warnings = [], []
+    cache = {} if cache is None else cache
     for family, path in _owners(project):
         folder, slug = path.parent, path.parent.name
         owner = "series:" + slug if family else slug
@@ -310,11 +369,19 @@ def collect(project: str | None = None) -> tuple[list[dict], list[str]]:
             state = {}
             issue = f"{_path(path)} 无法核实项目或系列配置"
             warnings.append(issue)
+        try:
+            head, index = brand_history(path, cache)
+        except HistoryConflict:
+            head, index = {}, {}
+            warnings.append(f"{owner} 无法核对已提交和已暂存的原稿")
         found = []
         try:
             if not family:
                 p = logo.Project(slug)
-                mark = _logo(p, state, name)
+                # 派生稿分组也要找回工作树缺失的目录，复用本次项目实例的两份清点结果。
+                p.committed_artwork = {f for f in head if f.suffix in {".toml", ".svg"}}
+                p._indexed_artwork = {f for f in index if f.suffix in {".toml", ".svg"}}
+                mark = _logo(p, state, name, head)
                 warnings.extend(mark.get("notices", []))
                 if mark["files"] or mark["warnings"]:
                     found.append(mark)
@@ -329,6 +396,11 @@ def collect(project: str | None = None) -> tuple[list[dict], list[str]]:
             warnings.append(f"{owner} 部分原稿无法读取，请核对登记与文件")
         for item in found:
             item.update(project=owner, name=name)
+            if cache.get(folder) is not None:
+                for file in item["files"]:
+                    original = logo.PROJECTS / file["path"]
+                    if original not in index and original not in head:
+                        file["untracked"] = True
             if issue:
                 item["warnings"].append(issue)
                 item["state"] = "issue"

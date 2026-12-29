@@ -15,7 +15,7 @@ _LINK = "work episode frame cut path sha256 version"
 
 
 def _file(row: dict) -> dict:
-    result = _fields(row, "path version title label selected released historical motion source rights tags sha256 size "
+    result = _fields(row, "path version title label frame untracked selected released historical motion source rights tags sha256 size "
                           "colors missing updated matched matched_owner matched_links pinned hit_reason search preview_error")
     # 只给浏览器分配缓存图地址。原件路径即使碰巧像网址也只作文字。
     for field, ext in (("thumb", "png"), ("animation", "gif")):
@@ -27,7 +27,7 @@ def _file(row: dict) -> dict:
 
 def _item(row: dict) -> dict:
     result = _fields(row, "id title kind project name work episode shared tags summary rights uid "
-                          "state link_issue warnings updated search owner_search platforms live_on")
+                          "state link_issue matched_issues history_only pin_hint warnings updated search owner_search platforms live_on")
     result["files"] = [_file(f) for f in row["files"]]
     result["links"] = [_fields(link, _LINK + " valid search candidates")
                        for link in row.get("links", [])]
@@ -41,6 +41,7 @@ def render(data: dict) -> str:
     view = _fields(data, "repository warnings generated total sort")
     view.update(kinds=KINDS, states=STATES)
     view["items"] = [_item(row) for row in data["items"]]
+    view["orphan_issues"] = [_item(row) for row in data.get("orphan_issues", [])]
     shown = {item["id"] for item in view["items"]}
     view["unresolved"] = [_fields(link, _LINK) for link in data.get("unresolved", [])
                           if link["op"] == "link" and link["id"] not in shown]
@@ -248,14 +249,14 @@ _BODY = r"""
 _SEARCH = r"""
 const {kinds, states} = data;
 const join = (...parts) => parts.filter(Boolean).join(" · ");
-const targetName = l => join(l.work, l.episode, l.frame, l.cut);
+const targetName = l => join(l.work, l.episode, l.frame && "画幅 " + l.frame, l.cut && "剪辑版 " + l.cut);
 const norm = s => s.normalize("NFKC").toLowerCase();
 const compare = new Intl.Collator("zh", {numeric:true}).compare;
 // 检索的最小单位是一份稿及其有效引用。空设计保留一项占位以便发现缺损。
 // 作品名为单行文本，使用换行符区分共享筛选和任何真实名称。
 const works = new Set(), episodes = new Set(), frames = new Set(), cuts = new Set();
 const sharedOnly = "\n", names = Object.create(null);
-const rows = data.items.map(item => {
+const rows = data.items.concat(data.orphan_issues).map(item => {
   const project = item.project && !item.uid ? "\n" + item.project : "";
   if (project) {
     names[project] = join(item.project.startsWith("series:") ? "系列" : "品牌", item.name !== item.project && item.name, item.project);
@@ -275,7 +276,9 @@ const rows = data.items.map(item => {
     const allowed = f?.matched_links && new Set(f.matched_links.map(j => item.links[j]));
     const scopes = allowed ? links.filter(l => allowed.has(l)) : links;
     if (f?.matched !== false) {
-      if (f?.matched_owner !== false) { works.add(item.work); episodes.add(item.episode); frames.add(f?.label); }
+      if (f?.matched_owner !== false && !item.history_only) {
+        works.add(item.work); episodes.add(item.episode); frames.add(f?.frame); frames.add(f?.label);
+      }
       for (const s of scopes) {
         works.add(s.work); episodes.add(s.episode); frames.add(s.frame); cuts.add(s.cut);
       }
@@ -284,7 +287,12 @@ const rows = data.items.map(item => {
             search:(item.search ?? norm(join(item.title, item.id, item.project))) + " " +
                    (f?.search ?? norm(join(f?.version, f?.label, f?.path)))};
   });
-  return {item, files, project, invalid};
+  // 原路径可能已被新稿占用。待核记录单独匹配，绝不附着在同路径的稿件上。
+  const issues = item.matched_issues ? item.matched_issues.map(n => item.links[n]) : [...invalid];
+  for (const s of issues) {
+    works.add(s.work); episodes.add(s.episode); frames.add(s.frame); cuts.add(s.cut);
+  }
+  return {item, files, project, invalid:new Set(issues)};
 });
 function displayState(item, f) {
   if (item.state === "issue" && item.kind === "logo" && f?.released)
@@ -295,8 +303,7 @@ function displayState(item, f) {
 function hasState(item, f, state) {
   const actual = displayState(item, f);
   return state === actual || (state === "selected" && actual === "released" && f.selected) ||
-    (state === "released" && actual === "historical") ||
-    (state === "issue" && (item.link_issue || item.state === "issue"));
+    (state === "released" && actual === "historical");
 }
 function query({q="", kind, work="", episode, frame, cut, linked, state, motion, order}) {
   const text = norm(q).trim();
@@ -305,11 +312,26 @@ function query({q="", kind, work="", episode, frame, cut, linked, state, motion,
   const target = byProject || work === sharedOnly ? "" : work;
   const scoped = target || episode || linked || frame || cut;
   const inScope = s => (!target || target === s.work) && (!episode || episode === s.episode);
+  const matches = (l, rest) => inScope(l) && (!frame || l.frame === frame) &&
+    (!cut || l.cut === cut) && rest.every(w => (l.search ?? norm(join(l.work,l.episode,l.frame,l.cut))).includes(w));
   const result = [];
   for (const row of rows) {
     const {item, files} = row;
     if (kind && item.kind !== kind || work === sharedOnly && !item.shared ||
         byProject && work !== row.project) continue;
+    const issues = [...row.invalid].filter(l => {
+      const common = join(item.search, norm(join(l.path, l.version)));
+      return matches(l, words.filter(w => !common.includes(w)));
+    });
+    if (item.history_only || state === "issue" && item.link_issue && (issues.length || scoped || item.state !== "issue")) {
+      if (state && state !== "issue" || linked || !issues.length ||
+          (!state && data.orphan_issues.includes(item)) ||
+          (motion && (item.uid || item.kind === "unknown" || (item.kind === "motion") !== (motion === "yes")))) continue;
+      const first = {f:null, i:0, updated:"", links:[], targets:[], reason:"原引用待核"};
+      result.push({...row, item:{...item, state:"issue", files:[], links:issues, history_only:true}, title:item.title,
+                   files:[first], hits:[first], first, invalid:new Set(issues), rank:7});
+      continue;
+    }
     const hits = [];
     for (const v of files) {
       const {f, scopes, search} = v;
@@ -317,9 +339,8 @@ function query({q="", kind, work="", episode, frame, cut, linked, state, motion,
       if (motion && (!f || Boolean(f.motion) !== (motion === "yes"))) continue;
       const rest = words.filter(w => !search.includes(w));
       const owner = !linked && !cut && f?.matched_owner !== false && inScope(item) &&
-        (!frame || frame === f?.label) && rest.every(w => item.owner_search?.includes(w));
-      const targets = scopes.filter(l => inScope(l) && (!frame || l.frame === frame) &&
-        (!cut || l.cut === cut) && rest.every(w => (l.search ?? norm(targetName(l))).includes(w)));
+        (!frame || frame === f?.frame || frame === f?.label) && rest.every(w => item.owner_search?.includes(w));
+      const targets = scopes.filter(l => matches(l, rest));
       if (!owner && !targets.length) continue;
       const pinned = targets.length > 0 && Boolean(scoped || !owner || f?.pinned);
       let reason = "";
@@ -337,7 +358,10 @@ function query({q="", kind, work="", episode, frame, cut, linked, state, motion,
       const exact = text && [title, item.id, item.id.split("/").pop()].some(t => norm(t) === text);
       const rank = 8 * Number(["disabled","archived"].includes(item.state)) + 4 * Number(!hits[0].pinned) +
                    2 * Number(!exact) + Number(!hits[0].f?.selected);
-      result.push({...row, title, hits, first:hits[0], rank});
+      const otherPin = !scoped && (text || item.pin_hint) &&
+        files.some(v => v.f !== hits[0].f && v.links.length);
+      result.push({...row, title, hits, first:hits[0], rank, otherPin,
+                   invalid:new Set(linked ? [] : issues)});
     }
   }
   if (order === "recent") result.sort((a,b) => b.first.updated.localeCompare(a.first.updated));
@@ -381,7 +405,7 @@ if (data.warnings?.length || data.unresolved.length) {
   warnings(alerts, data.warnings);
   for (const l of data.unresolved) alerts.append(oldReference(l));
 }
-addOptions(el("kind"), data.items.map(item => item.kind), kinds);
+addOptions(el("kind"), rows.map(row => row.item.kind), kinds);
 if (data.items.some(x => x.shared)) el("work").add(new Option("共享设计", sharedOnly));
 addOptions(el("work"), works, names);
 addOptions(el("episode"), episodes);
@@ -426,14 +450,17 @@ function card(row) {
   const state = displayState(item, f);
   const tone = state === "issue" ? "alert" : ["selected","released"].includes(state) ? "chosen" : "";
   if (state !== "reference") title.append(make("span", "state " + tone, states[state]));
-  info.append(title, make("span", "meta truncate", join(kinds[item.kind] || item.kind, ownership(item))));
+  const context = item.history_only ? targetName([...row.invalid][0]) : ownership(item);
+  info.append(title, make("span", "meta truncate", join(kinds[item.kind] || item.kind, context)));
   const version = join(f?.version, f?.label) || f?.path?.split("/").pop() || item.id;
   const extra = el("order").value === "recent" ? updated.slice(0,10) :
     (item.files.length > 1 ? "共 " + item.files.length + " 份" : "");
   info.append(make("span", "meta truncate", join(version, extra)));
+  if (f?.untracked) info.append(make("span", "meta", "仅本地（未跟踪）"));
+  if (row.otherPin) info.append(make("span", "meta", "另有固定稿，请按作品和分集筛选，选择“仅看引用”。"));
   const multi = row.hits.some(h => h.targets.some(l => l.candidates > 1));
   const hint = join(reason, multi && !reason.includes("多稿候选") && "多稿候选",
-                    row.invalid.size && "引用待核对");
+                    !item.history_only && row.invalid.size && "引用待核对");
   if (hint) info.append(make("span", multi || row.invalid.size ? "meta alert" : "meta chosen", hint));
   b.append(canvas, info);
   return b;
@@ -475,7 +502,7 @@ function refresh() {
   const found = query(Object.fromEntries([...filters, el("q"), el("order")].map(s => [s.id, s.value])));
   const design = found.filter(r => r.item.kind !== "reference");
   const refs = found.filter(r => r.item.kind === "reference");
-  const limit = data.total > rows.length ? "快照收录前 " + rows.length + " 项" : "";
+  const limit = data.total > data.items.length ? "快照收录前 " + data.items.length + " 项" : "";
   el("count").textContent = join(design.length + " 项设计", refs.length && refs.length + " 份参考", limit);
   el("results").replaceChildren();
   section(design, refs.length ? "设计" : "");
@@ -524,6 +551,14 @@ function oldReference(l) {
 function describe({item, invalid}, {f, links, updated}, hit) {
   const info = el("info");
   info.replaceChildren();
+  if (item.history_only) {
+    info.append(make("p", "warning", "原引用待核，仅显示登记时的证据。"));
+    const record = make("dl");
+    field(record, "设计编号", item.id, true);
+    info.append(record);
+    for (const l of invalid) info.append(oldReference(l));
+    return;
+  }
   warnings(info, item.warnings);
   if (item.kind === "reference") info.append(make("p", "warning", "仅作参考，使用前请另核来源与许可。"));
   if (invalid.size) info.append(make("p", "warning", "有引用待核对，原记录单列在下方。"));
@@ -542,7 +577,8 @@ function describe({item, invalid}, {f, links, updated}, hit) {
     const current = make("dl");
     const choice = item.kind === "reference" ? "" : f.historical ? "历史发布" :
       f.released ? "当前发布" : f.selected ? "本方已选" : "未选";
-    field(current, "当前稿件", join(f.version, f.label, choice, f.missing && "原件待核对"));
+    field(current, "当前稿件", join(f.version, f.label, choice, f.missing && "原件待核对",
+                                    f.untracked && "仅本地（未跟踪）"));
     const matches = new Set(hit?.targets);
     field(current, "本稿引用", links.map(l => join(hit?.pinned && matches.has(l) && "匹配",
       targetName(l), l.candidates > 1 && "多稿候选（" + l.candidates + " 份）")).join("\n"));
@@ -615,7 +651,10 @@ el("dark").onclick = () => {
   el("dark").textContent = dark ? "浅色底" : "深色底";
 };
 el("close").onclick = () => dialog.close();
-dialog.onclose = () => poster.replaceChildren();
+dialog.onclose = () => {
+  // 关闭事件可能在下一稿打开后才送达。
+  if (!dialog.open) poster.replaceChildren();
+};
 el("clear").onclick = reset;
 let timer;
 el("q").oninput = () => { clearTimeout(timer); timer = setTimeout(refresh, 90); };

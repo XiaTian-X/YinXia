@@ -1,0 +1,10 @@
+#!/bin/bash
+# Git 自动创建合并提交时，只对带入视觉引用或选稿的合并复用原提交检查。
+set -eu
+if git diff --cached --quiet HEAD -- _visual/links.jsonl ':(glob)_visual/*/selections.jsonl'; then
+    exit 0
+else
+    result=$?
+    if [[ "$result" != 1 ]]; then exit "$result"; fi
+fi
+exec "$(dirname "$0")/pre-commit"

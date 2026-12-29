@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import unittest
 
-from helpers import PRIMARY, TRIANGLE, Workspace
+from helpers import PRIMARY, TRIANGLE, Workspace, fill_doc
 
 
 class AssetCatalogTest(unittest.TestCase):
@@ -259,6 +259,8 @@ class AssetCatalogTest(unittest.TestCase):
         pin = json.loads(self.log.read_text())
         self.assets("select", "rain", "v001", "--decision", "原先选择")
         self.assets("describe", "rain", "--state", "disabled")
+        self.ws.git("projects", "add", ".gitignore", "_visual/links.jsonl", "_visual/rain/v001")
+        self.assertNotEqual(self.ws.commit("projects", "漏掉停用前的选择", add=False).returncode, 0)
         r = self.ws.commit("projects", "先选后停")
         self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
         self.assets("unlink", pin["id"], *self.target, "--file", pin["path"], "--sha256", pin["sha256"])
@@ -274,6 +276,173 @@ class AssetCatalogTest(unittest.TestCase):
         self.assets("select", "rain", "v002", "--decision", "已恢复")
         self.assets(*self.link)
         self.assertEqual(self.ws.commit("projects", "恢复后选择").returncode, 0)
+
+    def tag_on_branch(self, key):
+        """保留补标签分支的新增行，另一分支从同一份记录继续。"""
+        base = self.log.read_bytes()
+        self.assets("describe", key, "--tags", "阵雨")
+        tag = self.log.read_bytes()[len(base):]
+        self.log.write_bytes(base)
+        return tag
+
+    def test_merged_tag_cannot_restore_a_disabled_design(self):
+        self.first()
+        self.assets("add", "sun", str(self.svg), "--shared", "--kind", "icon", "--title", "晴",
+                    "--origin", "绘制", "--rights", "仅样本")
+        self.assets("describe", "rain", "--state", "active")
+        self.assertEqual(self.ws.commit("projects", "正常使用").returncode, 0)
+        tag = self.tag_on_branch("rain")
+        self.assets("describe", "rain", "--state", "disabled")
+        self.assertEqual(self.ws.commit("projects", "停用").returncode, 0)
+        self.log.write_bytes(self.log.read_bytes() + tag)
+        self.assertEqual(self.query("show", "sun")["items"][0]["state"], "draft")
+        self.assertEqual(self.query("show", "rain")["items"][0]["state"], "issue")
+        self.assets(*self.link, ok=False)
+        self.assets("select", "rain", "v001", "--decision", "误用旧状态", ok=False)
+        self.assertNotEqual(self.ws.commit("projects", "合入旧标签").returncode, 0)
+
+    def test_merged_tag_cannot_restore_a_previous_owner(self):
+        self.ws.new_project()
+        self.ws.new_version()
+        self.assets("init")
+        self.assets("describe", "demo/logo", "--work", "甲")
+        self.assertEqual(self.ws.commit("projects", "原归属").returncode, 0)
+        tag = self.tag_on_branch("demo/logo")
+        self.assets("describe", "demo/logo", "--work", "乙")
+        self.log.write_bytes(self.log.read_bytes() + tag)
+        self.assets("link", "demo/logo", "--version", "A-v001", "--work", "甲", ok=False)
+        self.assertNotEqual(self.ws.commit("projects", "误合并旧归属").returncode, 0)
+
+    def test_legacy_description_is_only_trusted_as_committed_history(self):
+        from unittest.mock import patch
+        from helpers import logo
+        import asset_links
+
+        self.first()
+        item = self.query("show", "rain")["items"][0]
+        self.assets("describe", "rain", "--state", "active", "--tags", "旧标签")
+        current = json.loads(self.log.read_bytes())
+        current.pop("previous", None)
+        legacy = (json.dumps(current, ensure_ascii=False) + "\n").encode()
+        self.log.write_bytes(legacy)
+        # 同样的旧格式，已提交时保留原意，新加时不能剥掉前序依据冒充历史。
+        with (patch.object(logo, "PROJECTS", self.ws.projects),
+              patch.object(logo, "head_bytes", return_value=legacy),
+              patch.object(logo, "staged_bytes", return_value=legacy)):
+            asset_links.enrich([item], [], None)
+        self.assertIn("旧标签", item["tags"])
+        self.assertEqual(item["state"], "draft")
+        self.assets(*self.link, ok=False)
+        self.assets("select", "rain", "v001", "--decision", "伪旧行", ok=False)
+        self.assertNotEqual(self.ws.commit("projects", "新增无前序的旧格式").returncode, 0)
+
+    @unittest.skipUnless(shutil.which("resvg"), "需要 resvg")
+    def test_merged_link_respects_native_cover_archive_and_index(self):
+        from test_workflow import prepare_release
+
+        ws = self.ws
+        ws.new_project()
+        ws.new_version()
+        prepare_release(ws)
+        key = "demo/covers/001-spring"
+        link = ("link", key, "--file", key + "/9x16.svg", "--work", "甲", "--cut")
+        status = ("cover", "status", "demo", "001")
+        ws.logo("cover", "new", "demo", "spring", "--platforms", "douyin")
+        fill_doc(ws.projects / key / "cover.md")
+        ws.logo("index")
+        self.assets("init")
+        self.assets(*link, "a")
+        self.assertEqual(ws.commit("projects", "封面及原有引用").returncode, 0)
+        original = self.log.read_bytes()
+        self.assets(*link, "b")
+        merged = self.log.read_bytes()
+        ws.logo(*status, "archived")
+        ws.git("projects", "add", "-A")
+        ws.logo(*status, "draft")
+        self.assertNotEqual(ws.commit("projects", "暂存的是归档封面", add=False).returncode, 0)
+
+        self.log.write_bytes(original)
+        ws.logo(*status, "archived")
+        self.assertEqual(ws.commit("projects", "仅归档").returncode, 0)
+        self.log.write_bytes(merged)
+        item = self.query("show", key)["items"][0]
+        self.assertEqual({r["cut"]: r["valid"] for r in item["links"]}, {"a": True, "b": False})
+        self.assertNotEqual(ws.commit("projects", "合入归档前另一分支的新增引用").returncode, 0)
+        ws.git("projects", "restore", "--staged", "--worktree", "_visual/links.jsonl")
+        old = json.loads(original)
+        self.assets("unlink", key, "--work", "甲", "--cut", "a", "--file", old["path"], "--sha256", old["sha256"])
+        self.assertEqual(ws.commit("projects", "归档后解除旧引用").returncode, 0)
+        ws.logo(*status, "draft")
+        self.assets(*link, "b")
+        self.assertEqual(ws.commit("projects", "封面恢复后重新引用").returncode, 0)
+
+    def test_archive_requires_the_selection_prefix(self):
+        self.first()
+        self.assertEqual(self.ws.commit("projects", "首稿").returncode, 0)
+        self.assets("select", "rain", "v001", "--decision", "原选择")
+        self.assets("describe", "rain", "--state", "archived")
+        self.ws.git("projects", "add", "_visual/links.jsonl")
+        self.assertNotEqual(self.ws.commit("projects", "漏掉归档前的选择", add=False).returncode, 0)
+        self.assertEqual(self.ws.commit("projects", "连同选择一起归档").returncode, 0)
+
+    @unittest.skipUnless(shutil.which("resvg"), "需要 resvg")
+    def test_automatic_merge_checks_visual_changes_and_keeps_native_archive(self):
+        from test_workflow import prepare_release
+
+        ws = self.ws
+        ws.new_project()
+        ws.new_version()
+        prepare_release(ws)
+        ws.logo("cover", "new", "demo", "spring", "--platforms", "douyin")
+        key = "demo/covers/001-spring"
+        fill_doc(ws.projects / key / "cover.md")
+        ws.logo("index")
+        self.assets("init")
+        self.assertEqual(ws.commit("projects", "封面").returncode, 0)
+        ws.git("projects", "switch", "-c", "trial")
+        self.assets("link", key, "--file", key + "/9x16.svg", "--work", "试排")
+        self.assertEqual(ws.commit("projects", "另一分支引用").returncode, 0)
+        ws.git("projects", "switch", "main")
+        status = ("cover", "status", "demo", "001")
+        ws.logo(*status, "archived")
+        self.assertEqual(ws.commit("projects", "归档").returncode, 0)
+        head = ws.git("projects", "rev-parse", "HEAD").stdout
+        merge = ("projects", "merge", "--no-ff", "--no-edit", "trial")
+        r = ws.git(*merge, ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("归档", r.stdout + r.stderr)
+        self.assertEqual(ws.git("projects", "rev-parse", "HEAD").stdout, head)
+        ws.git("projects", "merge", "--abort")
+        ws.logo(*status, "draft")
+        self.assertEqual(ws.commit("projects", "经确认恢复").returncode, 0)
+        checked = ws.git(*merge)
+        self.assertIn("检查通过", checked.stdout + checked.stderr)
+        self.assertEqual(self.query("find", "--linked", "--work", "试排")["total"], 1)
+
+    def test_ordinary_brand_merge_does_not_start_visual_checks(self):
+        ws = self.ws
+        ws.git("projects", "switch", "-c", "other")
+        ws.new_project()
+        ws.git("projects", "switch", "main")
+        merged = ws.git("projects", "merge", "--no-ff", "--no-edit", "other")
+        self.assertNotIn("检查通过", merged.stdout + merged.stderr)
+        self.assertFalse((ws.projects / "_visual").exists())
+
+    def test_empty_archive_prefix_excludes_merged_choice_but_allows_new_choice(self):
+        self.first()
+        self.assets("select", "rain", "v001", "--decision", "另一分支的选择")
+        selections = self.log.parent / "rain/selections.jsonl"
+        old = selections.read_bytes()
+        selections.unlink()
+        self.assets("describe", "rain", "--state", "archived")
+        selections.write_bytes(old)
+        self.assertEqual(self.query("show", "rain")["items"][0]["state"], "issue")
+        self.assertNotEqual(self.ws.commit("projects", "合入另一分支的选择").returncode, 0)
+        self.ws.git("projects", "restore", "--staged", "_visual/rain/selections.jsonl")
+        selections.unlink()
+        self.assets("describe", "rain", "--state", "active")
+        self.assets("select", "rain", "v001", "--decision", "恢复后新选")
+        self.assertEqual(self.ws.commit("projects", "归档再恢复后选择").returncode, 0)
 
     def test_injected_link_in_inactive_period_and_stale_selection(self):
         self.first()
@@ -315,6 +484,28 @@ class AssetCatalogTest(unittest.TestCase):
         self.assertEqual(self.query("find", "--linked", "--work", "甲")["total"], 1)
         self.assets("link", "demo/logo", "--work", "甲", "--version", "A-v001", ok=False)
         self.assets("link", "demo/logo", "--work", "乙", "--episode", "EP01", "--version", "A-v001")
+
+    def test_same_index_in_another_branch_cannot_supply_a_new_decision(self):
+        self.first()
+        self.assets("describe", "rain", "--tags", "春季")
+        self.assets("describe", "rain", "--tags", "夏季")
+        self.assets("select", "rain", "v001", "--decision", "标签分支的选择")
+        path = self.log.parent / "rain/selections.jsonl"
+        choice = path.read_bytes()
+        self.assertEqual(json.loads(choice)["description_index"], 2)
+        path.unlink()
+        self.log.unlink()
+        self.assets("describe", "rain", "--state", "disabled")
+        self.assets("describe", "rain", "--state", "active")
+        self.assertEqual(self.ws.commit("projects", "另一分支已停用后恢复").returncode, 0)
+        path.write_bytes(choice)
+        item = self.query("show", "rain")["items"][0]
+        self.assertEqual(item["state"], "issue")
+        self.assertFalse(item["files"][0]["selected"])
+        self.assets(*self.link, ok=False)
+        result = self.ws.commit("projects", "同序号的另一条历史")
+        self.assertIn("新选稿", result.stdout + result.stderr)
+        self.assertNotEqual(result.returncode, 0)
 
     def test_merged_selection_during_suspension_is_not_current(self):
         self.first()

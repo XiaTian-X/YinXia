@@ -242,6 +242,9 @@ def _selected(log: bytes, records: dict) -> set[str]:
         marker = event.pop("description_index", 0)  # 旧记录没有注记序号
         if type(marker) is not int or marker < 0:
             raise logo.LogoError("选定记录的注记序号无效")
+        if "description_basis" in event and not re.fullmatch(
+                r"[0-9a-f]{64}", _line(event.pop("description_basis"), "选稿注记依据")):
+            raise logo.LogoError("选定记录的注记依据无效")
         record = records.get(_line(event.get("version"), "选定版本"))
         if not record or type(event.get("motion")) is not bool or event != _decision(record):
             raise logo.LogoError("选定记录与稿号、画幅或原件依据不符")
@@ -357,6 +360,8 @@ def _scan(staged: bool) -> tuple[list[dict], list[str]]:
                               selected=v in selected, motion=r["motion"], sha256=r["sha256"], source=r["origin"],
                               title=r["title"], record_sha256=r["record_sha256"],
                               tags=[r["title"], *r["tags"], *r["aliases"]], rights=r["rights"]))
+            if f"{v}/source.{r['format']}" not in prior:
+                files[-1]["untracked"] = True
         files.sort(key=lambda f: not f["selected"])
         item = dict(id=base, title=last["title"], uid=last["uid"], kind=last["kind"], project=last["work"],
                     work=last["work"], episode=last["episode"], shared=not last["work"], files=files,
@@ -520,15 +525,17 @@ def cmd_select(a) -> None:
     if a.version not in records:
         raise logo.LogoError("请指定已核实的稿号，例如 v001")
     decision = _line(a.decision, "决策依据")
-    marker = asset_links.ensure_selectable(a.key, records)
+    marker, basis = asset_links.ensure_selectable(a.key, records)
     if a.version in selected:
         print(f"已选定 {a.key}/{a.version}，未重复追加")
         return
     record = records[a.version]
-    event = dict(_decision(record), date=logo.today(), decision=decision, description_index=marker)
+    event = dict(_decision(record), date=logo.today(), decision=decision,
+                 description_index=marker, description_basis=basis)
 
     def verify():
-        if _load(folder / a.version, False) != record or asset_links.ensure_selectable(a.key, records) != marker:
+        if (_load(folder / a.version, False) != record
+                or asset_links.ensure_selectable(a.key, records) != (marker, basis)):
             raise logo.LogoError("选定前稿件发生变化，请重新核对")
 
     logo.replace_documents({folder / LOG: (raw, (raw or b"") + _encode(event))}, verify_inputs=verify)

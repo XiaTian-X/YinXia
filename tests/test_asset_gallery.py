@@ -73,6 +73,20 @@ class GalleryTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "用本机 Node.js 运行画廊内嵌的筛选逻辑")
 class GallerySearchTest(unittest.TestCase):
+    def test_delayed_close_preserves_the_new_preview(self):
+        start = asset_gallery._SCRIPT.index("dialog.onclose =")
+        end = asset_gallery._SCRIPT.index('el("clear").onclick', start)
+        self.check_search("""
+        let cleared = 0;
+        const dialog = {open:true}, poster = {replaceChildren(){ cleared++; }};
+        """ + asset_gallery._SCRIPT[start:end] + """
+        dialog.onclose();
+        assert.equal(cleared, 0);
+        dialog.open = false;
+        dialog.onclose();
+        assert.equal(cleared, 1);
+        """)
+
     def setUp(self):
         self.current = dict(path="new.svg", version="r2", title="当前稿", sha256="a" * 64,
                             released=True, selected=True, label="主版", updated="2025-02-01")
@@ -125,4 +139,46 @@ class GallerySearchTest(unittest.TestCase):
         assert.equal(row.first.reason, "本集引用");
         assert.equal(row.first.targets[0].work, "野餐");
         assert.equal(row.first.links.length, 2);
+        """)
+
+    def test_old_target_search_preserves_only_its_evidence(self):
+        self.item["links"][-1].update(episode="03", frame="大屏", cut="初剪")
+        self.item["links"].append(dict(self.item["links"][-1], episode="04", frame="横版", cut="定剪"))
+        self.check_search(r"""
+        assert(works.has("已失效") && episodes.has("03") && frames.has("大屏") && cuts.has("初剪"));
+        const old = {state:"issue", work:"已失效", episode:"03", frame:"大屏", cut:"初剪"};
+        const [hit] = query(old);
+        assert.equal(hit.invalid.size, 1);
+        assert.equal([...hit.invalid][0].sha256, "c".repeat(64));
+        assert.equal(hit.first.f, null);
+        assert.equal(hit.item.files.length, 0);
+        assert.equal(query({...old, linked:"yes"}).length, 0);
+        assert.equal(query({...old, state:""}).length, 0);
+        assert.equal(query({...old, episode:"04"}).length, 0);
+        assert.equal(query({state:"issue", work:"春游"}).length, 0);
+        assert.equal(query({state:"issue", q:"已失效 定剪"})[0].invalid.size, 1);
+        assert.equal(query({work:"春游", linked:"yes"})[0].invalid.size, 0);
+        """)
+
+    def test_wide_search_signals_other_pin_and_distinguishes_target_fields(self):
+        self.current.update(untracked=True)
+        self.check_search(r"""
+        const [row] = query({q:"春游 01"});
+        assert(row.otherPin && row.first.f.untracked);
+        assert.equal(row.first.f.version, "r2");
+        assert(!query({work:"春游", episode:"01"})[0].otherPin);
+        assert.equal(targetName({frame:"横版"}), "画幅 横版");
+        assert.equal(targetName({cut:"横版"}), "剪辑版 横版");
+        """)
+
+    def test_frame_and_exact_variant_have_different_scope(self):
+        self.item.update(kind="cover", links=[], files=[
+            dict(self.current, frame=ratio, label=ratio + suffix) for ratio in ("readme", "readme-narrow")
+            for suffix in ("", " · 深色")])
+        self.check_search(r"""
+        for (const frame of ["readme","readme-narrow"]) {
+          assert.equal(query({frame})[0].hits.length, 2);
+          assert.equal(query({frame:frame + " · 深色"})[0].hits.length, 1);
+          assert.equal(query({frame, linked:"yes"}).length, 0);
+        }
         """)

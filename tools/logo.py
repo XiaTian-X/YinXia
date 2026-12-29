@@ -131,7 +131,7 @@ SYSTEM_FILE_PATTERNS = [re.compile(p) for p in (
     r"LICENSE\.md", r"PROJECT-RIGHTS\.md", r"THIRD-PARTY\.md",
     r"\.agents/skills/[a-z0-9-]+/[A-Za-z0-9_./-]+\.(md|py|sh|toml|json)",
     r"\.claude/settings\.json", r"\.claude/(commands|agents|skills)/[A-Za-z0-9_./-]+\.md",
-    r"\.githooks/pre-commit", r"\.githooks/projects/pre-commit",
+    r"\.githooks/pre-commit", r"\.githooks/projects/pre-(?:merge-)?commit",
     r"assets/fonts/fonts\.toml", r"assets/fonts/[a-z0-9-]+/(LICENSE|OFL)[A-Za-z0-9_.-]*\.(txt|md)",
     r"config/[a-z0-9-]+\.toml",
     r"templates/[a-z0-9-]+\.(md|svg|toml|gitignore)",
@@ -4031,6 +4031,9 @@ def check_new_docs(staged: bool, errors: list[str], warnings: list[str]) -> None
 def check_hooks(warnings: list[str], *, system_only: bool = False) -> None:
     """钩子缺失时 git 会静默跳过检查，这里显式提醒。"""
     expected = {"system": (".githooks", ROOT / ".githooks" / "pre-commit")}
+    merge = ROOT / ".githooks/projects/pre-merge-commit"
+    if not merge.is_file() or not os.access(merge, os.X_OK):
+        warnings.append("设计仓库的 pre-merge-commit 钩子缺失或不可执行，请恢复文件和执行权限后再合并视觉资产")
     if not system_only and projects_repo_ready():
         expected["projects"] = (project_hooks_path(), ROOT / ".githooks" / "projects" / "pre-commit")
         gi = PROJECTS / ".gitignore"

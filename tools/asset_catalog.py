@@ -10,7 +10,8 @@ import logo
 import repositories
 
 KINDS = {"logo": "品牌标志", "icon": "图标", "mark": "标识", "motion": "动效",
-         "cover": "封面", "illustration": "插画", "template": "模板", "tagline": "标语图", "reference": "参考素材"}
+         "cover": "封面", "illustration": "插画", "template": "模板", "tagline": "标语图", "reference": "参考素材",
+         "unknown": "类型待核"}
 STATES = {"selected": "已选定", "released": "已发布", "historical": "历史发布", "draft": "未选定", "reference": "参考素材",
           "issue": "待核对", "archived": "已归档", "disabled": "已停用"}
 
@@ -73,9 +74,9 @@ def register(cmd):
             continue
         parser.add_argument("query", nargs="*", help="多个检索词须同时满足")
         parser.add_argument("--kind", choices=KINDS, help="设计类型")
-        parser.add_argument("--work", help="作品归属或有效引用的作品名")
+        parser.add_argument("--work", help="作品归属或引用的作品名。追查失效引用时加 --state issue")
         parser.add_argument("--episode", help="分集引用，沿用作品原编号")
-        parser.add_argument("--frame", help="精确匹配引用目标画幅或原稿的画幅")
+        parser.add_argument("--frame", help="精确匹配引用目标画幅、原稿画幅或版式标签")
         parser.add_argument("--cut", help="精确匹配引用目标的剪辑版")
         parser.add_argument("--linked", action="store_true", help="只查有效引用，排除仅归属于该作品的稿件")
         parser.add_argument("--shared", action="store_true", help="工作区共享设计，不代表许可")
@@ -96,6 +97,12 @@ def normalize(value):
 
 def _words(*parts):
     return normalize(" ".join(str(v) for v in parts if v))
+
+
+def target_name(link):
+    fields = (link["work"], link["episode"], link["frame"] and "画幅 " + link["frame"],
+              link["cut"] and "剪辑版 " + link["cut"])
+    return " · ".join(filter(None, fields))
 
 
 def _index(item):
@@ -125,7 +132,8 @@ def collect(project=None):
 
     if project is not None and (project == "inbox" or not re.fullmatch(r"(?:series:)?[a-z0-9]+(?:-[a-z0-9]+)*", project)):
         raise logo.LogoError("请指定品牌短名或 series:系列短名")
-    items, warnings = asset_sources.collect(project)
+    cache = {}
+    items, warnings = asset_sources.collect(project, cache=cache)
     visual = (logo.PROJECTS / "_visual").exists()
     enabled = repositories.visual_enabled(logo.PROJECTS)
     if visual and not enabled:
@@ -136,7 +144,7 @@ def collect(project=None):
         warnings.extend(issues)
     for item in items:
         for file in item["files"]:
-            asset_previews.describe(file, warnings)
+            asset_previews.describe(file, warnings, cache=cache)
         current = item.get("state") == "released" and any(
             f["selected"] and f["path"].endswith("/primary.svg") and f.get("source")
             for f in item["files"])
@@ -171,12 +179,6 @@ def file_state(item, file):
 
 
 def _eligible(item, file, args):
-    state = file_state(item, file)
-    if args.state and args.state != state:
-        if not ((args.state == "released" and state == "historical") or
-                (args.state == "selected" and state == "released" and file.get("selected")) or
-                (args.state == "issue" and (item.get("link_issue") or item["state"] == "issue"))):
-            return False
     if args.form and file.get("motion") != (args.form == "motion"):
         return False
     if args.version and args.version != file.get("version"):
@@ -187,21 +189,65 @@ def _eligible(item, file, args):
     return all(normalize(t) in tags for t in args.tag)
 
 
+def _scope(row, args):
+    return ((not args.work or args.work == row.get("work"))
+            and (not args.episode or args.episode == row.get("episode")))
+
+
+def _target(link, args, rest):
+    return (_scope(link, args) and (not args.frame or args.frame == link["frame"])
+            and (not args.cut or args.cut == link["cut"]) and all(w in link["search"] for w in rest))
+
+
+def _issues(item, args, words):
+    """旧引用只有当时的登记证据。不能借现稿的标签、原件或引用目标来命中。"""
+    if args.linked or args.state not in (None, "issue"):
+        return []
+    result = []
+    for n, link in enumerate(item["links"]):
+        if link["valid"]:
+            continue
+        common = _words(item["search"], link["path"], link["version"])
+        if not _target(link, args, [w for w in words if w not in common]):
+            continue
+        old = link if link["uid"] else dict(link, motion=item["kind"] == "motion")
+        if _eligible(item, old, args):
+            result.append(n)
+    return result
+
+
+def _missing_items(data):
+    """原设计整个缺失时，只从已核对过结构的旧记录还原可知字段。"""
+    known = {i["id"] for i in data["items"]}
+    missing = {}
+    for link in data["unresolved"]:
+        key = link["id"]
+        if link["op"] != "link" or key in known:
+            continue
+        parts = key.split("/")
+        if link["uid"]:
+            kind, project = "unknown", ""
+        else:
+            kind = "logo" if len(parts) == 2 else parts[-2].removesuffix("s")
+            project = "series:" + parts[1] if parts[0] == "_series" else parts[0]
+        item = missing.setdefault(key, dict(id=key, title=key, kind=kind, project=project, state="issue",
+                                            files=[], links=[], link_issue=True, history_only=True))
+        item["links"].append(dict(link, valid=False, candidates=0))
+    for item in missing.values():
+        _index(item)
+        yield item
+
+
 def _match(item, file, args, words):
+    state = file_state(item, file)
     # 对象、文件的公共词可以复用，余下各词必须落在同一次引用或同一个归属上。
     common = item["search"] + " " + file.get("search", "")
     rest = [w for w in words if w not in common]
-    def scope(row):
-        return ((not args.work or args.work == row.get("work"))
-                and (not args.episode or args.episode == row.get("episode")))
-    owner = bool(not args.linked and not args.cut and scope(item)
-                 and (not args.frame or args.frame == file.get("label"))
+    owner = bool(not args.linked and not args.cut and _scope(item, args)
+                 and (not args.frame or args.frame in (file.get("frame"), file.get("label")))
                  and all(w in item["owner_search"] for w in rest))
     links = [n for n, link in enumerate(item["links"])
-             if link["valid"] and link["path"] == file.get("path") and scope(link)
-             and (not args.frame or args.frame == link["frame"])
-             and (not args.cut or args.cut == link["cut"])
-             and all(w in link["search"] for w in rest)]
+             if link["valid"] and link["path"] == file.get("path") and _target(link, args, rest)]
     reason = ""
     pinned = bool(links and (args.work or args.episode or args.linked or args.frame or args.cut or not owner))
     if pinned:
@@ -211,7 +257,9 @@ def _match(item, file, args, words):
     if any(item["links"][n]["candidates"] > 1 for n in links):
         reason = (reason + " · " if reason else "") + "多稿候选"
     file.update(matched_links=links, matched_owner=owner, hit_reason=reason, pinned=pinned)
-    return (owner or bool(links)) and _eligible(item, file, args)
+    status = (not args.state or args.state == state or (args.state == "released" and state == "historical")
+              or (args.state == "selected" and state == "released" and file.get("selected")))
+    return bool(status and (owner or links) and _eligible(item, file, args))
 
 
 def filter_items(data, args):
@@ -224,9 +272,25 @@ def filter_items(data, args):
     query = normalize(" ".join(args.query)).strip()
     words = query.split()
     matches = []
-    for item in data["items"]:
+    history = args.state == "issue"
+    scoped = args.work or args.episode or args.cut or args.frame
+    missing = list(_missing_items(data)) if not args.linked and args.state in (None, "issue") else []
+    for item in data["items"] + missing:
         if (args.kind and item["kind"] != args.kind) or (args.shared and not item.get("shared")):
             continue
+        if item.get("link_issue"):
+            issues = item["matched_issues"] = _issues(item, args, words)
+            if item.get("history_only") or history and (issues or scoped or item["state"] != "issue"):
+                if not issues:
+                    continue
+                # 只保留原记录，防止同名现稿在 JSON、画廊和清单中成为旧引用的配图。
+                item.update(history_only=True, state="issue", files=[], links=[item["links"][n] for n in issues],
+                            matched_issues=list(range(len(issues))), updated="")
+                if history:
+                    matches.append(item)
+                elif args.assets_cmd == "gallery":
+                    data.setdefault("orphan_issues", []).append(item)
+                continue
         files = item["files"]
         for f in files:
             f["matched"] = _match(item, f, args, words)
@@ -236,6 +300,9 @@ def filter_items(data, args):
         first = next((f for f in files if f["matched"]), None)
         if first and first.get("title"):
             item["title"] = first["title"]
+        if first and words and not scoped and not args.linked and any(
+                link["valid"] and link["path"] != first["path"] for link in item["links"]):
+            item["pin_hint"] = "另有固定稿，请用 --work、--episode 和 --linked 查原引用，实际采用待核。"
         if first or (not files and _match(item, {}, args, words)):
             matches.append(item)
 
@@ -255,6 +322,13 @@ def filter_items(data, args):
     data["sort"] = args.sort
     data["total"] = len(matches)
     data["items"] = matches[:args.limit]
+    if history or args.linked or scoped:
+        def identity(link):
+            return tuple(link[k] for k in ("id", "path", "sha256", "work", "episode", "frame", "cut"))
+        shown = {item["id"] for item in data["items"]}
+        pins = {identity(i["links"][n]) for i in data["items"] for n in i.get("matched_issues", [])}
+        data["unresolved"] = [l for l in data["unresolved"] if
+                              (identity(l) in pins if l["op"] == "link" else l["id"] in shown)]
 
 
 def query(args):
@@ -279,21 +353,26 @@ def query(args):
         print(f"{data['repository']} · {data['total']} 项匹配，显示 {len(data['items'])} 项")
         for item in data["items"]:
             files = [f for f in item["files"] if f.get("matched", True)]
-            owner = (item.get("name") or item.get("project"), item.get("work"), item.get("episode"))
-            print(f"\n{item['id']}  {item['title']}  {KINDS[item['kind']]} · {len(files)} 份匹配  "
+            owner = () if item.get("history_only") else (
+                item.get("name") or item.get("project"), item.get("work"), item.get("episode"))
+            count = f"{len(item['links'])} 条原引用待核" if item.get("history_only") else f"{len(files)} 份匹配"
+            print(f"\n{item['id']}  {item['title']}  {KINDS[item['kind']]} · {count}  "
                   + " ".join(dict.fromkeys(filter(None, owner))))
             for f in files if args.assets_cmd == "show" else files[:1]:
                 title = f.get("title", "") if f.get("title") != item["title"] else ""
-                parts = (STATES[file_state(item, f)], f.get("hit_reason"), f["version"], title, f["label"], f["path"])
+                parts = (STATES[file_state(item, f)], f.get("hit_reason"), f["version"], title, f["label"], f["path"],
+                         "仅本地（未跟踪）" if f.get("untracked") else "")
                 print("  " + "  ".join(filter(None, parts)))
                 if args.assets_cmd == "show":
                     print(f"    SHA-256 {f.get('sha256') or '待核对'}  {f.get('size', '')}  {f.get('rights', '')}")
-            matched = {n for f in files for n in f.get("matched_links", [])}
+            if item.get("pin_hint"):
+                print("  " + item["pin_hint"])
+            matched = {n for f in files for n in f.get("matched_links", [])} | set(item.get("matched_issues", []))
             for n, link in enumerate(item["links"]):
-                if args.assets_cmd != "show" and link["valid"] and n not in matched:
+                if args.assets_cmd != "show" and n not in matched:
                     continue
                 label = "待复核" if not link["valid"] else "多稿候选" if link["candidates"] > 1 else "引用"
-                target = (link["work"], link["episode"], link["frame"], link["cut"], link["version"], link["path"])
+                target = (target_name(link), link["version"], link["path"])
                 print("  " + label + "  " + "  ".join(filter(None, target)))
                 if not link["valid"]:
                     print("    原件 SHA-256 " + link["sha256"])

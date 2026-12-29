@@ -41,6 +41,7 @@
 !/.githooks/projects/
 /.githooks/projects/*
 !/.githooks/projects/pre-commit
+!/.githooks/projects/pre-merge-commit
 /assets/*
 !/assets/fonts/
 /assets/fonts/*

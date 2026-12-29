@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import unittest
 from functools import partial
+from pathlib import Path
 
 from helpers import TRIANGLE, Workspace, fill_doc
 
@@ -75,3 +76,72 @@ class CoverPinTest(unittest.TestCase):
         self.assertIn(self.key, {item["id"] for item in issues["items"]})
         result = self.cmd("assets", "find", *self.owner, "--json")
         self.assertEqual(json.loads(result.stdout)["total"], 0)
+
+    def test_original_issue_and_current_link_never_borrow_each_others_target(self):
+        old = (*self.owner, "--frame", "竖版", "--cut", "初剪")
+        other = ("--work", "另一部", "--episode", "EP02", "--frame", "横版", "--cut", "终剪")
+        self.link(*old)
+        digest = hashlib.sha256(self.svg.read_bytes()).hexdigest()
+        self.svg.write_bytes(self.svg.read_bytes() + b"\n")
+        self.link(*other)
+        self.link("--work", "原作", "--episode", "EP03", "--frame", "横版")
+        issue = ("--state", "issue")
+
+        def find(*args):
+            return json.loads(self.cmd("assets", "find", *args, "--json").stdout)
+
+        result = find(*issue, *old)
+        item, = result["items"]
+        self.assertEqual(item["files"], [])
+        self.assertTrue(item["history_only"])
+        self.assertEqual(item["matched_issues"], [0])
+        self.assertEqual([link["sha256"] for link in item["links"]], [digest])
+        self.assertEqual([link["episode"] for link in result["unresolved"]], ["EP01"])
+        self.assertEqual(find(*issue, *old, "--linked")["total"], 0)
+        self.assertEqual(find(*issue, *other)["total"], 0)
+        self.assertEqual(find(*issue, *other)["unresolved"], [])
+        self.assertEqual(find(*issue, *self.owner, "--cut", "终剪")["total"], 0)
+        self.assertEqual(find(*issue, "--work", "原作", "--episode", "EP03")["total"], 0)
+        self.assertEqual(find("--linked", *other)["total"], 1)
+        self.assertEqual(find(*old)["total"], 0)
+        result = self.cmd("assets", "find", *issue, *old).stdout
+        for part in ("画幅 竖版", "剪辑版 初剪", digest, self.path):
+            self.assertIn(part, result)
+        self.assertNotIn("本集引用", result)
+        gallery = json.loads(self.cmd("assets", "gallery", *issue, *old, "--json").stdout)
+        for key in ("markdown", "html", "json"):
+            text = Path(gallery[key]).read_text()
+            self.assertIn(digest, text)
+            self.assertNotIn("EP02", text)
+        self.assertFalse(list((Path(gallery["html"]).parent / "assets").iterdir()))
+        # 整个对象缺失也能从原目标找回引用凭据。
+        shutil.rmtree(self.svg.parent)
+        self.assertEqual(find(*issue, *old)["items"][0]["links"][0]["sha256"], digest)
+        self.assertEqual(find(*issue, *other)["items"][0]["links"][0]["episode"], "EP02")
+        self.assertEqual(find(*issue, *old, "--project", "demo")["total"], 1)
+        self.assertEqual(find(*issue, *old, "--project", "other")["total"], 0)
+        self.assertEqual(find(*old, "--linked")["total"], 0)
+
+    def test_frame_keeps_both_light_and_dark_and_no_other_ratio(self):
+        self.cmd("cover", "new", "demo", "home", "--platforms", "readme,readme-narrow",
+                 "--dark-background", "primary")
+        for ratio in ("readme", "readme-narrow"):
+            for suffix in ("", " · 深色"):
+                args = ("assets", "find", "--kind", "cover", "--frame", ratio + suffix)
+                item, = json.loads(self.cmd(*args, "--json").stdout)["items"]
+                hits = [f for f in item["files"] if f["matched"]]
+                self.assertEqual(len(hits), 1 if suffix else 2)
+                self.assertEqual({f["frame"] for f in hits}, {ratio})
+                self.assertTrue(all(f["untracked"] for f in hits))
+                self.assertIn("仅本地", self.cmd(*args).stdout)
+        self.cmd("assets", "describe", item["id"], *self.owner)
+        path = next(f["path"] for f in item["files"] if f["frame"] == "readme-narrow" and ".dark." in f["path"])
+        for field in ("--frame", "--cut"):
+            self.cmd("assets", "link", item["id"], "--file", path, *self.owner, field, "横版")
+        broad = self.cmd("assets", "find", "原作", "EP01").stdout
+        for hint in ("另有固定稿", "--work", "--episode", "--linked", "画幅 横版", "剪辑版 横版"):
+            self.assertIn(hint, broad)
+        exact = self.cmd("assets", "find", *self.owner, "--linked", "--frame", "横版").stdout
+        self.assertIn(path, exact)
+        self.assertNotIn("剪辑版 横版", exact)
+        self.assertNotIn("另有固定稿", exact)
