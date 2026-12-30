@@ -27,8 +27,9 @@
    - `./logo export <slug>`：生成项目 `[export] targets` 声明的目标（svg、favicon、ios、android、avatar、motion）；
    - `./logo export <slug> ios avatar`：只生成点名的目标；`--list` 查看可用与已声明的目标；
    - `./logo render <slug> [版式] --mode mono --size 800`：任意版式、配色、尺寸的单张图；
-   - 产物在 `projects/<slug>/dist/<发布号>/`，附 `manifest.json`（每个目标由哪个系统版本与渲染器生成、各文件和发布指南原件的 SHA-256）。交付前在授权范围内用 `status` 查看当前及历史版本有没有过期的导出指南，有勘误时按需重新导出。
+   - 产物在 `<实际设计仓>/<slug>/dist/<发布号>/`，附 `manifest.json`（每个目标由哪个系统版本与渲染器生成、各文件和发布指南原件的 SHA-256）。交付前在授权范围内用 `status` 查看当前及历史版本有没有过期的导出指南。
+   - 补交旧版先核对原交付清单。确需重导时明确指定仓、发布号和目标，例如 `./logo --repo studio export demo svg --release r1`。核对派生稿和配置，不能把重导件当成原交付件。
      确认接收方、内容及交付授权后再交付该目录。`render` 的单张图在 `dist/render/<发布号>/`，不属于交付目录；
      app-icon / avatar 按导出时的实际来源输出（选定的应用图标、旧的手工覆盖或自动排版），不接受 `--mode`。
    - 导出会列出 app、favicon、avatar 各用途的来源；某用途还在按标志自动排版时会提醒，由用户决定是否单独设计。
-   - 实际交付后，按授权用 `./logo state <slug> stage=delivered` 标记完成，获准提交时一起保存状态和看板。
+   - 先用 `./logo state <slug>` 核对当前发布号。补交历史版本或仅导出文件不更新阶段。实际交付当前发布后，按授权用 `./logo state <slug> stage=delivered` 标记完成，获准提交时一起保存状态和看板。

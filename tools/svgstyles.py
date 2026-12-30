@@ -10,10 +10,13 @@ COLOR_ATTRS = {"fill", "stroke", "stop-color", "flood-color", "lighting-color", 
 HEX_IN_TEXT_RE = re.compile(r"#[0-9A-Fa-f]{6}\b")
 # 以等长空格遮住注释，用非空占位符遮住字符串。这样可以在原文中定位声明值，
 # 也不会把选择器、注释或自定义属性的字符串内容当成新声明。
-CSS_SKIP = re.compile(r"""/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
+# 与浏览器一致，字符串遇到换行就中断，转义的引号不开始字符串。没有写完的注释和字符串不遮，照常检查。
+# 各处重复都用占有匹配（*+、++），匹配不上时不回头重试，避免特殊内容让解析停不下来。
+CSS_SKIP = re.compile(r"""\\.|/\*.*?(?:(\*/)|\Z)|"(?:\\(?:\r\n|.)|[^"\\\n\r\f])*+(")?"""
+                      r"""|'(?:\\(?:\r\n|.)|[^'\\\n\r\f])*+(')?""", re.S)
 CSS_ESC = re.compile(r"\\([0-9a-fA-F]{1,6})\s?|\\(.)")
-CSS_DECL = re.compile(r"(?:^|[;{}])\s*((?:[\w-]|\\[0-9a-fA-F]{1,6}\s?|\\.)+)\s*:\s*([^;{}]*)")
-CSS_IMPORTANT = re.compile(r"\s*!\s*important\s*$", re.I)
+CSS_DECL = re.compile(r"(?:^|[;{}])\s*((?:[\w-]|\\(?:[0-9a-fA-F]{1,6}\s?|.))++)\s*:\s*([^;{}]*)")
+CSS_IMPORTANT = re.compile(r"(?<!\s)\s*+!\s*important\s*$", re.I)
 CSS_URL = re.compile(r"""\burl\(\s*(["']?)(#[^\s"'()]+)\1\s*\)""", re.I)
 CSS_RESOURCE = re.compile(r"url\([^)]*(?:\)|$)|@import[^;}]*;?", re.I)
 CSS_ANIMATION = re.compile(r"(?:-(?:webkit|moz|ms|o)-)?(?:animation|transition)(?:-[a-z-]+)?", re.I)
@@ -23,7 +26,7 @@ SHADOW_LENGTH = re.compile(r"[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?[a-z]*", re.I)
 
 
 def mask_css(css: str) -> str:
-    return CSS_SKIP.sub(lambda m: (" " if m[0].startswith("/*") else "\0") * len(m[0]), css)
+    return CSS_SKIP.sub(lambda m: (" " if m[1] else "\0") * len(m[0]) if m.lastindex else m[0], css)
 
 
 def _unescape(css: str) -> str:
@@ -144,10 +147,12 @@ def paint_color(value: str) -> str:
 # 跳过注释等非标签内容。完整匹配带有引号的标签，不能从任意文本中搜索 fill=。
 XML_TOKEN = re.compile(r"""<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<(/?[\w:.-]+)(?:[^>"']|"[^"]*"|'[^']*')*>""", re.S)
 XML_ATTR = re.compile(r"""\s+([\w:.-]+)\s*=\s*(["'])(.*?)\2""", re.S)
-XML_VALUE = re.compile(r"<!--.*?-->|<!\[CDATA\[(.*?)\]\]>|<\?.*?\?>|&(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);", re.S)
+XML_REF = r"&(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);"
+XML_VALUE = re.compile(r"<!--.*?-->|<!\[CDATA\[(.*?)\]\]>|<\?.*?\?>|" + XML_REF, re.S)
+XML_ATTR_VALUE = re.compile(r"\r\n|[\r\n\t]|" + XML_REF)
 
 
-def _xml_value(raw: str, offset: int):
+def _xml_value(raw: str, offset: int, *, attribute: bool):
     """合并同一声明内的 XML 文本、CDATA 和字符引用，记录每段文本在原稿中的位置。"""
     parts, starts, positions = [], [], []
     length = 0
@@ -161,12 +166,15 @@ def _xml_value(raw: str, offset: int):
             length += len(value)
 
     start = 0
-    for m in XML_VALUE.finditer(raw):
+    for m in (XML_ATTR_VALUE if attribute else XML_VALUE).finditer(raw):
         append(raw[start:m.start()], start, m.start())
-        if m[1] is not None:
-            append(m[1], m.start(1), m.end(1))
-        elif m[0].startswith("&"):
+        if m[0].startswith("&"):
             append(ET.fromstring(f"<v>{m[0]}</v>").text, m.start(), m.end())
+        elif attribute:
+            # XML 将属性原文的换行（含 CRLF）或制表符折为一个空格，字符引用和样式表不折。
+            append(" ", m.start(), m.end())
+        elif m[1] is not None:
+            append(m[1], m.start(1), m.end(1))
         start = m.end()
     append(raw[start:], start, len(raw))
 
@@ -185,8 +193,8 @@ def _xml_value(raw: str, offset: int):
 
 def _paint_spans(text: str):
     """只认 SVG 颜色属性和样式中的颜色值。url(#id) 后可另有备用色。"""
-    def paints(raw: str, offset: int, name: str):
-        value, ranges = _xml_value(raw, offset)
+    def paints(raw: str, offset: int, name: str, *, attribute: bool):
+        value, ranges = _xml_value(raw, offset, attribute=attribute)
         for _, i, j in attribute_color_spans(name, value):
             color = paint_color(value[i:j])
             if HEX_IN_TEXT_RE.fullmatch(color):
@@ -198,7 +206,7 @@ def _paint_spans(text: str):
         if not tag[1]:
             continue
         if style_start is not None:
-            yield from paints(text[style_start:tag.start()], style_start, "style")
+            yield from paints(text[style_start:tag.start()], style_start, "style", attribute=False)
             style_start = None
         if tag[1].startswith("/"):
             continue
@@ -206,7 +214,7 @@ def _paint_spans(text: str):
             style_start = tag.end()
         for attr in XML_ATTR.finditer(text, tag.start(), tag.end()):
             if attr[1] in COLOR_ATTRS or attr[1] in ("style", "filter"):
-                yield from paints(attr[3], attr.start(3), attr[1])
+                yield from paints(attr[3], attr.start(3), attr[1], attribute=True)
 
 
 def svg_colors(text: str) -> list[str]:

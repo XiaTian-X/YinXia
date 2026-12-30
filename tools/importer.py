@@ -965,10 +965,10 @@ def cover_image(src: Path, data: bytes, kind: str, td: Path, name: str) -> tuple
                 if logo.run(["magick", *MAGICK_LIMITS, "-regard-warnings", str(gif),
                              "-format", "%n", "info:"], capture=True) != "1":
                     raise logo.LogoError("静态封面不能使用动画，请将 SVG 内嵌的 GIF 另存为确认过的单帧图片再导入")
-            elif warning := covers.check_static_image(image, "SVG 内嵌图片"):
+            elif warning := covers.check_static_image(image, "SVG 内嵌图片", registering=True):
                 notes.append(f"⚠ {warning}")
         return logo.render_text(text, td / f"{name}.png", width=2560), notes
-    warning = covers.check_static_image(data, f"封面底图 {src.name}")
+    warning = covers.check_static_image(data, f"封面底图 {src.name}", registering=True)
     notes = ["已去掉 EXIF / GPS 等元数据"]
     if warning:
         notes.append(f"⚠ {warning}")
@@ -1100,7 +1100,9 @@ def composed(canvas: dict, href: str, fit: str, bg: str) -> str:
 
 def cover_preview(out: Path, img: Path, plan: dict, decided: dict) -> None:
     """原图与各画幅的铺放效果（未决定的画幅同时给出裁切与留边两种），供用户选择。"""
-    cells = ["-label", "original", str(img)]
+    original = img.parent / "_original.png"  # 原图已核对过，转成 PNG 再拼图，不规范的写法才不会中断预演
+    logo.run(["magick", *MAGICK_LIMITS, str(img), "-thumbnail", "480x480>", str(original)])
+    cells = ["-label", "original", str(original)]
     for r in plan["ratios"]:
         bg = plan["colors"][r] or plan["default"]
         for fit in ([decided[r]] if r in decided else ["crop", "pad"]):

@@ -934,12 +934,12 @@ def check_motions(p: "logo.Project", errors: list[str], warnings: list[str], sta
             warnings.append(f"{where}: 已决定跟进标志 {st['pending']}，待按新标志出版本并选定")
 
 
-def todos(p: "logo.Project") -> list[tuple[str, str]]:
+def todos(p: "logo.Project", *, include_series: bool = True) -> list[tuple[str, str]]:
     """./logo status 的动态标志待办 [(说明, 命令)]；只读、不渲染。"""
     out = []
     cur = p.cfg.get("state", {}).get("current_release", "")
     import series  # 延迟导入：series.py 依赖 logo
-    m = series.membership(p)
+    m = series.membership(p) if include_series else None
     if m and m.get("id") and project_motions(p) and not series.motion_language(m["id"]):
         try:
             arch = series.load_series(m["id"]).get("architecture")

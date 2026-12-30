@@ -405,6 +405,134 @@ class LegacyDataTest(GuardBase):
             self.assertIn(f"{commit} 改变了冻结标语 demo/releases/r1/release.md", out)
             self.assertEqual(out.count(f"{commit} 修改了冻结文件 demo/releases/r1/layouts/primary.svg"), 1)
 
+    def test_merge_of_records_appended_on_both_sides(self):
+        """两边都追加过记录时，保留当前分支原样、在末尾补记另一边不算改写。历史检查与提交检查口径一致。"""
+        ws, notes = self.ws, self.v1 / "notes.md"
+        path = notes.relative_to(ws.projects).as_posix()
+
+        def append(text):
+            with notes.open("a", encoding="utf-8") as f:
+                f.write(f"\n{text}\n")
+
+        def diverge(branch):
+            ws.git("projects", "switch", "-c", branch)
+            append(f"{branch} 的评审。")
+            self.assertCommitted(ws.commit("projects", branch))
+            ws.git("projects", "switch", "main")
+            append(f"与 {branch} 同时的评审。")
+            self.assertCommitted(ws.commit("projects", "review"))
+            self.assertIn("CONFLICT", ws.git("projects", "merge", branch, ok=False).stdout)
+
+        diverge("one")
+        ws.git("projects", "checkout", "HEAD", "--", path)
+        append("补记 one 的评审。")
+        self.assertCommitted(ws.commit("projects", "merge one"))
+        self.assertEqual(len(ws.git("projects", "show", "-s", "--format=%P").stdout.split()), 2)
+        self.assertNotIn("违反不可变规则", ws.logo("check").stdout)
+        diverge("two")
+        ws.git("projects", "checkout", "MERGE_HEAD", "--", path)
+        append("补记当前分支的评审。")
+        self.assertBlocked(ws.commit("projects", "x"), "只允许在末尾追加")
+        self.bypass("merge two")
+        commit = ws.git("projects", "rev-parse", "HEAD").stdout[:7]
+        for _ in range(2):  # 包括读取缓存
+            self.assertIn(f"{commit} 改写了只追加文件 {path}", ws.logo("check").stdout)
+
+    def test_merge_cannot_replace_current_reviews_with_other_parent(self):
+        ws, notes = self.ws, self.v1 / "notes.md"
+        path = notes.relative_to(ws.projects).as_posix()
+        ws.git("projects", "switch", "-c", "review")
+        with notes.open("a", encoding="utf-8") as f:
+            f.write("\n另一分支的意见。\n")
+        self.assertCommitted(ws.commit("projects", "review"))
+        ws.git("projects", "switch", "main")
+        with notes.open("a", encoding="utf-8") as f:
+            f.write("\n当前分支的意见。\n")
+        self.assertCommitted(ws.commit("projects", "main"))
+        head = ws.git("projects", "rev-parse", "HEAD").stdout
+        merge = ws.git("projects", "merge", "--no-ff", "--no-edit", "-X", "theirs", "review", ok=False)
+        self.assertBlocked(merge, "只允许在末尾追加")
+        self.assertEqual(ws.git("projects", "rev-parse", "HEAD").stdout, head)
+        self.assertEqual(notes.read_text(encoding="utf-8"), ws.git("projects", "show", f"review:{path}").stdout)
+        self.bypass("legacy merge with missing reviews")
+        commit = ws.git("projects", "rev-parse", "HEAD").stdout[:7]
+        for _ in range(2):
+            self.assertEqual(ws.logo("check").stdout.count(f"{commit} 改写了只追加文件 {path}"), 1)
+
+    def test_merge_preserves_an_incoming_brand_decision(self):
+        ws = self.ws
+        ws.git("projects", "switch", "-c", "other")
+        ws.logo("decision", "demo", "pick")
+        decision = self.p / "decisions/001-pick.md"
+        fill_doc(decision)
+        original = decision.read_bytes()
+        self.assertCommitted(ws.commit("projects", "另一分支首份决定"))
+        ws.git("projects", "switch", "main")
+        for action in ("追加", "改写"):
+            ws.git("projects", "merge", "--no-ff", "--no-commit", "other")
+            decision.write_bytes((original if action == "追加" else original.replace(b"# ", b"# X ", 1))
+                                 + "\n追加说明\n".encode())
+            result = ws.commit("projects", action)
+            if action == "追加":
+                self.assertCommitted(result)
+                self.assertNotIn("违反不可变规则", ws.logo("check").stdout)
+                ws.git("projects", "switch", "-c", "alternate", "HEAD^1")
+            else:
+                self.assertBlocked(result, "只允许在末尾追加")
+                self.bypass("历史合并改写新决定")
+                self.assertIn("改写了只追加文件 demo/decisions/001-pick.md", ws.logo("check").stdout)
+
+    def test_merge_of_first_archive_and_first_selection(self):
+        """另一分支独有的日志可不引入，也可按当前已选稿重新记录有效归档。"""
+        ws = self.ws
+        ws.logo("assets", "init")
+        source = ws.write("inbox/shape.svg", TRIANGLE.format(c=PRIMARY))
+        ws.logo("assets", "add", "rain", str(source), "--kind", "icon", "--shared", "--title", "小雨",
+                "--origin", "绘制", "--rights", "仅样本")
+        self.assertCommitted(ws.commit("projects", "首稿"))
+        ws.git("projects", "switch", "-c", "selected")
+        ws.logo("assets", "select", "rain", "v001", "--decision", "确认选择")
+        self.assertCommitted(ws.commit("projects", "首次选稿"))
+        ws.git("projects", "switch", "main")
+        archive = ("assets", "describe", "rain", "--state", "archived")
+        ws.logo(*archive)
+        self.assertCommitted(ws.commit("projects", "首次归档"))
+        ws.git("projects", "branch", "archived")
+        outputs = []
+        for branch, other, path in (("main", "selected", "_visual/rain/selections.jsonl"),
+                                    ("selected", "archived", "_visual/links.jsonl")):
+            ws.git("projects", "switch", branch)
+            ws.git("projects", "merge", "--no-ff", "--no-commit", other)
+            self.assertTrue((ws.projects / path).is_file())
+            ws.git("projects", "restore", "--source=HEAD", "--staged", "--worktree", "--", path)
+            self.assertFalse((ws.projects / path).exists())
+            if branch == "selected":
+                ws.logo(*archive)
+                self.assertNotEqual(ws.read(f"projects/{path}"), ws.git("projects", "show", f"{other}:{path}").stdout)
+            self.assertCommitted(ws.commit("projects", "核对后保留归档"))
+            self.assertEqual(len(ws.git("projects", "show", "-s", "--format=%P").stdout.split()), 2)
+            outputs.append(ws.logo("check").stdout)
+        self.assertNotIn("违反不可变规则", "\n".join(outputs))
+
+    def test_merge_still_protects_own_decision_and_other_frozen_version(self):
+        ws = self.ws
+        ws.git("projects", "switch", "-c", "drawing")
+        drawing = ws.new_version() / "logo.svg"
+        self.assertCommitted(ws.commit("projects", "另一分支的新稿"))
+        ws.git("projects", "switch", "main")
+        ws.logo("decision", "demo", "review")
+        decision = self.p / "decisions/001-review.md"
+        fill_doc(decision)
+        self.assertCommitted(ws.commit("projects", "当前分支的决定"))
+        ws.git("projects", "merge", "--no-ff", "--no-commit", "drawing")
+        decision.unlink()
+        drawing.write_text(TRIANGLE.format(c=PRIMARY).replace("M10 90", "M20 90"), encoding="utf-8")
+        self.bypass("merge with lost decision and changed drawing")
+        commit = ws.git("projects", "rev-parse", "HEAD").stdout[:7]
+        out = ws.logo("check").stdout
+        self.assertIn(f"{commit} 删除了只追加文件 demo/decisions/001-review.md", out)
+        self.assertIn(f"{commit} 修改了冻结文件 demo/directions/A-mountain/v002/logo.svg", out)
+
     def test_history_detects_appended_changes_to_frozen_slogan(self):
         self.release("A-v001")
         md = self.p / "releases/r1/release.md"

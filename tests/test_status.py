@@ -23,6 +23,40 @@ class StatusTest(unittest.TestCase):
         self.ws = Workspace()
         self.addCleanup(self.ws.cleanup)
 
+    def test_help_and_limited_status_respect_the_reading_scope(self):
+        ws = self.ws
+        bad = ws.write(".yinxia/repositories.toml", "[x")
+        for args in (("motion", "--help"), ("--repo", "unknown", "assets", "show", "-h"),
+                     ("import", "--help"), ("series", "compare", "--help")):
+            self.assertIn("usage:", ws.logo(*args).stdout)
+        self.assertNotEqual(ws.logo("status", ok=False).returncode, 0)
+        bad.unlink()
+        ws.new_project("other")
+        ws.logo("series", "new", "team", "--name", "组合", "--architecture", "independent")
+        ws.logo("new", "part", "--series", "team", "--role", "sub")
+        ws.write("inbox/part/new.svg", "<svg/>")
+        report = ws.py("""
+from pathlib import Path
+def audit(event, args):
+    if event == "open" and isinstance(args[0], str):
+        path = Path(args[0]).resolve()
+        for folder in ("inbox", "projects/_series", "projects/other"):
+            if path.is_relative_to(logo.ROOT / folder):
+                raise AssertionError(path)
+sys.addaudithook(audit)
+logo.main(["--repo", "default", "status", "part", "--project-only", "--json"])
+""")
+        data = json.loads(report)
+        self.assertIn("系列", str(data["global"]))
+        self.assertIn("访谈", texts(data["projects"][0]["todo"]))
+        self.assertIn("收件箱", texts(todo(ws, "part")))
+        cfg = ws.projects / "part/project.toml"
+        cfg.write_text(cfg.read_text().replace('current_release = ""', 'current_release = "../../other"'))
+        limited = json.loads(ws.logo("status", "part", "--project-only", "--json").stdout)
+        self.assertIn("current_release", texts(limited["projects"][0]["todo"]))
+        for extra in ((), ("--all-repos",)):
+            self.assertNotEqual(ws.logo("status", "--project-only", *extra, ok=False).returncode, 0)
+
     def test_interview_uncommitted_and_design(self):
         ws = self.ws
         ws.logo("new", "solo")
@@ -288,6 +322,14 @@ logo.main(["export", "demo", "svg"])
         del manifest["guide_source_sha256"]
         record.write_text(json.dumps(manifest))
         self.assertIn("# Demo Démo", (record.parent / "guide.md").read_text())
+        limited = ws.py("""
+def guard(event, args):
+    if event == "open" and str(args[0]).endswith("/repository.toml"):
+        raise AssertionError("限定查阅不应读取仓级补名")
+sys.addaudithook(guard)
+logo.main(["status", "demo", "--project-only"])
+""")
+        self.assertIn("仓库补充名", limited)
         self.assertNotIn("dist/r1", texts(todo(ws, "demo")))
         ws.logo("state", "demo", "stage=iterating", "current_release=")
         with (self.p / "releases/r1/guide.md").open("a", encoding="utf-8") as f:

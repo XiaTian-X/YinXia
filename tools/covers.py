@@ -121,6 +121,14 @@ COVER_STATUSES = ("draft", "live", "archived")
 ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}  # 图片内容的实际格式 → 写进 SVG 时的类型
 JPEG_MARK = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")  # JPG 的分段标记；FF00 与 FFD0–FFD7 属于画面数据
+MAGICK_NOTE = re.compile(r"\S+: (.+) @ (warning|error|fatal)/.*")  # 解码器的提示：原话与级别
+# 只是写法不规范，渲染器和浏览器照样能完整画出的提示。其余一律按残缺处理，例如 PNG 透明信息失效也只给警告，画面却会变。
+HARMLESS_NOTE = re.compile(r"Warning: unknown JFIF revision number [\d.]+"
+                           r"|IDAT: (?:Too much image data|Extra compressed data)|IEND: (?:CRC error|invalid)"
+                           r"|PLTE: (?:invalid|out of place|ignored in grayscale PNG)|tRNS: invalid with alpha channel")
+SOS_NOTE = "Invalid SOS parameters for sequential JPEG"
+EXTRA_NOTE = re.compile(r"Corrupt JPEG data: \d+ extraneous bytes before marker 0xd9")  # D9 是画面结束标记
+EXTRA_BYTES = "照片末尾有多余字节，画面可能完整，也可能有残缺，请打开原图核对"
 LOGO_FREE_ATTRS = {"x", "y", "width", "height", "preserveAspectRatio"}  # 嵌入 Logo 时允许改动的根属性
 LOGO_GROUP_ATTRS = {"id", "data-project", "data-release", "data-layout", "data-mode", "transform"}  # Logo 分组允许的属性
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
@@ -1202,8 +1210,58 @@ def image_chunks(data: bytes, kind: str):
             i = end
 
 
-def check_static_image(data: bytes, where: str) -> str | None:
-    """用图片本身的字节完整解码，不替用户抽帧或修复原件。"""
+def _compatible_jpeg_scans(data: bytes) -> bool:
+    """同一条 SOS 警告也可能意味着 resvg 会略过整张照片。只兼容顺序 JPEG 把 Se 从 63 写成 0。"""
+    compatible = False
+    for mark, start, end in image_chunks(data, "jpg"):
+        if mark != 0xDA:
+            continue
+        if end > len(data) or end < start + 10 or end != start + 8 + 2 * data[start + 4]:
+            return False
+        params = data[end - 3:end]  # Ss、Se、Ah/Al
+        if params == b"\0\0\0":
+            compatible = True
+        elif params != b"\0\x3f\0":
+            return False
+    return compatible
+
+
+def decode_picture(data: bytes, kind: str, *options: str, timeout: float | None = None) -> tuple[list[int], bool, str]:
+    """完整解一遍原件，返回（宽高，末尾是否有多余字节，残缺时解码器的原话）。
+
+    残缺的图片有时也只给警告并返回成功，须逐条核对提示。只有警告时，去掉色彩配置、时间等附带信息再解一遍，
+    剩下的提示才与画面有关。
+    """
+    import importer  # 延迟导入：importer.py 依赖 logo
+
+    def decode(picture: bytes) -> tuple[list[int], list[str], list[str]]:
+        result = subprocess.run(["magick", *importer.MAGICK_LIMITS, *options, f"{kind}:-", "-format", "%w %h ", "info:"],
+                                input=picture, capture_output=True, timeout=timeout)
+        warnings, errors = [], []
+        for line in result.stderr.decode("utf-8", errors="replace").splitlines():
+            note = MAGICK_NOTE.fullmatch(re.sub(r" `[^`']*'", "", line))  # `…' 里是本机临时路径，不对外显示
+            if note and note[2] == "warning":
+                warnings.append(note[1])
+            else:
+                errors.append(note[1] if note else "无法识别的提示")
+        if result.returncode and not errors:
+            errors.append(f"退出码 {result.returncode}")
+        return [int(n) for n in result.stdout.split()], warnings, errors
+
+    size, warnings, errors = decode(data)
+    if warnings and not errors:
+        size, warnings, errors = decode(bare_image(data, kind))
+    if kind == "jpg" and SOS_NOTE in warnings and _compatible_jpeg_scans(data):
+        warnings = [w for w in warnings if w != SOS_NOTE]
+    problems = errors or [w for w in warnings if not HARMLESS_NOTE.fullmatch(w) and not EXTRA_NOTE.fullmatch(w)]
+    return size, any(map(EXTRA_NOTE.fullmatch, warnings)), problems[0] if problems else ""
+
+
+def check_static_image(data: bytes, where: str, *, registering: bool = False) -> str | None:
+    """用图片本身的字节完整解码，不替用户抽帧或修复原件。
+
+    照片末尾有多余字节时画面可能完整，也可能残缺，机器分不出来，只在登记和导入时请用户看图，之后不反复提醒。
+    """
     import importer  # 延迟导入：importer.py 依赖 logo
     kind = importer.sniff(data)
     if kind not in IMAGE_TYPES:
@@ -1218,14 +1276,14 @@ def check_static_image(data: bytes, where: str) -> str | None:
         elif (mark in (b"acTL", b"fcTL", b"fdAT", b"ANIM", b"ANMF")
               or (mark == b"VP8X" and i + 8 < end and data[i + 8] & 2)):
             raise logo.LogoError(f"{where}: 静态封面不能使用动画，请确认画面后另存为单帧图片并重新登记")
-    # 部分截断的 JPEG 可被容错读取，命令仍返回 0。额外检查解码器报告的警告。
     try:
-        result = subprocess.run(["magick", *importer.MAGICK_LIMITS, f"{kind}:-", "null:"],
-                                input=data, capture_output=True)
+        _, extra, problem = decode_picture(data, kind)
     except FileNotFoundError:
         raise logo.LogoError("找不到命令：magick，请先安装")
-    if result.returncode or result.stderr:
-        raise logo.LogoError(f"{where}: 图片无法完整解码，请核对原件，换图须重新登记")
+    if problem:
+        raise logo.LogoError(f"{where}: 图片无法完整解码，请核对原件，换图须重新登记。解码器提示：{problem}")
+    if extra and registering:
+        warning = f"{warning}。{EXTRA_BYTES}" if warning else f"{where}: {EXTRA_BYTES}"
     return warning
 
 
@@ -2296,7 +2354,7 @@ def cmd_asset(a) -> None:
 def register_asset(cdir: Path, src: Path, name: str, source: str, license: str, extra: str = "") -> tuple[str, Path]:
     """把图片登记为封面的下一个编号素材（图片与同名 .md）；./logo cover asset 与 cover import 共用。"""
     data = src.read_bytes()
-    if warning := check_static_image(data, src.name):
+    if warning := check_static_image(data, src.name, registering=True):
         print(f"⚠ {warning}")
     checked = hashlib.sha256(data).hexdigest()
     del data

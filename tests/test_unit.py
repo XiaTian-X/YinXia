@@ -664,6 +664,22 @@ class SvgRulesTest(unittest.TestCase):
             self.assertEqual(changed.split(token)[1][:9], text.split(token)[1][:9])
         self.assertEqual(logo.recolor_text(text, {"#111111": "#00897B"}), text)
 
+    def test_xml_attribute_whitespace_preserves_paint_offsets(self):
+        import xml.etree.ElementTree as ET
+        for gap in ("\n", "\r\n", "\r", "\t"):
+            text = f"""<path style="font-family:'Example{gap}Sans';fill:&#35;00897B;--label:'Rain;fill:#FF0000;'"/>"""
+            with self.subTest(gap=gap):
+                self.assertEqual(logo.style_colors(ET.fromstring(text).get("style")), [("fill", "#00897B")])
+                self.assertEqual(logo.svg_colors(text), ["#00897B"])
+                self.assertEqual(logo.recolor_text(text, {"#00897B": "#FFFFFF", "#FF0000": "#000000"}),
+                                 text.replace("&#35;00897B", "#FFFFFF"))
+        # 字符引用与样式表里的换行仍会打断 CSS 字符串，只有属性原文中的换行折为空格。
+        css = "--label:'Rain\n;fill:#00897B;--note:'blue'"
+        for text in ('<path style="' + css.replace("\n", "&#10;") + '"/>',
+                     "<style>path{" + css + "}</style>"):
+            with self.subTest(text=text):
+                self.assertEqual(logo.svg_colors(text), ["#00897B"])
+
     def test_style_values_can_span_xml_text_nodes(self):
         text = """<svg><style>
         rect { fill:<![CDATA[#FF6600]]>; stroke:#FF<![CDATA[66]]>00 }
@@ -752,6 +768,27 @@ class SvgRulesTest(unittest.TestCase):
         self.assertEqual(covers.cover_css_problems(css), [])
         self.assertEqual(self.errors_for(f"<style>{css}</style>"), [])
         self.assertTrue(self.errors_for('<style>.x{filter:url("old.css")}</style>'))
+
+    def test_unfinished_css_is_read_like_a_browser(self):
+        """字符串没写完时遇到换行就中断，转义的引号不开始字符串，后面的颜色和外链照常生效。"""
+        paint, url = "fill:#ABC123", "background:url(https://x.example/a.png)"
+        for css in ('.a{content:"x\n;%s}.b{content:"y"}', ".a{content:'x\r\n;%s}.b{content:'y'}",
+                    r'.a{--x:\";%s;--y:\"}', '.a{%s;content:"x', ".a{%s}/* x"):
+            with self.subTest(css=css):
+                self.assertEqual(logo.svg_colors(f"<svg><style>{css % paint}</style></svg>"), ["#ABC123"])
+                self.assertTrue(logo.external_css(css % url))
+        for css in ('.a{content:";%s"}', r'.a{content:"\";%s"}', '.a{content:"x\\\n;%s"}', "/* ' */.a{content:';%s'}"):
+            with self.subTest(css=css):
+                self.assertEqual(logo.svg_colors(f"<svg><style>{css % paint}</style></svg>"), [])
+                self.assertFalse(logo.external_css(css % url))
+
+    def test_special_style_text_does_not_hang(self):
+        import time
+        css = ".a{fill:#ABC123;" + r"\a" * 25 + "}"
+        start = time.process_time()
+        self.assertEqual(logo.svg_colors(f"<svg><style>{css}</style></svg>"), ["#ABC123"])
+        self.assertFalse(logo.animated_style(css))
+        self.assertLess(time.process_time() - start, 1)
 
     def test_css_and_fragment_checks_match_static_artwork(self):
         self.assertEqual(self.errors_for("""<g id="abc123"/><use href="#abc123"/>

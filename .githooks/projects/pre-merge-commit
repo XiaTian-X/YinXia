@@ -1,8 +1,14 @@
 #!/bin/bash
-# Git 自动创建合并提交时，只对带入视觉引用或选稿的合并复用原提交检查。
+# 自动合并既要核对视觉日志，也要防止选取另一分支时覆盖已有的品牌评审记录。
 set -eu
 if git diff --cached --quiet HEAD -- _visual/links.jsonl ':(glob)_visual/*/selections.jsonl'; then
-    exit 0
+    # 只添加新项目或新稿时不额外启动检查。由同一个提交检查判断哪些文件只允许追加。
+    if git diff --cached --quiet --no-renames --diff-filter=MDT HEAD -- '*/*/*.md'; then
+        exit 0
+    else
+        result=$?
+        if [[ "$result" != 1 ]]; then exit "$result"; fi
+    fi
 else
     result=$?
     if [[ "$result" != 1 ]]; then exit "$result"; fi

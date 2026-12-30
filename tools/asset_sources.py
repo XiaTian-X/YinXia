@@ -265,6 +265,73 @@ def _derived(kind: str, group: Path, versions, names: tuple[str, ...]) -> dict:
     return item
 
 
+def _selection_confirmed(md: Path, selected: str, history: tuple[dict, dict]) -> bool:
+    """只核同组最后一次选定及其决策，不遍历项目的决策目录。"""
+    try:
+        raw = gif_check._snapshot(md)
+        verify_bytes(md, raw, history)
+        lines = logo.decode_utf8(raw, md).splitlines()
+        # 与 logo.check_selection_record 的事件格式一致，跟进意见不改变已选稿。
+        for i in reversed(range(len(lines))):
+            event = re.fullmatch(r"### \d{4}-\d{2}-\d{2} (取消选定|选定) (v\d{3})(?:，改用 .+|，改用发布版式)?", lines[i])
+            if not event:
+                continue
+            detail = lines[i + 1] if i + 1 < len(lines) else ""
+            ref = logo.DECISION_REF_RE.search(detail)
+            if event.groups() != ("选定", selected) or not detail.startswith("- **决策**") or not ref:
+                return False
+            decision = md.parent.parent.parent / "decisions" / ref[1]
+            raw = gif_check._snapshot(decision)
+            verify_bytes(decision, raw, history)
+            return not logo.document_issues(_path(decision), logo.decode_utf8(raw, decision))
+    except (OSError, ValueError, logo.LogoError):
+        return False
+    return False
+
+
+def check_versions(item: dict, warnings: list[str], cache: dict) -> None:
+    """只限制缺证的稿号，不影响同设计其他完整的发布或未选试排稿。"""
+    kind, files = item["kind"], item["files"]
+    if item.get("uid") or not files or kind not in {"logo", "icon", "motion", "tagline"}:
+        return
+    group = logo.PROJECTS / item["id"]
+    try:
+        history = brand_history(group, cache)
+    except HistoryConflict:
+        return  # describe 已逐件标为无法核对
+    versions = {f["version"] for f in files}
+    issues = {}
+    # 与导出一样区分从未提供和原件丢失。只用本品牌已有的 HEAD 和暂存区清点结果。
+    if kind == "logo":
+        folder = group.parent / "releases"
+        expected = {path for tree in history for path in tree if path.parent.name == "layouts"
+                    and path.parent.parent.parent == folder and logo.is_layout_file(path.name)}
+    else:
+        names = next(names for k, _, _, names in GROUPS if k == kind)
+        expected = {group / version / name for version in versions for name in names
+                    if name == names[0] or any(group / version / name in tree for tree in history)}
+        selected = next((f["version"] for f in files if f["selected"]), "")
+        md = group / f"{kind}.md"
+        if selected and not _selection_confirmed(md, selected, history):
+            issues[selected] = [f"{_path(md)} 未能核实选定稿 {selected} 的选定记录和决策"]
+    for path in sorted(expected - {logo.PROJECTS / f["path"] for f in files if not f.get("missing")}):
+        version = path.parent.parent.name if kind == "logo" else path.parent.name
+        if version in versions:
+            issues.setdefault(version, []).append(f"{_path(path)} 原稿缺失或无法核对")
+    if not issues:
+        return
+    for messages in issues.values():
+        item["warnings"].extend(messages)
+        warnings.extend(messages)
+    for f in files:
+        if f["version"] in issues:
+            f.update(version_issue=True, selected=False, released=bool(f.get("historical")))
+    if versions <= issues.keys():
+        item["state"] = "issue"
+    elif item.get("state") == "released" and not any(f["selected"] and f["released"] for f in files):
+        del item["state"]
+
+
 def _cover(group: Path, family: bool) -> dict:
     item = _item(group, "cover", group.name, "家族封面" if family else "品牌封面")
     platforms = covers.platforms_by_id()

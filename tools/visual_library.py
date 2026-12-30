@@ -118,8 +118,8 @@ def _svg(data: bytes) -> bool:
     return motion
 
 
-def _inspect(data: bytes, fmt: str) -> bool:
-    """按稿件实际内容判定静动，扩展名不能选择任意解码器。"""
+def _inspect(data: bytes, fmt: str, notes: list[str] | None = None) -> bool:
+    """按稿件实际内容判定静动，扩展名不能选择任意解码器。入库时用 notes 收集要请用户看图的提醒。"""
     import covers
     if not data or len(data) > gif_check.MAX_BYTES:
         raise logo.LogoError("原件须为非空文件且不超过 32 MiB")
@@ -130,24 +130,25 @@ def _inspect(data: bytes, fmt: str) -> bool:
         raise logo.LogoError("文件内容与扩展名不符")
     if fmt == "svg":
         return _svg(data)
-    # PNG、JPEG、WebP 限单帧。显式指定解码器，拒绝容错读取的截断图片。
+    # PNG、JPEG、WebP 限单帧。显式指定解码器，拒绝容错读取的截断图片，附带信息不规范不影响画面。
     if fmt in ("png", "webp"):
         for name, pos, end in covers.image_chunks(data, fmt):
             if (name in (b"acTL", b"fcTL", b"fdAT", b"ANIM", b"ANMF")
                     or name == b"VP8X" and pos + 8 < end and data[pos + 8] & 2):
                 raise logo.LogoError("动态原件请用 GIF 或 SMIL SVG")
     try:
-        p = subprocess.run(["magick", *importer.MAGICK_LIMITS, "-limit", "width", str(importer.MAX_SIDE),
-                            "-limit", "height", str(importer.MAX_SIDE), f"{fmt}:-", "-format", "%w %h", "info:"],
-                           input=data, capture_output=True, timeout=20)
-        w, h = map(int, p.stdout.split())
-        if not p.returncode and not p.stderr and min(w, h) > 0 and w * h <= importer.MAX_PIXELS:
-            return False
-    except (ValueError, subprocess.TimeoutExpired):
-        pass
+        size, extra, problem = covers.decode_picture(data, fmt, "-limit", "width", str(importer.MAX_SIDE),
+                                                     "-limit", "height", str(importer.MAX_SIDE), timeout=20)
+    except subprocess.TimeoutExpired:
+        size, extra, problem = [], False, "解码超时"
     except FileNotFoundError:
         raise logo.LogoError("核对 PNG、JPEG、WebP 需要 magick")
-    raise logo.LogoError("图片尺寸过大或无法完整解码，请核对原件")
+    if problem or len(size) != 2 or min(size) <= 0 or size[0] * size[1] > importer.MAX_PIXELS:
+        reason = f"。解码器提示：{problem}" if problem else ""
+        raise logo.LogoError(f"图片尺寸过大或无法完整解码，请核对原件{reason}")
+    if extra and notes is not None:
+        notes.append(covers.EXTRA_BYTES)
+    return False
 
 
 def _names(folder: Path, staged: bool) -> set[str]:
@@ -231,12 +232,12 @@ def _decision(record: dict) -> dict:
     return {k: record[k] for k in ("uid", "version", "frame", "motion", "sha256", "record_sha256")}
 
 
-def _selected(log: bytes, records: dict) -> set[str]:
+def _selected(log: bytes, records: dict, entries, ignored) -> set[str]:
+    import asset_links
     if not log or not log.endswith(b"\n"):
         raise logo.LogoError("选定记录缺失或末行不完整")
     current = {}
-    for line in log[:-1].split(b"\n"):
-        event = _json(line)
+    for event, usable in asset_links.choice_order(log, entries, _json):
         _date(event.pop("date", None))
         _line(event.pop("decision", None), "决策依据")
         marker = event.pop("description_index", 0)  # 旧记录没有注记序号
@@ -248,11 +249,16 @@ def _selected(log: bytes, records: dict) -> set[str]:
         record = records.get(_line(event.get("version"), "选定版本"))
         if not record or type(event.get("motion")) is not bool or event != _decision(record):
             raise logo.LogoError("选定记录与稿号、画幅或原件依据不符")
-        current[record["frame"], record["motion"]] = record["version"]
+        slot = record["frame"], record["motion"]
+        if usable:
+            current[slot] = record["version"]
+            ignored.discard(slot)
+        else:
+            ignored.add(slot)
     return set(current.values())
 
 
-def _read_item(folder: Path, staged=False, history=None) -> tuple[dict, set, bytes | None, list[str]]:
+def _read_item(folder: Path, staged=False, history=None, *, entries, ignored) -> tuple[dict, set, bytes | None, list[str]]:
     names = _names(folder, staged)
     problems = []
     records = {}
@@ -278,7 +284,7 @@ def _read_item(folder: Path, staged=False, history=None) -> tuple[dict, set, byt
     if LOG in names:
         try:
             raw = _read(folder / LOG, staged)
-            selected = _selected(raw, records)
+            selected = _selected(raw, records, entries, ignored)
         except (logo.LogoError, OSError, ValueError, RecursionError):
             problems.append("选定依据无法核对，请检查记录与对应原件")
     return records, selected, raw, problems
@@ -326,13 +332,18 @@ def _prior_record(key: str, history) -> dict | None:
     return None
 
 
-def _scan(staged: bool) -> tuple[list[dict], list[str]]:
+def _scan(staged: bool, warnings=None) -> tuple[list[dict], list[str]]:
     import asset_links
     additions = {}
     root = logo.PROJECTS / "_visual"
     history = _history()
     present = _names(root, staged) if staged or root.exists() or root.is_symlink() else set()
     items, issues = [], []
+    try:
+        descriptions = asset_links.selection_context(staged)
+    except (OSError, ValueError, RecursionError, logo.LogoError):
+        descriptions = {}
+        issues.append("无法核对设计注记与选稿先后")
     owners = {}
     for key in sorted((present - {"links.jsonl"}) | history.keys()):
         if not logo.SLUG_RE.fullmatch(key):
@@ -340,8 +351,10 @@ def _scan(staged: bool) -> tuple[list[dict], list[str]]:
             continue
         base = f"_visual/{key}"
         prior = history.get(key, {})
+        ignored = set()
         try:
-            records, selected, raw, problems = _read_item(root / key, staged, prior)
+            records, selected, raw, problems = _read_item(root / key, staged, prior,
+                                                          entries=descriptions.get(base, []), ignored=ignored)
         except (logo.LogoError, OSError):
             records, selected, raw, problems = {}, set(), None, ["不是可读的资产目录"]
         issue = _history_issue(prior, records, raw, additions=additions, base=base)
@@ -350,6 +363,9 @@ def _scan(staged: bool) -> tuple[list[dict], list[str]]:
         if problems:
             selected.clear()
         issues.extend(f"{base} {p}" for p in problems)
+        if ignored:
+            (issues if warnings is None else warnings).append(
+                f"{base} 已忽略与停用或注记顺序不符的选稿，沿用此前有效决定。请核实后再选稿")
         last = next(reversed(records.values())) if records else _prior_record(key, prior)
         if not last:
             continue
@@ -397,11 +413,11 @@ def collect() -> tuple[list[dict], list[str]]:
 
 
 def check(errors: list[str], warnings: list[str], staged: bool) -> None:
-    _, issues = _scan(staged)
+    _, issues = _scan(staged, warnings)
     errors.extend(issues)
 
 
-def _open(key: str):
+def _open(key: str, *, ignored=None):
     import asset_catalog
     import asset_links
     asset_catalog.require_workspace()
@@ -415,7 +431,12 @@ def _open(key: str):
         if prior:
             raise logo.LogoError("已有稿件或记录缺失，请先核对并恢复")
         return folder, {}, set(), None
-    records, selected, log, problems = _read_item(folder, history=prior)
+    try:
+        entries = asset_links.selection_context(only="_visual/" + key)["_visual/" + key]
+    except (ValueError, RecursionError):
+        raise logo.LogoError("无法核对设计注记与选稿先后")
+    records, selected, log, problems = _read_item(folder, history=prior, entries=entries,
+                                                 ignored=set() if ignored is None else ignored)
     additions = {}
     if issue := _history_issue(prior, records, log, additions=additions, base="_visual/" + key):
         raise logo.LogoError(f"_visual/{key} {issue}")
@@ -451,9 +472,13 @@ def _source(path: Path) -> tuple[bytes, str, bool]:
         raise logo.LogoError("不能复制设计仓内的稿件，请按原编号引用。品牌外稿请走 import")
     try:
         data = gif_check._snapshot(path)
-        return data, fmt, _inspect(data, fmt)
+        notes = []
+        motion = _inspect(data, fmt, notes)
     except (OSError, ValueError, OverflowError, RecursionError):
         raise logo.LogoError("无法核实原件，请提供完整、可读且不超过 32 MiB 的普通文件")
+    for note in notes:
+        print(f"⚠ {path.name}: {note}")
+    return data, fmt, motion
 
 
 def _words(spec, old):
@@ -521,15 +546,16 @@ def cmd_add(a) -> None:
 
 def cmd_select(a) -> None:
     import asset_links
-    folder, records, selected, raw = _open(a.key)
+    ignored = set()
+    folder, records, selected, raw = _open(a.key, ignored=ignored)
     if a.version not in records:
         raise logo.LogoError("请指定已核实的稿号，例如 v001")
     decision = _line(a.decision, "决策依据")
     marker, basis = asset_links.ensure_selectable(a.key, records)
-    if a.version in selected:
+    record = records[a.version]
+    if a.version in selected and (record["frame"], record["motion"]) not in ignored:
         print(f"已选定 {a.key}/{a.version}，未重复追加")
         return
-    record = records[a.version]
     event = dict(_decision(record), date=logo.today(), decision=decision,
                  description_index=marker, description_basis=basis)
 

@@ -225,6 +225,23 @@ with patch.object(Path, 'rename', change_between_check_and_move):
             self.assertIn(part, saved)
         self.assertEqual(next((self.ws.root / ".cache/imported").glob("*/gradient.svg")).read_bytes(), svg.encode())
 
+    def test_multiline_style_reversed_in_latest_and_export(self):
+        from test_workflow import prepare_release
+        style = f"font-family:'Example\nSans';fill:{PRIMARY};--label:'Rain'"
+        svg = CLEAN.replace(f'fill="{PRIMARY}"', f'style="{style}"')
+        self.put("style.svg", svg)
+        self.imp("style.svg", "--direction", "A", "--analyze")
+        self.imp("style.svg", "--direction", "A", "--terms", "自有", "--kind", "final")
+        source = self.p / "directions/A-mark/v001"
+        self.assertEqual((source / "logo.svg").read_bytes(), svg.encode())
+        fill_doc(source / "notes.md")
+        self.commit_ok("[demo] import style")
+        prepare_release(self.ws, extra={"primary.svg": svg})
+        self.ws.logo("latest", "demo")
+        self.ws.logo("export", "demo", "svg")
+        for path in ("latest/demo-primary-reversed-latest.svg", "dist/r1/svg/demo-primary-reversed.svg"):
+            self.assertEqual((self.p / path).read_bytes(), svg.replace(PRIMARY, "#FFFFFF").encode())
+
     def test_clean_file_kept_byte_for_byte(self):
         self.put("clean.svg", CLEAN)
         out = self.imp("clean.svg", "--direction", "A", "--analyze").stdout
@@ -916,6 +933,42 @@ class CoverImportTest(unittest.TestCase):
         self.ci(*base, "--source", "x", "--terms", "x", "--kind", "candidate")
         md = (self.p / "covers/001-yellow/assets/001-yellow.md").read_text(encoding="utf-8")
         self.assertIn("CMYK", md)
+
+    def test_sequential_jpeg_scan_must_render_in_cover(self):
+        """解码器的同一条 SOS 提示既可能是兼容写法，也可能让 resvg 静默丢掉整张底图。"""
+        src = self.inbox / "red.jpg"
+        data = subprocess.check_output(["magick", "-size", "90x30", "xc:red", "jpg:-"])
+        scan = data.index(b"\xff\xda")
+        start = scan + 5 + 2 * data[scan + 4]
+        self.assertEqual(data[start:start + 3], bytes((0, 63, 0)))
+        base = ("demo/red.jpg", "--platforms", "x", "--contains-logo", "no", "--contains-text", "no")
+        for params in ((0, 64, 0), (0, 255, 0), (64, 0, 0), (0, 0, 255)):
+            with self.subTest(params=params):
+                bad = data[:start] + bytes(params) + data[start + 3:]
+                src.write_bytes(bad)
+                self.assertIn("无法完整解码", self.ci(*base, "--analyze", ok=False).stderr)
+                self.assertEqual(src.read_bytes(), bad)
+                self.assertFalse(list((self.p / "covers").glob("001-*")))
+        src.write_bytes(data[:start] + bytes((0, 0, 0)) + data[start + 3:])
+        self.ci(*base, "--analyze")
+        self.ci(*base, "--source", "x", "--terms", "x", "--kind", "candidate")
+        self.ws.logo("cover", "preview", "demo", "001")
+        self.ws.logo("cover", "export", "demo", "001")
+        for f in (self.ws.root / ".cache/demo/covers/001-red/x-thumb.png", self.p / "dist/covers/001-red/x-1500x500.png"):
+            self.assertIn(pixel(f, 5, 5), ("FE0000", "FF0000"))
+
+    def test_photo_with_trailing_bytes_can_be_previewed_and_imported(self):
+        """照片末尾有多余字节时，预演提醒用户看图，确认后照常导入。"""
+        src = self.inbox / "photo.jpg"
+        subprocess.run(["magick", "-size", "90x30", "xc:red", str(src)], check=True)
+        data = src.read_bytes()
+        src.write_bytes(data[:-2] + b"\0" * 16 + data[-2:])
+        base = ("demo/photo.jpg", "--platforms", "x", "--contains-logo", "no", "--contains-text", "no")
+        self.assertIn("⚠ 封面底图 photo.jpg: 照片末尾有多余字节", self.ci(*base, "--analyze").stdout)
+        self.assertTrue((self.ws.root / ".cache/import/photo-cover-preview.png").is_file())
+        self.ci(*base, "--source", "x", "--terms", "x", "--kind", "candidate")
+        self.assertIn("多余字节", (self.p / "covers/001-photo/assets/001-photo.md").read_text(encoding="utf-8"))
+        self.ws.logo("cover", "preview", "demo", "001")
 
     def test_new_cover_with_ratio_decisions(self):
         ws = self.ws

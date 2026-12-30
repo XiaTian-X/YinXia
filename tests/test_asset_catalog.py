@@ -1,11 +1,13 @@
 """真实入口、跨作品固定稿、画廊和品牌流程的隔离回归。"""
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
 
 from helpers import PRIMARY, TRIANGLE, Workspace, fill_doc
+from test_workflow import prepare_release
 
 
 class AssetCatalogTest(unittest.TestCase):
@@ -121,6 +123,165 @@ class AssetCatalogTest(unittest.TestCase):
             item = self.query("find", term)["items"][0]
             self.assertEqual(item["title"], term)
             self.assertEqual([f["version"] for f in item["files"] if f["matched"]], [version])
+
+    def test_missing_pin_does_not_inherit_current_title_or_rights(self):
+        self.first()
+        self.assets(*self.link)
+        old = json.loads(self.log.read_text())
+        self.assets(*self.add[:-1], "可公开", "--title", "雨后放晴")
+        self.assets("describe", "rain", "--summary", "新稿说明", "--tags", "新稿标签")
+        source = self.ws.projects / old["path"]
+        source.rename(self.ws.tmp / "saved.svg")
+        scope = ("--work", "甲", "--episode", "EP01")
+        issue = ("--state", "issue", *scope)
+        self.assertEqual(self.query("find", "--linked", *scope)["total"], 0)
+        hit, = self.query("find", *issue)["items"]
+        self.assertTrue(hit["history_only"])
+        self.assertEqual(hit["files"], [])
+        self.assertEqual(hit["links"][0]["sha256"], old["sha256"])
+        self.assertEqual(self.query("find", *issue, "--version", "v002")["total"], 0)
+        gallery = self.query("gallery", *issue)
+        for text in (self.assets("find", *issue), json.dumps(hit, ensure_ascii=False),
+                     *(Path(gallery[k]).read_text() for k in ("json", "html", "markdown"))):
+            self.assertIn(old["sha256"], text)
+            self.assertNotRegex(text, "雨后放晴|可公开|新稿说明|新稿标签")
+        # 在完整画廊里切换到待核卡也不能借用当前稿的信息。
+        if shutil.which("node"):
+            import asset_gallery
+            page = Path(self.query("gallery")["html"]).read_text()
+            payload = re.search('<script id="catalog" type="application/json">(.*?)</script>', page)[1]
+            script = "const data = " + payload + ";\n" + asset_gallery._SEARCH + """
+            const [row] = query({state:"issue",work:"甲",episode:"EP01"});
+            console.log(JSON.stringify([row.title, row.item]));
+            """
+            result = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(old["sha256"], result.stdout)
+            self.assertNotRegex(result.stdout, "雨后放晴|可公开|新稿说明|新稿标签")
+        (self.ws.tmp / "saved.svg").rename(source)
+        valid, = self.query("find", "--linked", *scope)["items"]
+        self.assertEqual(valid["title"], "小雨")
+        self.assertEqual(self.query("find", *issue)["total"], 0)
+
+    def derived(self):
+        ws = self.ws
+        project = ws.new_project()
+        ws.new_version()
+        prepare_release(ws)
+        self.assets("init")
+        ws.logo("icon", "new", "demo", "rain", "--uses", "favicon")
+        group = project / "icons/001-rain"
+        fill_doc(group / "icon.md")
+        ws.logo("icon", "version", "demo", "001")
+        fill_doc(group / "v001/notes.md")
+        return group
+
+    def test_missing_optional_artwork_never_makes_a_version_unique(self):
+        ws = self.ws
+        group = self.derived()
+        key = "demo/icons/001-rain"
+        link = ("link", key, "--version", "v001", "--work", "正片")
+        self.assets(*link, "--cut", "试排")
+        ws.logo("icon", "select", "demo", "001", "v001", "--decision", "001")
+        small = group / "v001/small.svg"
+        small.write_text(TRIANGLE.format(c=PRIMARY))
+        ws.git("projects", "add", str(group))
+        self.assets(*link, ok=False)
+        for stage in ("index", "head"):
+            if stage == "head":
+                ws.logo("index")
+                result = ws.commit("projects", "固定两份原件")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            saved = ws.tmp / "saved.svg"
+            small.rename(saved)
+            before = self.log.read_bytes()
+            current, = self.query("show", key)["items"]
+            self.assets(*link, ok=False)
+            self.assertEqual(current["state"], "issue", stage)
+            self.assertIn("small.svg", " ".join(current["warnings"]))
+            self.assertFalse(current["links"][0]["valid"])
+            self.assertEqual(before, self.log.read_bytes())
+            saved.rename(small)
+            self.assertTrue(self.query("show", key)["items"][0]["links"][0]["valid"])
+        self.assets("link", key, "--work", "正片", "--file", key + "/v001/icon.svg")
+        self.assets("link", key, "--work", "缩略图", "--file", key + "/v001/small.svg")
+        main = group / "v001/icon.svg"
+        main.rename(saved)
+        self.assertEqual(self.query("find", "--work", "缩略图", "--linked")["total"], 0)
+        saved.rename(main)
+        self.assertEqual(self.query("find", "--work", "缩略图", "--linked")["total"], 1)
+        ws.logo("icon", "version", "demo", "001")
+        small.rename(saved)
+        self.assets(*link, "--cut", "再试", ok=False)
+        self.assets("link", key, "--work", "正片", "--cut", "再试", "--file", key + "/v001/icon.svg", ok=False)
+        self.assets("link", key, "--work", "正片", "--version", "v002")
+        self.assertEqual(self.query("find", "--kind", "icon", "--version", "v001", "--state", "issue")["total"], 1)
+        self.assertEqual(self.query("find", "--kind", "icon", "--version", "v002", "--state", "draft")["total"], 1)
+
+    def test_release_layout_loss_does_not_lock_another_version(self):
+        ws = self.ws
+        project = ws.new_project()
+        ws.new_version()
+        prepare_release(ws, extra={"icon.svg": TRIANGLE.format(c=PRIMARY)})
+        self.assets("init")
+        link = ("link", "demo/logo", "--work", "试排", "--version")
+        self.assets(*link, "r1", ok=False)
+        extra = project / "releases/r1/layouts/icon.svg"
+        extra.rename(ws.tmp / "saved.svg")
+        self.assets(*link, "r1", ok=False)
+        self.assets(*link, "A-v001")
+        issue, = self.query("find", "--state", "issue", "--version", "r1")["items"]
+        self.assertIn("layouts/icon.svg", " ".join(issue["warnings"]))
+        (ws.tmp / "saved.svg").rename(extra)
+        self.assertEqual(self.query("find", "--state", "released")["total"], 1)
+        self.assets("link", "demo/logo", "--work", "试排", "--file", "demo/releases/r1/layouts/icon.svg")
+
+    def test_selected_derived_assets_require_their_decision(self):
+        ws = self.ws
+        icon = self.derived()
+        ws.logo("motion", "new", "demo", "rain")
+        motion = ws.projects / "demo/motions/001-rain"
+        fill_doc(motion / "motion.md")
+        ws.logo("motion", "version", "demo", "001")
+        fill_doc(motion / "v001/notes.md")
+        ws.logo("decision", "demo", "choice")
+        decision = ws.projects / "demo/decisions/002-choice.md"
+        fill_doc(decision)
+        for kind in ("icon", "motion"):
+            ws.logo(kind, "select", "demo", "001", "v001", "--decision", "002")
+        ws.logo("index")
+        result = ws.commit("projects", "选定图标和动效")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # 标语也使用同样的选定记录。合成稿不依赖本机字体，尚未暂存。
+        base = "projects/demo/taglines/001-rain"
+        ws.write(base + "/tagline.toml", '[tagline]\n[state]\nrelease="r1"\nselected="v001"\n')
+        ws.write(base + "/tagline.md", "- **标语登记于**: r1\n### 2026-12-10 选定 v001\n- **决策**：decisions/002-choice.md\n")
+        ws.write(base + "/v001/notes.md", "- **标语登记于**: r1\n")
+        tagline = ws.write(base + "/v001/tagline.svg", TRIANGLE.format(c=PRIMARY)).parent.parent
+        selected = ("find", "--state", "selected", "--project", "demo")
+        keys = {g.relative_to(ws.projects).as_posix() for g in (icon, motion, tagline)}
+        self.assertTrue(keys <= {i["id"] for i in self.query(*selected)["items"]})
+        saved = ws.tmp / "decision.md"
+        decision.rename(saved)
+        for item in self.query("find", "--project", "demo")["items"]:
+            if item["id"] in keys:
+                self.assets("link", item["id"], "--file", item["files"][0]["path"], "--work", "甲", ok=False)
+                self.assertEqual(item["state"], "issue", item["id"])
+                self.assertFalse(any(f["selected"] for f in item["files"]))
+                self.assertIn("决策", " ".join(item["warnings"]))
+        self.assertFalse(keys & {i["id"] for i in self.query(*selected)["items"]})
+        self.assertFalse(self.log.exists())
+        ws.logo("icon", "version", "demo", "001")
+        self.assets("link", "demo/icons/001-rain", "--version", "v002", "--work", "试排")
+        self.assets("link", "demo/icons/001-rain", "--version", "v001", "--work", "甲", ok=False)
+        saved.rename(decision)
+        self.assertTrue(keys <= {i["id"] for i in self.query(*selected)["items"]})
+        self.assets("link", "demo/icons/001-rain", "--file", "demo/icons/001-rain/v001/icon.svg", "--work", "甲")
+        dark = ws.write(base + "/v001/tagline.dark.svg", TRIANGLE.format(c=PRIMARY))
+        ws.git("projects", "add", str(tagline))
+        dark.rename(ws.tmp / "dark.svg")
+        self.assets("link", "demo/taglines/001-rain", "--version", "v001", "--work", "甲", ok=False)
+        self.assertIn("tagline.dark.svg", self.assets("find", "--state", "issue", "--kind", "tagline"))
 
     def test_blank_version_keeps_released_logo_searchable(self):
         self.ws.new_project()
@@ -418,6 +579,28 @@ class AssetCatalogTest(unittest.TestCase):
         checked = ws.git(*merge)
         self.assertIn("检查通过", checked.stdout + checked.stderr)
         self.assertEqual(self.query("find", "--linked", "--work", "试排")["total"], 1)
+
+    def test_diverged_records_are_restored_in_the_merge_commit(self):
+        """按 README 的步骤合并。当前分支的记录保持原样，另一边仍有效的内容用命令补回，之后没有历史提醒。"""
+        self.first()
+        ws, path = self.ws, "_visual/links.jsonl"
+        self.assertEqual(ws.commit("projects", "首稿").returncode, 0)
+        other = ("link", "rain", "--version", "v001", "--work", "乙")
+        ws.git("projects", "switch", "-c", "trial")
+        self.assets(*other)
+        self.assertEqual(ws.commit("projects", "另一分支引用").returncode, 0)
+        ws.git("projects", "switch", "main")
+        self.assets(*self.link)
+        self.assertEqual(ws.commit("projects", "当前分支引用").returncode, 0)
+        self.assertIn("CONFLICT", ws.git("projects", "merge", "trial", ok=False).stdout)
+        self.assertEqual(json.loads(ws.git("projects", "show", f"MERGE_HEAD:{path}").stdout)["work"], "乙")
+        ws.git("projects", "checkout", "HEAD", "--", path)
+        self.assets(*other)
+        self.assertEqual(ws.commit("projects", "合并").returncode, 0)
+        self.assertEqual(len(ws.git("projects", "show", "-s", "--format=%P").stdout.split()), 2)
+        self.assertNotIn("违反不可变规则", ws.logo("check").stdout)
+        for work in ("甲", "乙"):
+            self.assertEqual(self.query("find", "--linked", "--work", work)["total"], 1)
 
     def test_ordinary_brand_merge_does_not_start_visual_checks(self):
         ws = self.ws

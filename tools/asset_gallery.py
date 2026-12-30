@@ -16,7 +16,7 @@ _LINK = "work episode frame cut path sha256 version"
 
 def _file(row: dict) -> dict:
     result = _fields(row, "path version title label frame untracked selected released historical motion source rights tags sha256 size "
-                          "colors missing updated matched matched_owner matched_links pinned hit_reason search preview_error")
+                          "colors missing version_issue updated matched matched_owner matched_links pinned hit_reason search preview_error")
     # 只给浏览器分配缓存图地址。原件路径即使碰巧像网址也只作文字。
     for field, ext in (("thumb", "png"), ("animation", "gif")):
         path = row.get(field)
@@ -295,12 +295,14 @@ const rows = data.items.concat(data.orphan_issues).map(item => {
   return {item, files, project, invalid:new Set(issues)};
 });
 function displayState(item, f) {
+  if (f?.version_issue && !f.historical) return "issue";
   if (item.state === "issue" && item.kind === "logo" && f?.released)
     return f.historical ? "historical" : "released";
   if (["archived","disabled","reference","issue"].includes(item.state)) return item.state;
   return f?.historical ? "historical" : f?.released ? "released" : f?.selected ? "selected" : "draft";
 }
 function hasState(item, f, state) {
+  if (state === "issue" && f?.version_issue) return true;
   const actual = displayState(item, f);
   return state === actual || (state === "selected" && actual === "released" && f.selected) ||
     (state === "released" && actual === "historical");
@@ -320,15 +322,17 @@ function query({q="", kind, work="", episode, frame, cut, linked, state, motion,
     if (kind && item.kind !== kind || work === sharedOnly && !item.shared ||
         byProject && work !== row.project) continue;
     const issues = [...row.invalid].filter(l => {
-      const common = join(item.search, norm(join(l.path, l.version)));
+      const common = norm(join(item.id, l.path, l.version));
       return matches(l, words.filter(w => !common.includes(w)));
     });
     if (item.history_only || state === "issue" && item.link_issue && (issues.length || scoped || item.state !== "issue")) {
       if (state && state !== "issue" || linked || !issues.length ||
           (!state && data.orphan_issues.includes(item)) ||
-          (motion && (item.uid || item.kind === "unknown" || (item.kind === "motion") !== (motion === "yes")))) continue;
+          (motion && (item.id.startsWith("_visual/") || item.kind === "unknown" ||
+                      (item.kind === "motion") !== (motion === "yes")))) continue;
       const first = {f:null, i:0, updated:"", links:[], targets:[], reason:"原引用待核"};
-      result.push({...row, item:{...item, state:"issue", files:[], links:issues, history_only:true}, title:item.title,
+      const old = {id:item.id, kind:item.kind, title:item.id, state:"issue", files:[], links:issues, history_only:true};
+      result.push({...row, item:old, title:old.title,
                    files:[first], hits:[first], first, invalid:new Set(issues), rank:7});
       continue;
     }
@@ -575,7 +579,7 @@ function describe({item, invalid}, {f, links, updated}, hit) {
   info.append(base);
   if (f) {
     const current = make("dl");
-    const choice = item.kind === "reference" ? "" : f.historical ? "历史发布" :
+    const choice = item.kind === "reference" ? "" : f.version_issue ? "本稿待核对" : f.historical ? "历史发布" :
       f.released ? "当前发布" : f.selected ? "本方已选" : "未选";
     field(current, "当前稿件", join(f.version, f.label, choice, f.missing && "原件待核对",
                                     f.untracked && "仅本地（未跟踪）"));

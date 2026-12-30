@@ -22,7 +22,7 @@ def uncommitted(p: "logo.Project") -> list[str] | None:
     return [x[3:] for x in r.stdout.decode("utf-8").split("\0") if len(x) > 3]
 
 
-def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
+def project_todo(p: "logo.Project", *, human: bool = False, project_only: bool = False) -> list[dict]:
     """面向用户的提示可展开说明，--json 保留按类别、说明、命令分列的简报。"""
     import covers  # 延迟导入：均依赖 logo
     import icons
@@ -37,6 +37,9 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
         out.append({"kind": kind, "text": text, "command": command})
 
     st = p.cfg.get("state", {})
+    cur = st.get("current_release", "")
+    if not isinstance(cur, str) or cur and not logo.RELEASE_RE.fullmatch(cur):
+        raise logo.LogoError("current_release 须为发布号或空字符串，请先核实本项目配置")
     # -- 访谈 --
     brief = p.dir / "brief.md"
     holes = logo.document_issues(f"{p.slug}/brief.md", logo.read_utf8(brief)) if brief.exists() else ["缺少 brief.md"]
@@ -44,7 +47,7 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
         text = (f"请和用户补齐需求说明 brief.md。还有 {len(holes)} 处没填完整，例如“{holes[0]}”。" if human else
                 f"brief.md 还有 {len(holes)} 处缺失或未填写（如“{holes[0]}”），需求访谈未完成")
         add("访谈", text, "与用户完成 logo-workflow 第 0 步访谈")
-    if (rh := series.rules_holes(p)):
+    if not project_only and (rh := series.rules_holes(p)):
         sid = series.membership(p)["id"]
         add("访谈", f"系列规则 {series.rules_path(sid)} 还有 {len(rh)} 处未填写", "与用户确定系列规则")
     # -- 未提交 --
@@ -67,12 +70,12 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
             f"用 {review} 确认范围，分别审查工作区、未跟踪文件和暂存区。"
             "按路径暂存获准改动，复核全部暂存内容并获准后提交。")
     # -- 设计 --
-    sel, cur = st.get("selected_version"), st.get("current_release")
+    sel = st.get("selected_version")
     try:
         root = p.release_root_version(cur) if cur else None
     except logo.LogoError:
         root = None
-    m = series.membership(p)
+    m = None if project_only else series.membership(p)
     inheriting_sub = bool(m and m.get("role") == "sub" and m.get("id") in series.all_series()
                           and series.load_series(m["id"]).get("architecture") in series.INHERITING)
     stage = st.get("stage", "")
@@ -104,7 +107,7 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
                         f"{cli} series compare {m['id']} --with {p.slug}={sel}，给用户看后按对比图中的成员和稿号记录评审")
                 add("设计", f"选定版本 {sel} 尚未发布", f"与用户确认定稿：{cli} decision {p.slug} finalize-… 后 {cli} release {p.slug} --from {sel}")
     # -- 系列 --
-    if (up := series.pending_update(p)):
+    if not project_only and (up := series.pending_update(p)):
         _, master, based, latest = up
         text = (f"母品牌 {master.slug} 的当前发布是 {latest}。这个子品牌依据的是 {based}。" if human else
                 f"母品牌 {master.slug} 已发布 {latest}（本项目依据 {based}），")
@@ -153,13 +156,14 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
         for w in terms:
             add("交付", w.split(": ", 1)[-1], "与用户确认版权与商用权")
     for rd in p.releases():
-        if issue := logo.dist_guide_issue(p, rd.name):
-            add("交付", issue, f"交付前请核对并按需重新导出，例如 {cli} export {p.slug} svg --release {rd.name}")
+        if issue := logo.dist_guide_issue(p, rd.name, project_only=project_only):
+            add("交付", issue, "先确认所需依据和查阅范围" if project_only else
+                f"交付前请核对并按需重新导出，例如 {cli} export {p.slug} svg --release {rd.name}")
     # -- 应用图标 --
     for text, command in icons.todos(p):
         add("图标", text, command)
     # -- 动态标志 --
-    for text, command in motions.todos(p):
+    for text, command in motions.todos(p, include_series=not project_only):
         add("动态", text, command)
     # -- 标语图 --
     for text, command in taglines.todos(p):
@@ -169,7 +173,7 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
         try:
             cfg = covers.cover_cfg(cdir)
             outdated = covers.outdated_warning(p, cdir, cfg, with_command=False)
-            notes = covers.skeleton_notes(cdir, cfg["cover"])
+            notes = [] if project_only else covers.skeleton_notes(cdir, cfg["cover"])
         except (logo.LogoError, KeyError):
             add("封面", f"{cdir.name}：cover.toml 无效", f"{cli} check {p.slug}")
             continue
@@ -180,7 +184,7 @@ def project_todo(p: "logo.Project", *, human: bool = False) -> list[dict]:
             text = re.sub(rf"^{re.escape(logo.rel(cdir))}(/|[：:]\s*)", "", n)
             add("封面", f"{cdir.name}：{text}", f"{cli} cover preview {p.slug} {cdir.name[:3]}")
     # -- 收件箱 --
-    for it in importer.inbox_items():
+    for it in ([] if project_only else importer.inbox_items()):
         if it["meta"].get("project") == p.slug:
             add("收件箱", f"{logo.rel(importer.INBOX)}/{it['file']} 待导入（{it['type']}）", f"{cli} import / cover import … --analyze，给用户看后导入")
     return sorted(out, key=lambda x: KINDS.index(x["kind"]))
@@ -216,12 +220,15 @@ def cmd_status(a) -> None:
         raise logo.LogoError(logo.missing_repo_hint())
     projects = [logo.Project(a.slug)] if a.slug else logo.all_projects()
     data = {"repository": logo.REPOSITORY_ID, "projects": [], "global": [] if a.slug else global_todo(human=not a.json)}
+    if a.project_only:
+        data["global"].append({"kind": "范围", "text": "仅核对本项目，未查系列、封面骨架或收件箱", "command": ""})
     for p in projects:
         try:
             st = p.cfg.get("state", {})
             name = p.cfg.get("project", {}).get("name", "")
             entry = {"slug": p.slug, "name": name if a.json else logo.display_line(name), "stage": st.get("stage", ""),
-                     "current_release": st.get("current_release", ""), "todo": project_todo(p, human=not a.json)}
+                     "current_release": st.get("current_release", ""),
+                     "todo": project_todo(p, human=not a.json, project_only=a.project_only)}
         except logo.LogoError as e:  # 一个项目的配置坏了，不影响查看其他项目的待办
             entry = {"slug": p.slug, "name": "", "stage": "?", "current_release": "",
                      "todo": [{"kind": "访谈", "text": f"项目配置无法读取：{e}",
@@ -248,12 +255,14 @@ def cmd_status(a) -> None:
         print("全局：")
         for t in data["global"]:
             print(f"  - [{t['kind']}] {t['text']}" + (f"（{t['command']}）" if t["command"] else ""))
-    print(f"以上不含渲染类检查。完整检查请运行 {logo.cli_prefix()} check。请把待办讲给用户，问从哪一项开始。")
+    if not a.project_only:
+        print(f"以上不含渲染类检查。完整检查请运行 {logo.cli_prefix()} check。请把待办讲给用户，问从哪一项开始。")
 
 
 def register(sub) -> None:
     s = sub.add_parser("status", help="各项目的进度与待办（新会话先运行，把待办讲给用户）")
-    s.add_argument("slug", nargs="?", help="只看这个项目")
+    s.add_argument("slug", nargs="?", help="只列这个项目的待办，默认还查系列和收件箱")
+    s.add_argument("--project-only", action="store_true", help="指定项目时跳过系列、封面骨架和收件箱，仍检查仓库和缓存路径")
     s.add_argument("--json", action="store_true", help="以 JSON 输出（供 Agent 读取）")
     s.add_argument("--all-repos", action="store_true", help="汇总所有已登记设计仓库")
     s.set_defaults(fn=cmd_status)

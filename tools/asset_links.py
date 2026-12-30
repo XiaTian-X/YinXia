@@ -106,6 +106,10 @@ def _events(blob):
         yield row
 
 
+def _link_key(row):
+    return tuple(row[k] for k in ("id", "work", "episode", "frame", "cut", "path", "sha256"))
+
+
 def _records(blob, visit=None):
     links, descriptions = {}, {}
     for index, row in enumerate(_events(blob)):
@@ -114,7 +118,7 @@ def _records(blob, visit=None):
         if row["op"] == "describe":
             descriptions[row["id"]] = row
         else:
-            key = tuple(row[k] for k in ("id", "work", "episode", "frame", "cut", "path", "sha256"))
+            key = _link_key(row)
             if row["op"] == "link":
                 if key in links and row != links[key]:
                     raise ValueError("相同原件的依赖发生变化，请核实并先解除旧引用")
@@ -195,28 +199,104 @@ def _conflicts(blob, prior, staged=False, prefix=""):
     return issues
 
 
-def _cover_available(row, staged=False):
-    # 只有新增的品牌或家族封面引用需要当前的准入状态。归档前的旧引用仍可查阅、解除。
+def _is_cover(row):
     path = Path(row["path"])
-    if row["uid"] or path.parent.parent.name != "covers" or path.suffix != ".svg":
+    return not row["uid"] and path.parent.parent.name == "covers" and path.suffix == ".svg"
+
+
+def _cover_available(row, staged=False, commit=None):
+    if not _is_cover(row):
         return True
     import covers
+
+    def historical(path):
+        spec = commit + ":" + path.relative_to(logo.PROJECTS).as_posix()
+        result = logo.git("cat-file", "blob", spec, repo="projects", check=False)
+        return None if result.returncode else result.stdout
+
     try:
-        cfg = covers.cover_cfg(logo.PROJECTS / path.parent, logo.staged_bytes if staged else None)
+        read = historical if commit else logo.staged_bytes if staged else None
+        cfg = covers.cover_cfg(logo.PROJECTS / Path(row["path"]).parent, read)
         return cfg["state"]["status"] != "archived"
     except (logo.LogoError, OSError):
         return False
 
 
+def _introduced(indices, first):
+    """查出日志中指定行进入本分支的提交。历史不全或曾经改写时，不从现状倒推出当时的状态。"""
+    if not indices:
+        return {}
+    shallow = logo.git("rev-parse", "--is-shallow-repository", repo="projects", check=False)
+    boundary = b""
+    if shallow.stdout.strip() != b"false":
+        roots = logo.git("rev-list", "--first-parent", "--max-parents=0", "HEAD", repo="projects", check=False)
+        if roots.returncode or not roots.stdout:
+            return {}
+        boundary = roots.stdout.strip()
+    # 只追加的共享日志按第一父新增行数定位，不扫描其他项目的封面或设计目录。
+    history = logo.git("log", "--first-parent", "--diff-merges=first-parent", "--no-renames",
+                       "--no-ext-diff", "--no-textconv", "--no-notes", "--format=%H", "--numstat",
+                       "HEAD", "--", LOG, repo="projects", check=False)
+    end, commit, origins = first, "", {}
+    for line in history.stdout.splitlines() if not history.returncode else ():
+        if not line:
+            continue
+        if re.fullmatch(rb"[0-9a-f]{40,64}", line):
+            if line == boundary:
+                break
+            commit = line.decode()
+            continue
+        stat = line.split(b"\t")
+        if not commit or len(stat) != 3 or not stat[0].isdigit() or stat[1:] != [b"0", LOG.encode()]:
+            break  # 日志曾改写，不能靠行数猜测更早的引用
+        start = end - int(stat[0])
+        if start < 0:
+            break
+        for index in range(start, end):
+            if index in indices:
+                origins[index] = commit
+        if len(origins) == len(indices):
+            break
+        end = start
+    return origins
+
+
+def _cover_conflicts(rows, positions, first, staged=False):
+    """只验证仍有效的封面引用。重放或快进可能没有经过合并钩子，要核对该行进入本分支时的封面状态。"""
+    pending, rejected = {}, set()
+    for row in rows:
+        index = positions.get(_link_key(row)) if row["op"] == "link" else None
+        if index is None:
+            continue
+        if index < first:
+            pending[index] = row
+        elif not _cover_available(row, staged):
+            rejected.add(_link_key(row))
+    known = {}
+    origins = _introduced(pending, first)
+    for index, row in pending.items():
+        commit = origins.get(index)
+        key = (commit, row["id"])
+        if key not in known:
+            known[key] = commit and _cover_available(row, commit=commit)
+        if not known[key]:
+            rejected.add(_link_key(row))
+    return rejected
+
+
 def enrich(items, warnings, project):
     by_id = {i["id"]: i for i in items}
-    rejected = []
+    rejected, positions = set(), {}
     prefix = project.replace("series:", "_series/") + "/" if project else ""
 
     def inspect(index, row, previous):
-        if row["op"] == "link" and row["path"].startswith(prefix) and (not _permitted_at_link(previous, row)
-                or index >= first and not _cover_available(row)):
-            rejected.append(row)
+        if row["op"] == "link" and row["path"].startswith(prefix):
+            if _permitted_at_link(previous, row):
+                rejected.discard(_link_key(row))
+            else:
+                rejected.add(_link_key(row))
+            if _is_cover(row):
+                positions[_link_key(row)] = index
 
     try:
         blob = _read()
@@ -224,6 +304,7 @@ def enrich(items, warnings, project):
         first = prior.count(b"\n")
         conflicts = _conflicts(blob, prior, prefix=prefix)
         rows = _records(blob, visit=inspect)
+        rejected.update(_cover_conflicts(rows, positions, first))
     except (ValueError, OSError, RecursionError, logo.LogoError):
         warnings.append("设计引用记录无法核实，未采用任何检索注记或引用")
         for item in items:
@@ -248,7 +329,8 @@ def enrich(items, warnings, project):
                      and _same(row, file))
         if row["op"] == "link" and valid:
             # 独立稿的归属随原件冻结。品牌注记只限定登记当时的引用，不倒推旧决定。
-            valid = (not row["uid"] or _scope_matches(item, row)) and not any(row is r for r in rejected)
+            valid = (not file.get("version_issue") and (not row["uid"] or _scope_matches(item, row))
+                     and _link_key(row) not in rejected)
         if not valid:
             warnings.append(f"{row['id']} 的原件、归属或引用状态有变化，请复核")
             unresolved.append(row)
@@ -312,6 +394,63 @@ def ensure_selectable(key, records):
     return len(entries), _basis(entries[-1] if entries else {})
 
 
+def selection_context(staged=False, only=None):
+    """仅为旧格式的停用决定从当时的提交补查选稿前缀，不修改原日志或注记依据。"""
+    blob = _read(staged)
+    result, legacy = defaultdict(list), {}
+    for n, row in enumerate(_events(blob)):
+        if row["op"] != "describe" or not row["uid"] or only and row["id"] != only:
+            continue
+        result[row["id"]].append(row)
+        if row["state"] in STOPPED and "selections" not in row:
+            legacy[n] = row
+    if legacy:
+        first = (logo.head_bytes(logo.PROJECTS / LOG) or b"").count(b"\n")
+        origins = _introduced(legacy, first)
+        for index, row in legacy.items():
+            # 找不到原提交时保持待核，不能用今天的选稿替代。
+            row["selections"] = None
+            if commit := origins.get(index):
+                path = row["id"] + "/selections.jsonl"
+                tree = logo.git("ls-tree", "-z", commit, "--", path, repo="projects", check=False)
+                if tree.returncode:
+                    continue
+                data = b""
+                if tree.stdout:
+                    log = logo.git("cat-file", "blob", f"{commit}:{path}", repo="projects", check=False)
+                    if log.returncode:
+                        continue
+                    data = log.stdout
+                row["selections"] = hashlib.sha256(data).hexdigest()
+    return result
+
+
+def _usable(event, entries, minimum):
+    marker = event.get("description_index", 0)
+    return (type(marker) is int and minimum <= marker <= len(entries)
+            and (not marker or entries[marker - 1]["state"] not in STOPPED)
+            and ((not marker and "description_basis" not in event)
+                 or event.get("description_basis") == _basis(entries[marker - 1] if marker else {})))
+
+
+def choice_order(log, entries, parse):
+    """停用时保存的摘要界定了此前已有的决定。重放到该前缀之后的旧决定不能随恢复而生效。"""
+    stops = {row["selections"]: n for n, row in enumerate(entries, 1) if "selections" in row}
+    digest = hashlib.sha256()
+    minimum = 0
+    for line in log.splitlines(keepends=True):
+        minimum = max(minimum, stops.pop(digest.hexdigest(), 0))
+        digest.update(line)
+        event = parse(line)
+        valid = _usable(event, entries, minimum)
+        if valid:
+            minimum = event.get("description_index", 0)
+        yield event, valid
+    stops.pop(digest.hexdigest(), None)
+    if stops:
+        raise logo.LogoError("停用时的选稿依据与原记录不符")
+
+
 def selection_issues(staged, additions):
     """旧选稿不倒推失效。只核新增决定，不能借旧的活动状态跨过已提交的停用。"""
     if not additions:
@@ -328,15 +467,11 @@ def selection_issues(staged, additions):
                            if row["state"] in STOPPED), default=0)
             for line in added.splitlines():
                 event = json.loads(line, object_pairs_hook=_unique)
-                marker = event.get("description_index", 0)
-                if (type(marker) is not int or not minimum <= marker <= len(entries)
-                        or marker and entries[marker - 1]["state"] in STOPPED
-                        or (marker or "description_basis" in event)
-                        and event.get("description_basis") != _basis(entries[marker - 1] if marker else {})):
+                if not _usable(event, entries, minimum):
                     issues[ident] = (f"{ident} 新选稿缺少当时可用的清单状态，请保留未提交的差异，"
                                      "按 README 的“恢复选稿记录”核对后再处理")
                     break
-                minimum = marker
+                minimum = event.get("description_index", 0)
     except (OSError, ValueError, RecursionError, AttributeError, logo.LogoError):
         return {ident: f"{ident} 无法复核选稿时的清单状态，请核对注记与决定记录" for ident in additions}
     return issues
@@ -366,17 +501,20 @@ def check(errors, warnings, staged):
             raise ValueError
         first = prior.count(b"\n")
         additions = []
+        positions = {}
         cache = {}
         errors.extend(_conflicts(blob, prior, staged).values())
 
         def verify_new(index, row, previous):
+            if row["op"] == "link" and _is_cover(row):
+                positions[_link_key(row)] = index
             if index < first or row["op"] == "unlink":
                 return
             additions.append(row)
             if not _matches_original(row, staged, cache):
                 errors.append(f"{row['path']} 与新增设计引用不符，请核对原件、依赖与作品归属")
             if row["op"] == "link":
-                if (not _permitted_at_link(previous, row) or not _cover_available(row, staged)
+                if (not _permitted_at_link(previous, row)
                         or previous and not _matches_original(previous, staged, cache)):
                     errors.append(f"{row['id']} 新增引用时已停用、归档或归属无法核对")
             elif previous.get("state") in STOPPED and not row["state"]:
@@ -384,7 +522,13 @@ def check(errors, warnings, staged):
 
         # 先逐行核实新增历史，再只对仍然生效的旧记录报告变更。
         rows = _records(blob, visit=verify_new)
+        rejected = _cover_conflicts(rows, positions, first, staged)
         for row in rows:
+            if row["op"] == "link" and _link_key(row) in rejected:
+                if positions[_link_key(row)] >= first:
+                    errors.append(f"{row['id']} 新增引用时封面已归档或无法核对")
+                else:
+                    warnings.append(f"{row['id']} 原引用建立时封面已归档或无法核对，请核实后解除对应引用")
             if row not in additions and not _matches_original(row, staged, cache):
                 warnings.append(f"{row['path']} 与原有设计引用不符，请核对")
     except (OSError, ValueError, RecursionError, logo.LogoError):
@@ -448,6 +592,8 @@ def change(a):
         if len(hits) != 1:
             raise logo.LogoError("没有唯一原件，请用 assets show 核对后以 --file 指定具体画幅或版式")
         file = hits[0]
+        if file.get("version_issue"):
+            raise logo.LogoError("本稿的原件或选定依据待核对，请先核实并恢复")
         if a.sha256 is not None and a.sha256 != file.get("sha256"):
             raise logo.LogoError("原件摘要已改变，请重新核对")
         fields = target
@@ -487,6 +633,8 @@ def change(a):
         if row["uid"] and row["state"] in STOPPED:
             row["selections"] = _selection_digest(row["id"])
     elif row in rows:
+        if not any(r["valid"] and all(r[k] == v for k, v in row.items()) for r in item["links"]):
+            raise logo.LogoError("原引用已失效，请核准后先解除旧引用，再重新引用")
         print("已存在相同记录，没有重复写入")
         return
     if row["op"] == "link" and any(r["op"] == "link" and all(

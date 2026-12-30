@@ -2096,7 +2096,7 @@ def _guide_body(p: Project, guide: str) -> str:
     return guide
 
 
-def dist_guide_issue(p: Project, rid: str) -> str | None:
+def dist_guide_issue(p: Project, rid: str, *, project_only: bool = False) -> str | None:
     """核对已有交付目录里的指南和来源。旧清单没有来源摘要，只比较去掉生成说明与附录的正文。"""
     base = f"dist/{rid}"
     folder = p.dir / base
@@ -2126,6 +2126,8 @@ def dist_guide_issue(p: Project, rid: str) -> str | None:
             body, sep, _ = content.rpartition(GUIDE_APPENDIX)
             if not header.startswith("<!-- 由 ./logo export 生成") or not sep:
                 return f"{base}/guide.md 无法识别旧版导出指南的正文"
+            if project_only and body != source:
+                return f"{base}/guide.md 旧版导出正文不同，需获准核对仓库补充名后再判断"
             matches = body == source or body == _guide_body(p, source)
     except (OSError, ValueError, LogoError) as e:
         return f"{base} 无法核对导出指南与清单 manifest.json（{e}）"
@@ -3662,9 +3664,19 @@ def check_immutability(staged: bool, errors: list[str]) -> None:
     raw = git(*diff_args, repo="projects").stdout.decode("utf-8")
     parts = [x for x in raw.split("\0") if x]
     changes = list(zip(parts[0::2], parts[1::2]))
+    merging = None
     for status, path in changes:
         if status == "A":
-            continue
+            # 手动解决合并时，另一分支已有的品牌记录相对 HEAD 显示为新增。
+            if not staged or not path.endswith(".md") or not any(pt.match(path) for pt in APPEND_ONLY_PATTERNS):
+                continue
+            if merging is None:
+                merging = not git("rev-parse", "--verify", "-q", "MERGE_HEAD", check=False, repo="projects").returncode
+            if not merging:
+                continue
+            source = git("show", f"MERGE_HEAD:{path}", check=False, repo="projects")
+            if source.returncode:
+                continue
         if any(pt.match(path) for pt in FROZEN_PATTERNS):
             action = "删除" if status == "D" else "修改"
             errors.append(f"{rel(PROJECTS)}/{path}: 已冻结的文件被{action}（请新建版本/发布，而不是改动已提交的内容）")
@@ -3672,7 +3684,7 @@ def check_immutability(staged: bool, errors: list[str]) -> None:
             if status == "D":
                 errors.append(f"{rel(PROJECTS)}/{path}: 只追加文件不能删除")
                 continue
-            old = git("show", f"HEAD:{path}", repo="projects").stdout
+            old = source.stdout if status == "A" else git("show", f"HEAD:{path}", repo="projects").stdout
             new = git("show", f":{path}", repo="projects").stdout if staged else (PROJECTS / path).read_bytes()
             if not new.startswith(old):
                 errors.append(f"{rel(PROJECTS)}/{path}: 只允许在末尾追加内容，已有内容不能修改")
@@ -3707,7 +3719,7 @@ def check_history(warnings: list[str]) -> None:
     shallow, head = r.stdout.decode().splitlines()
     cacheable = shallow == "false"
     rules = "|".join(pt.pattern for pt in FROZEN_PATTERNS + APPEND_ONLY_PATTERNS)
-    key = hashlib.sha256(f"v5-full-history|{head}|{rules}".encode()).hexdigest()
+    key = hashlib.sha256(f"v8-merge-records|{head}|{rules}".encode()).hexdigest()
     cache = load_cache(HISTORY_CACHE) if cacheable else {}
     if cache.get("key") != key or not isinstance(cache.get("found"), list):
         found = []
@@ -3726,24 +3738,31 @@ def check_history(warnings: list[str]) -> None:
                 continue
             seen.add((commit, path))  # -m 会为同一合并中的每个父提交分别列出差异
             if status == "D":
+                # 仅共享视觉日志允许按本分支状态重新登记，品牌原件和评审仍受保护。
+                if VISUAL_RECORD.fullmatch(path) and len(parents) > 1 and not git(
+                        "ls-tree", "-z", parents[0], "--", path, repo="projects").stdout:
+                    continue
                 found.append(f"{commit[:7]} 删除了{'冻结' if frozen else '只追加'}文件 {path}")
                 continue
             if frozen and len(parents) == 1:
                 found.append(f"{commit[:7]} 修改了冻结文件 {path}")
                 continue
             new = git("show", f"{commit}:{path}", repo="projects").stdout
-            previous = []
-            for parent in parents:
+            previous = {}
+            # 品牌记录在当前分支原本没有时，仍须保留引入时的原文。
+            sources = parents[:1] if VISUAL_RECORD.fullmatch(path) else parents
+            for parent in sources:
                 blob = git("show", f"{parent}:{path}", check=False, repo="projects")
-                if blob.returncode == 0:  # 仅在另一分支新增的文件没有旧字节约束
-                    previous.append(blob.stdout)
-            if new in previous:
-                continue  # 直接继承的内容在来源分支检查，不重复归责于合并
+                if blob.returncode == 0:
+                    previous[parent] = blob.stdout
+            first = previous.get(parents[0])
+            if new == first or ((frozen or first is None) and new in previous.values()):
+                continue  # 直接继承不能豁免当前分支已有的追加记录
             if frozen:
                 found.append(f"{commit[:7]} 修改了冻结文件 {path}")
-            elif any(not new.startswith(old) for old in previous):
+            elif any(not new.startswith(old) for old in ([first] if first is not None else previous.values())):
                 found.append(f"{commit[:7]} 改写了只追加文件 {path}")
-            elif path.endswith("/release.md") and any(changed_frozen_slogan(old, new) for old in previous):
+            elif path.endswith("/release.md") and any(changed_frozen_slogan(old, new) for old in previous.values()):
                 found.append(f"{commit[:7]} 改变了冻结标语 {path}")
         cache = {"key": key, "found": found}
         if cacheable:
@@ -5218,6 +5237,10 @@ def main(argv: list[str] | None = None) -> None:
                 raise LogoError("verify-gif 只读取指定文件，不接受设计仓库选择")
             args = build_parser().parse_args(rest)
             return args.fn(args)
+        # 先解析帮助，避免只查参数时选择设计仓。双横线之后的同名文件仍按位置参数处理。
+        options = rest[:rest.index("--")] if "--" in rest else rest
+        if "-h" in options or "--help" in options:
+            return build_parser(with_assets=rest[:1] == ["assets"]).parse_args(rest)
         # 需在按 active 选择仓库和检查缓存之前分流。旧 --scope system 保留设计仓提醒。
         if rest[:1] == ["check"] and "--system-only" in rest:
             args = build_parser().parse_args(rest)
@@ -5245,6 +5268,8 @@ def main(argv: list[str] | None = None) -> None:
         args = build_parser(with_assets=rest[:1] == ["assets"]).parse_args(rest)
         args.project_selection_error = selection_error
         args.repo_selected = bool(selected.repo or selected.repo_path)
+        if getattr(args, "project_only", False) and (not args.slug or args.all_repos):
+            raise LogoError("--project-only 必须指定一个项目，不能与 --all-repos 一起使用")
         if getattr(args, "all_repos", False):
             if selected.repo or selected.repo_path:
                 raise LogoError("--all-repos 与单个仓库选择不能同时使用")

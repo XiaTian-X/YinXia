@@ -29,6 +29,133 @@ class VisualLibraryTest(unittest.TestCase):
     def first(self):
         self.add("bell", "--shared", "--kind", "icon", "--title", "铃声", "--tags", "提示,消息", "--aliases", "铃铛")
 
+    def test_replayed_choice_after_stop_never_becomes_an_approved_choice(self):
+        ws = self.ws
+        self.first()
+        self.src.write_text(TRIANGLE.format(c="#123456"))
+        self.add()
+        self.select("v001")
+        self.assertEqual(ws.commit("projects", "原选择").returncode, 0)
+        ws.git("projects", "switch", "-c", "other")
+        self.select("v002")
+        self.assertEqual(ws.commit("projects", "另选").returncode, 0)
+        ws.git("projects", "switch", "main")
+        ws.logo("assets", "describe", "bell", "--state", "disabled")
+        self.assertEqual(ws.commit("projects", "停用").returncode, 0)
+        ws.git("projects", "switch", "other")
+        ws.git("projects", "rebase", "main")
+        ws.git("projects", "switch", "main")
+        ws.git("projects", "merge", "--ff-only", "other")
+        path = self.root / "bell/selections.jsonl"
+        old = path.read_bytes()
+        self.assertIn("选稿", ws.logo("check", "--scope", "projects").stdout)
+        self.assertNotEqual(self.select("v002", ok=False).returncode, 0)
+        ws.logo("assets", "describe", "bell", "--state", "active")
+        def chosen():
+            return [f["version"] for f in self.items()[0][0]["files"] if f["selected"]]
+        self.assertEqual(chosen(), ["v001"])
+        self.select("v001")
+        self.assertEqual(len(path.read_bytes().splitlines()), len(old.splitlines()) + 1)
+        self.assertFalse(self.items()[1])
+        self.assertIn("未重复", self.select("v001").stdout)
+        self.select("v002")
+        self.assertTrue(path.read_bytes().startswith(old))
+        self.assertGreater(len(path.read_bytes()), len(old))
+        self.assertEqual(ws.commit("projects", "确认恢复并重新选定").returncode, 0)
+        self.assertEqual(chosen(), ["v002"])
+
+    def test_legacy_stop_uses_the_choice_at_that_commit(self):
+        ws = self.ws
+        self.first()
+        self.src.write_text(TRIANGLE.format(c="#115566"))
+        self.add()
+        self.select("v001")
+        self.assertEqual(ws.commit("projects", "已有选择").returncode, 0)
+        ws.git("projects", "switch", "-c", "other")
+        self.select("v002")
+        self.assertEqual(ws.commit("projects", "另一选择").returncode, 0)
+        ws.git("projects", "switch", "main")
+        ws.logo("assets", "describe", "bell", "--state", "archived")
+        log = self.root / "links.jsonl"
+        row = json.loads(log.read_bytes())
+        del row["selections"], row["previous"]
+        log.write_text(json.dumps(row, ensure_ascii=False) + "\n")
+        # 仅在测试仓构造不含两项新字段的旧版提交。
+        ws.git("projects", "add", "_visual/links.jsonl")
+        legacy = ws.git("projects", "commit-tree", ws.git("projects", "write-tree").stdout.strip(),
+                        "-p", "HEAD", "-m", "旧版归档").stdout.strip()
+        ws.git("projects", "merge", "--ff-only", legacy)
+        ws.git("projects", "switch", "other")
+        ws.git("projects", "rebase", "main")
+        ws.git("projects", "switch", "main")
+        ws.git("projects", "merge", "--ff-only", "other")
+        ws.logo("assets", "describe", "bell", "--state", "active")
+        files = self.items()[0][0]["files"]
+        self.assertEqual([f["version"] for f in files if f["selected"]], ["v001"])
+
+    @unittest.skipUnless(HAS_RENDER, "需要渲染工具")
+    def test_archived_cover_keeps_only_links_made_while_available(self):
+        from helpers import fill_doc
+        from test_workflow import prepare_release
+        ws = self.ws
+        ws.new_project()
+        ws.new_version()
+        prepare_release(ws)
+        ws.logo("cover", "new", "demo", "spring", "--platforms", "douyin")
+        key = "demo/covers/001-spring"
+        fill_doc(ws.projects / key / "cover.md")
+        ws.logo("index")
+
+        def pin(cut, ok=True):
+            return ws.logo("assets", "link", key, "--file", key + "/9x16.svg", "--work", "甲", "--cut", cut, ok=ok)
+
+        def remove(cut):
+            rows = json.loads(ws.logo("assets", "show", key, "--json").stdout)["items"][0]["links"]
+            row = next(r for r in rows if r["cut"] == cut)
+            ws.logo("assets", "unlink", key, "--work", "甲", "--cut", cut,
+                    "--file", row["path"], "--sha256", row["sha256"])
+
+        def active():
+            rows = json.loads(ws.logo("assets", "show", key, "--json").stdout)["items"][0]["links"]
+            return {r["cut"]: r["valid"] for r in rows}
+
+        pin("a")
+        self.assertEqual(ws.commit("projects", "保留旧引用").returncode, 0)
+        ws.git("projects", "switch", "-c", "other")
+        pin("b")
+        self.assertEqual(ws.commit("projects", "试排").returncode, 0)
+        ws.git("projects", "switch", "main")
+        status = ("cover", "status", "demo", "001")
+        ws.logo(*status, "archived")
+        self.assertEqual(ws.commit("projects", "归档").returncode, 0)
+        ws.git("projects", "switch", "other")
+        ws.git("projects", "rebase", "main")
+        ws.git("projects", "switch", "main")
+        ws.git("projects", "merge", "--ff-only", "other")
+        self.assertEqual(active(), {"a": True, "b": False})
+        self.assertIn("引用", ws.logo("check", "--scope", "projects").stdout)
+        ws.logo(*status, "draft")
+        self.assertEqual(ws.commit("projects", "恢复封面").returncode, 0)
+        self.assertEqual(active(), {"a": True, "b": False})
+        # 仅有恢复后的快照，不足以证明归档前后两次引用是否有效。
+        clone = ws.tmp / "shallow"
+        ws.git("system", "clone", "--depth", "1", ws.projects.as_uri(), str(clone))
+        ws.logo("repo", "add", "shallow", str(clone))
+        result = ws.logo("--repo", "shallow", "assets", "find", "--linked", "--work", "甲", "--json")
+        self.assertEqual(json.loads(result.stdout)["total"], 0)
+        self.assertNotEqual(pin("b", ok=False).returncode, 0)
+        remove("b")
+        pin("b")
+        self.assertEqual(ws.commit("projects", "恢复后重新引用").returncode, 0)
+        self.assertEqual(active(), {"a": True, "b": True})
+        pin("c")
+        ws.logo(*status, "archived")
+        self.assertNotEqual(ws.commit("projects", "仍有新引用").returncode, 0)
+        remove("c")
+        result = ws.commit("projects", "同批撤回试排并归档")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(active(), {"a": True, "b": True})
+
     def test_only_untracked_versions_are_labelled_local(self):
         self.first()
         self.assertTrue(self.items()[0][0]["files"][0]["untracked"])
@@ -148,6 +275,25 @@ with patch('pathlib.Path.rename', side_effect=OSError('模拟中断')):
             src.write_bytes(src.read_bytes()[:20])
             self.add(kind, source=src, ok=False)
         self.assertEqual(len(self.items()[0]), 3)
+
+    @unittest.skipUnless(HAS_RENDER, "需要 ImageMagick")
+    def test_photo_with_trailing_bytes_is_kept_with_a_note(self):
+        src = self.src.with_suffix(".jpg")
+        subprocess.run(["magick", "-size", "16x16", "xc:red", str(src)], check=True, env=self.ws.env)
+        data = src.read_bytes()
+        src.write_bytes(data[:-2] + b"\0" * 16 + data[-2:])
+        r = self.add("photo", "--shared", "--title", "照片", "--kind", "illustration", source=src)
+        self.assertIn("⚠ shape.jpg: 照片末尾有多余字节", r.stdout)
+        self.assertEqual((self.root / "photo/v001/source.jpg").read_bytes(), src.read_bytes())
+        self.assertFalse(self.items()[1])
+        self.assertNotIn("多余字节", self.ws.logo("check").stdout)
+        gallery = json.loads(self.ws.logo("assets", "gallery", "照片", "--json").stdout)
+        self.assertFalse(gallery["warnings"])
+        self.assertTrue(any((self.ws.root / gallery["html"]).parent.joinpath("assets").glob("*.png")))
+        src.write_bytes(data[:-2])
+        r = self.add("photo", source=src, ok=False)
+        self.assertRegex(r.stderr, r"无法完整解码，请核对原件。解码器提示：\w")
+        self.assertNotIn("magick-", r.stderr)
 
     def test_staged_exact_bytes_and_append_only_decisions(self):
         self.first()

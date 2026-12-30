@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 
 from helpers import PRIMARY, TRIANGLE, Workspace, fill_doc, logo
@@ -166,6 +167,48 @@ class FinishedSvgTest(unittest.TestCase):
         for data in (png[:33], png[:50], self.JPEG[:-2], webp[:-8]):
             with self.subTest(data=data[:8]), self.assertRaisesRegex(logo.LogoError, "无法完整解码"):
                 covers.check_static_image(data, "测试")
+
+    @unittest.skipUnless(logo.shutil.which("magick"), "需要 magick")
+    def test_irregular_but_complete_images_are_accepted(self):
+        """附带信息或写法不规范、画面完整的图片照常使用。会改变画面或渲染不出来的仍要拒绝。"""
+        def chunk(name: bytes, body: bytes, crc: int | None = None) -> bytes:
+            crc = zlib.crc32(name + body) if crc is None else crc
+            return len(body).to_bytes(4, "big") + name + body + crc.to_bytes(4, "big")
+
+        png = subprocess.check_output(["magick", "-size", "8x8", "xc:red", "-define", "png:color-type=2", "png:-"])
+        head, rest = png[:33], png[33:]
+        month_13, gamma = chunk(b"tIME", bytes((7, 234, 13, 1, 0, 0, 0))), chunk(b"gAMA", (45455).to_bytes(4, "big"))
+        scan = self.JPEG.index(b"\xff\xda")
+        spectral_end = scan + 5 + 2 * self.JPEG[scan + 4] + 1
+        for name, data in {
+            "时间": head + month_13 + rest, "重复的伽马": head + gamma * 2 + rest, "结束段校验": png[:-4] + b"\0" * 4,
+            "JFIF 版本": self.JPEG.replace(b"JFIF\0\1", b"JFIF\0\2", 1),
+            "扫描参数": self.JPEG[:spectral_end] + b"\0" + self.JPEG[spectral_end + 1:],
+        }.items():
+            with self.subTest(name):
+                self.assertNotIn(data, (png, self.JPEG))
+                self.assertIsNone(covers.check_static_image(data, name, registering=True))
+        for name in (b"tRNS", b"PLTE"):  # 透明信息失效会改变画面。调色板校验错时渲染器画不出图
+            with self.subTest(name), self.assertRaisesRegex(logo.LogoError, "无法完整解码.*" + name.decode()):
+                covers.check_static_image(head + chunk(name, b"\0\xff\0\0\0\0", 1) + rest, "测试")
+        # 预览直接读原件，原件解不开时不能因为去掉附带信息后能解就放行。
+        webp = subprocess.check_output(["magick", "-size", "8x8", "xc:red", "webp:-"])
+        body = b"EXIF\x04\0\0\0MM\0*" + webp[12:]
+        with self.assertRaisesRegex(logo.LogoError, "无法完整解码"):
+            covers.check_static_image(b"RIFF" + (4 + len(body)).to_bytes(4, "little") + b"WEBP" + body, "测试")
+
+    @unittest.skipUnless(logo.shutil.which("magick"), "需要 magick")
+    def test_photo_with_trailing_bytes_is_reported_once(self):
+        """照片末尾有多余字节时，登记时请用户看图，之后的检查不反复提醒。拒绝时说明原因，不带本机路径。"""
+        cmyk = subprocess.check_output(["magick", "-size", "8x8", "xc:yellow", "-colorspace", "CMYK", "jpg:-"])
+        padded, both = (data[:-2] + b"\0" * 16 + data[-2:] for data in (self.JPEG, cmyk))
+        self.assertIsNone(covers.check_static_image(padded, "照片.jpg"))
+        self.assertEqual(covers.check_static_image(padded, "照片.jpg", registering=True), f"照片.jpg: {covers.EXTRA_BYTES}")
+        self.assertRegex(covers.check_static_image(both, "照片.jpg", registering=True), "^照片.jpg: CMYK.*末尾有多余字节")
+        with self.assertRaises(logo.LogoError) as caught:
+            covers.check_static_image(self.JPEG[:-2], "照片.jpg")
+        self.assertRegex(str(caught.exception), r"解码器提示：\w")
+        self.assertNotRegex(str(caught.exception), "magick|/|`")
 
     def test_only_picture_data_is_kept(self):
         """拍摄方向、位置、色彩配置和文件末尾残留的内容都不带出去，画面数据逐字节不变。"""

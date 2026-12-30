@@ -154,6 +154,7 @@ def collect(project=None):
                  current and file["version"].startswith("r"))))
         if item.get("warnings") or any(f.get("missing") for f in item["files"]):
             item["state"] = "issue"
+        asset_sources.check_versions(item, warnings, cache)
     unresolved = asset_links.enrich(items, warnings, project) if enabled else []
     for item in items:
         _index(item)
@@ -169,6 +170,8 @@ def one(data, key):
 
 
 def file_state(item, file):
+    if file.get("version_issue") and not file.get("historical"):
+        return "issue"
     if item["state"] == "issue" and item["kind"] == "logo" and file.get("released"):
         return "historical" if file.get("historical") else "released"
     if item["state"] not in {"selected", "draft", "released"}:
@@ -207,13 +210,25 @@ def _issues(item, args, words):
     for n, link in enumerate(item["links"]):
         if link["valid"]:
             continue
-        common = _words(item["search"], link["path"], link["version"])
+        common = _words(link["id"], link["uid"], link["path"], link["version"])
         if not _target(link, args, [w for w in words if w not in common]):
             continue
         old = link if link["uid"] else dict(link, motion=item["kind"] == "motion")
-        if _eligible(item, old, args):
+        if _eligible({"tags": []}, old, args):
             result.append(n)
     return result
+
+
+def _history_item(item, issues):
+    """失效引用只携带登记时能核对的字段。标题、许可和检索注记可能都已换稿。"""
+    links = [item["links"][n] for n in issues]
+    key = item["id"]
+    kind = item["kind"] if all(link["uid"] == item.get("uid", "") for link in links) else "unknown"
+    old = dict(id=key, title=key, kind=kind, project="" if links[0]["uid"] else item["project"],
+               state="issue", files=[], links=links, link_issue=True, history_only=True,
+               matched_issues=list(range(len(links))))
+    _index(old)
+    return old
 
 
 def _missing_items(data):
@@ -257,7 +272,8 @@ def _match(item, file, args, words):
     if any(item["links"][n]["candidates"] > 1 for n in links):
         reason = (reason + " · " if reason else "") + "多稿候选"
     file.update(matched_links=links, matched_owner=owner, hit_reason=reason, pinned=pinned)
-    status = (not args.state or args.state == state or (args.state == "released" and state == "historical")
+    status = (not args.state or args.state == state or (args.state == "issue" and file.get("version_issue"))
+              or (args.state == "released" and state == "historical")
               or (args.state == "selected" and state == "released" and file.get("selected")))
     return bool(status and (owner or links) and _eligible(item, file, args))
 
@@ -283,9 +299,7 @@ def filter_items(data, args):
             if item.get("history_only") or history and (issues or scoped or item["state"] != "issue"):
                 if not issues:
                     continue
-                # 只保留原记录，防止同名现稿在 JSON、画廊和清单中成为旧引用的配图。
-                item.update(history_only=True, state="issue", files=[], links=[item["links"][n] for n in issues],
-                            matched_issues=list(range(len(issues))), updated="")
+                item = _history_item(item, issues)
                 if history:
                     matches.append(item)
                 elif args.assets_cmd == "gallery":
@@ -325,7 +339,7 @@ def filter_items(data, args):
     if history or args.linked or scoped:
         def identity(link):
             return tuple(link[k] for k in ("id", "path", "sha256", "work", "episode", "frame", "cut"))
-        shown = {item["id"] for item in data["items"]}
+        shown = {item["id"] for item in data["items"] if not item.get("history_only")}
         pins = {identity(i["links"][n]) for i in data["items"] for n in i.get("matched_issues", [])}
         data["unresolved"] = [l for l in data["unresolved"] if
                               (identity(l) in pins if l["op"] == "link" else l["id"] in shown)]
