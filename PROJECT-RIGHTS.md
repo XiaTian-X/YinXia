@@ -13,7 +13,7 @@
 - 交付范围：印夏系统 Git 仓库所交付的源码、工具、配置、模板、测试、工作流及文档；字体许可原文和 README 引用的品牌标识按其独立依据处理。
 - 接收者：通过 GitHub 获取印夏系统源码的公众
 
-采用日期：2026-12-31
+采用日期：2027-01-01
 
 - 版本策略：明示跟随后续版本
 - 基准版：`yunxia-license` / `2026.12.12`，正文 SHA-256 `c58c3cd1ae0ab10ee31dc8df7ca03c772d738b65a4d17c69ef84f5e4357be6c7`，[首次正式交付](https://github.com/XiaTian-X/YunXia-Agreements/releases/tag/yunxia-license/v2026.12.12)为北京时间 2026.12.12。
@@ -31,7 +31,7 @@
 |---|---|---|
 | .agents/skills/asset-workflow/SKILL.md | 6db2f7ba6dabac75bbaccd902ad5ba927a0edc1902629cb4ff7453c48e5f347b | 所选协议范围 |
 | .agents/skills/asset-workflow/references/creation.md | f836c7f61184c30704d8fc323ac3335d46553ecd0194e2c96b7b18aa936941f1 | 所选协议范围 |
-| .agents/skills/asset-workflow/references/related-projects.md | dff26d9829de5a208a1b65a4810ba87e57f7a5da904c065a9ed2e9d5059368ee | 所选协议范围 |
+| .agents/skills/asset-workflow/references/related-projects.md | 4b925459c206875b9ceae5a4edfdb238c97f30faee5e60f9ba5fdde174251198 | 所选协议范围 |
 | .agents/skills/asset-workflow/references/reuse.md | a83f8d4afe8a11a093fe0039fd4b6907d0a6d37ea55ef49fdd9304f4f6bfca53 | 所选协议范围 |
 | .agents/skills/cover-workflow/SKILL.md | f58738b9738cc93a03dc570a22aa5e4abadf81ec306b6af0843a7e3854e758d9 | 所选协议范围 |
 | .agents/skills/cover-workflow/references/background-import.md | 2190faf98a4ea750c2ca3c636ba18ad580de63649947f3b11dd17d5ca71d7230 | 所选协议范围 |
